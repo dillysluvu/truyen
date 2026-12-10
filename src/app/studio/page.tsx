@@ -278,7 +278,9 @@ export default function StudioPage() {
           .map((g) => g.trim())
           .filter(Boolean);
 
-        const cover = buildGeneratedCoverSvg(cleanTitle, cleanAuthor);
+        const generatedCover = buildGeneratedCoverSvg(cleanTitle, cleanAuthor);
+        const finalCoverUrl =
+          parsedImport.suggestedCoverUrl ?? generatedCover.coverUrl;
         await addNovelWithChapters(
           {
             id: uniqueId,
@@ -287,8 +289,8 @@ export default function StudioPage() {
             genres: genres.length > 0 ? genres : ["Tiên Hiệp"],
             description:
               newDescription.trim() || "Truyện đọc offline trên Truyện Âm.",
-            coverUrl: cover.coverUrl,
-            coverAccent: cover.coverAccent,
+            coverUrl: finalCoverUrl,
+            coverAccent: generatedCover.coverAccent,
             status: "ongoing",
             isSeeded: false,
           },
@@ -691,6 +693,30 @@ export default function StudioPage() {
                 </div>
               ) : (
                 <div className="space-y-3">
+                  {parsedImport.suggestedCoverUrl && (
+                    <div
+                      className="flex items-center gap-3 rounded-xl border p-2.5"
+                      style={{
+                        backgroundColor: "var(--reader-surface, #1F2127)",
+                        borderColor: "var(--reader-border, #2E313B)",
+                      }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={parsedImport.suggestedCoverUrl}
+                        alt="Ảnh bìa từ EPUB"
+                        className="h-20 w-14 shrink-0 rounded-lg object-cover shadow"
+                      />
+                      <div className="text-xs">
+                        <div className="font-semibold">
+                          Đã trích xuất ảnh bìa sẵn từ file EPUB
+                        </div>
+                        <div style={{ color: "var(--reader-muted, #848B98)" }}>
+                          Ảnh bìa này sẽ tự động được dùng khi lưu bộ truyện.
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-xs font-medium">

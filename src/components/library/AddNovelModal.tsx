@@ -91,6 +91,7 @@ export default function AddNovelModal({
   const [description, setDescription] = useState("");
   const [paletteId, setPaletteId] = useState(COVER_PALETTES[0].id);
   const [customCoverUrl, setCustomCoverUrl] = useState<string | null>(null);
+  const [coverSourceLabel, setCoverSourceLabel] = useState<string | null>(null);
 
   // Actions state
   const [aiLoading, setAiLoading] = useState(false);
@@ -160,6 +161,10 @@ export default function AddNovelModal({
         if (!description.trim() && parsed.suggestedDescription) {
           setDescription(parsed.suggestedDescription);
         }
+        if (parsed.suggestedCoverUrl) {
+          setCustomCoverUrl(parsed.suggestedCoverUrl);
+          setCoverSourceLabel("Đã lấy ảnh bìa từ file EPUB");
+        }
         return;
       }
 
@@ -168,6 +173,7 @@ export default function AddNovelModal({
       let totalSpam = 0;
       let firstTitle = "";
       let firstAuthor: string | undefined;
+      let firstCoverUrl: string | undefined;
 
       for (const file of files) {
         const result = await parseImportedFile(file);
@@ -177,6 +183,7 @@ export default function AddNovelModal({
         const parsed = result as ParsedImportResult;
         if (!firstTitle && parsed.suggestedTitle) firstTitle = parsed.suggestedTitle;
         if (!firstAuthor && parsed.suggestedAuthor) firstAuthor = parsed.suggestedAuthor;
+        if (!firstCoverUrl && parsed.suggestedCoverUrl) firstCoverUrl = parsed.suggestedCoverUrl;
         totalSpam += parsed.removedSpamLines;
         for (const ch of parsed.chapters) {
           mergedChapters.push({
@@ -194,6 +201,7 @@ export default function AddNovelModal({
       setFileParsed({
         suggestedTitle: firstTitle || "Truyện ghép nhiều tệp",
         suggestedAuthor: firstAuthor,
+        suggestedCoverUrl: firstCoverUrl,
         chapters: mergedChapters,
         removedSpamLines: totalSpam,
         sourceType: "txt",
@@ -201,6 +209,10 @@ export default function AddNovelModal({
       setFileSummary(`${files.length} tệp đã ghép theo thứ tự tên`);
       if (!title.trim()) setTitle(firstTitle || "Truyện mới");
       if (!author.trim() && firstAuthor) setAuthor(firstAuthor);
+      if (firstCoverUrl) {
+        setCustomCoverUrl(firstCoverUrl);
+        setCoverSourceLabel("Đã lấy ảnh bìa từ file EPUB");
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Không thể đọc tệp đã chọn."
@@ -214,6 +226,7 @@ export default function AddNovelModal({
     try {
       const processed = await processUploadedCoverImage(file);
       setCustomCoverUrl(processed);
+      setCoverSourceLabel("Ảnh bìa tải từ thiết bị");
     } catch {
       setErrorMsg("Không thể xử lý ảnh bìa. Hãy chọn tệp JPG/PNG/WebP.");
     }
@@ -727,7 +740,21 @@ export default function AddNovelModal({
                       className="h-24 w-17 shrink-0 rounded-lg object-cover shadow-md"
                     />
                     <div className="min-w-0 flex-1 space-y-2">
-                      <div className="text-xs font-semibold">Ảnh bìa truyện</div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">Ảnh bìa truyện</span>
+                        {coverSourceLabel && customCoverUrl && (
+                          <span
+                            className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                            style={{
+                              backgroundColor:
+                                "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)",
+                              color: "var(--reader-accent, #D99B52)",
+                            }}
+                          >
+                            {coverSourceLabel}
+                          </span>
+                        )}
+                      </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {COVER_PALETTES.map((p) => {
                           const selected = !customCoverUrl && paletteId === p.id;
@@ -738,6 +765,7 @@ export default function AddNovelModal({
                               title={p.label}
                               onClick={() => {
                                 setCustomCoverUrl(null);
+                                setCoverSourceLabel(null);
                                 setPaletteId(p.id);
                               }}
                               className="h-6 w-6 rounded-full border-2 transition-transform active:scale-90"

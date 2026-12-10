@@ -222,4 +222,73 @@ describe("parseEpubBuffer", () => {
       }
     }
   });
+
+  it("extracts embedded cover image from EPUB 3 properties=\"cover-image\"", async () => {
+    const zip = new JSZip();
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+    zip.file(
+      "META-INF/container.xml",
+      `<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
+    );
+    zip.file(
+      "OEBPS/content.opf",
+      `<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Bìa EPUB 3</dc:title></metadata>
+        <manifest>
+          <item id="cover-img" href="images/bia.png" media-type="image/png" properties="cover-image"/>
+          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine><itemref idref="ch1"/></spine>
+      </package>`
+    );
+    zip.file("OEBPS/images/bia.png", tinyPngBase64, { base64: true });
+    zip.file(
+      "OEBPS/ch1.xhtml",
+      `<html><body><h1>Chương 1</h1><p>Một đoạn truyện mẫu đủ dài để hệ thống nhận diện thành chương truyện tiếng Việt hoàn chỉnh.</p></body></html>`
+    );
+
+    const buf = await zip.generateAsync({ type: "arraybuffer" });
+    const result = await parseEpubBuffer(buf, "bia3.epub");
+
+    expect(result.suggestedCoverUrl).toBe(`data:image/png;base64,${tinyPngBase64}`);
+    expect(result.chapters).toHaveLength(1);
+  });
+
+  it("extracts embedded cover image from EPUB 2 <meta name=\"cover\" content=\"...\" />", async () => {
+    const zip = new JSZip();
+    const fakeJpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+    zip.file(
+      "META-INF/container.xml",
+      `<container version="1.0"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
+    );
+    zip.file(
+      "content.opf",
+      `<package version="2.0">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Bìa EPUB 2</dc:title>
+          <meta name="cover" content="my-cover-id"/>
+        </metadata>
+        <manifest>
+          <item id="my-cover-id" href="Images/cover.jpg" media-type="image/jpeg"/>
+          <item id="c1" href="Text/c1.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine><itemref idref="c1"/></spine>
+      </package>`
+    );
+    zip.file("Images/cover.jpg", fakeJpgBytes);
+    zip.file(
+      "Text/c1.xhtml",
+      `<html><body><h1>Chương 1</h1><p>Gió đêm thổi qua những tán trúc xanh rì phía sau đạo quán cũ kỹ trên đỉnh núi cao.</p></body></html>`
+    );
+
+    const buf = await zip.generateAsync({ type: "arraybuffer" });
+    const result = await parseEpubBuffer(buf, "bia2.epub");
+
+    expect(result.suggestedCoverUrl).toBeDefined();
+    expect(result.suggestedCoverUrl?.startsWith("data:image/jpeg;base64,")).toBe(true);
+    expect(result.chapters).toHaveLength(1);
+  });
 });

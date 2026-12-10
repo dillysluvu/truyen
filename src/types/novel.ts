@@ -281,6 +281,7 @@ export interface ParsedImportResult {
   suggestedTitle: string;
   suggestedAuthor?: string;
   suggestedDescription?: string;
+  suggestedCoverUrl?: string;
   chapters: ParsedChapterInput[];
   removedSpamLines: number;
   sourceType: "txt" | "epub" | "json";

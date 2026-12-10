@@ -223,6 +223,54 @@ function resolveZipPath(baseDir: string, href: string): string {
   return resolved.join("/");
 }
 
+function inferImageMimeType(path: string, declaredMediaType?: string): string {
+  if (declaredMediaType && declaredMediaType.toLowerCase().startsWith("image/")) {
+    return declaredMediaType.toLowerCase();
+  }
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  return "image/jpeg";
+}
+
+function isImagePathOrType(href: string, mediaType?: string): boolean {
+  if (mediaType && mediaType.toLowerCase().startsWith("image/")) return true;
+  return /\.(jpe?g|png|webp|gif|svg)$/i.test(href);
+}
+
+function findZipFileCaseInsensitive(zip: JSZip, targetPath: string): JSZip.JSZipObject | null {
+  const direct = zip.file(targetPath);
+  if (direct && !direct.dir) return direct;
+  const lowerTarget = targetPath.toLowerCase();
+  const matchedKey = Object.keys(zip.files).find(
+    (k) => !zip.files[k].dir && k.toLowerCase() === lowerTarget
+  );
+  return matchedKey ? zip.files[matchedKey] : null;
+}
+
+async function extractImageFromCoverHtml(
+  zip: JSZip,
+  htmlPath: string
+): Promise<{ entry: JSZip.JSZipObject; path: string } | null> {
+  const htmlEntry = findZipFileCaseInsensitive(zip, htmlPath);
+  if (!htmlEntry) return null;
+  const html = await htmlEntry.async("string");
+  const imgMatch =
+    html.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i) ||
+    html.match(/<image\b[^>]*\b(?:xlink:)?href=["']([^"']+)["']/i);
+  if (!imgMatch) return null;
+
+  const htmlDir = htmlPath.includes("/")
+    ? htmlPath.slice(0, htmlPath.lastIndexOf("/"))
+    : "";
+  const resolvedImgPath = resolveZipPath(htmlDir, imgMatch[1]);
+  const entry = findZipFileCaseInsensitive(zip, resolvedImgPath);
+  if (!entry) return null;
+  return { entry, path: resolvedImgPath };
+}
+
 export async function parseEpubBuffer(
   buffer: ArrayBuffer,
   fallbackTitle = "Truyện EPUB"
@@ -249,7 +297,17 @@ export async function parseEpubBuffer(
   let suggestedTitle = fallbackTitle.replace(/\.epub$/i, "").trim() || "Truyện EPUB";
   let suggestedAuthor: string | undefined;
   let suggestedDescription: string | undefined;
+  let suggestedCoverUrl: string | undefined;
   const orderedHtmlPaths: string[] = [];
+
+  interface ManifestItem {
+    id: string;
+    href: string;
+    mediaType: string;
+    properties: string;
+  }
+
+  let coverCandidate: { entry: JSZip.JSZipObject; path: string; mediaType?: string } | null = null;
 
   if (opfPath && zip.file(opfPath)) {
     const opfXml = await zip.file(opfPath)!.async("string");
@@ -265,7 +323,7 @@ export async function parseEpubBuffer(
     if (authorFromOpf) suggestedAuthor = authorFromOpf;
     if (descFromOpf) suggestedDescription = descFromOpf;
 
-    const manifest = new Map<string, { href: string; mediaType: string }>();
+    const manifest = new Map<string, ManifestItem>();
     const itemRegex = /<item\b([^>]+)\/?>/gi;
     let itemMatch: RegExpExecArray | null;
     while ((itemMatch = itemRegex.exec(opfXml)) !== null) {
@@ -273,11 +331,96 @@ export async function parseEpubBuffer(
       const idMatch = attrs.match(/\bid=["']([^"']+)["']/i);
       const hrefMatch = attrs.match(/\bhref=["']([^"']+)["']/i);
       const typeMatch = attrs.match(/\bmedia-type=["']([^"']+)["']/i);
+      const propMatch = attrs.match(/\bproperties=["']([^"']+)["']/i);
       if (idMatch && hrefMatch) {
         manifest.set(idMatch[1], {
+          id: idMatch[1],
           href: hrefMatch[1],
           mediaType: typeMatch?.[1] ?? "",
+          properties: propMatch?.[1] ?? "",
         });
+      }
+    }
+
+    // 1) EPUB 3: properties="cover-image"
+    for (const item of manifest.values()) {
+      if (/\bcover-image\b/i.test(item.properties)) {
+        const resolved = resolveZipPath(opfDir, item.href);
+        const entry = findZipFileCaseInsensitive(zip, resolved);
+        if (entry) {
+          coverCandidate = { entry, path: resolved, mediaType: item.mediaType };
+          break;
+        }
+      }
+    }
+
+    // 2) EPUB 2: <meta name="cover" content="cover-id" />
+    if (!coverCandidate) {
+      const metaTagRegex = /<meta\b([^>]+)\/?>/gi;
+      let metaMatch: RegExpExecArray | null;
+      while ((metaMatch = metaTagRegex.exec(opfXml)) !== null) {
+        const attrs = metaMatch[1];
+        const nameMatch = attrs.match(/\bname=["']cover["']/i);
+        const contentMatch = attrs.match(/\bcontent=["']([^"']+)["']/i);
+        if (nameMatch && contentMatch) {
+          const coverIdOrHref = contentMatch[1].trim();
+          const item = manifest.get(coverIdOrHref);
+          if (item) {
+            const resolved = resolveZipPath(opfDir, item.href);
+            if (isImagePathOrType(item.href, item.mediaType)) {
+              const entry = findZipFileCaseInsensitive(zip, resolved);
+              if (entry) {
+                coverCandidate = { entry, path: resolved, mediaType: item.mediaType };
+                break;
+              }
+            } else {
+              const fromHtml = await extractImageFromCoverHtml(zip, resolved);
+              if (fromHtml) {
+                coverCandidate = fromHtml;
+                break;
+              }
+            }
+          } else {
+            const resolved = resolveZipPath(opfDir, coverIdOrHref);
+            const entry = findZipFileCaseInsensitive(zip, resolved);
+            if (entry && isImagePathOrType(resolved)) {
+              coverCandidate = { entry, path: resolved };
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // 3) Manifest image item whose id or href mentions cover/bia
+    if (!coverCandidate) {
+      for (const item of manifest.values()) {
+        if (
+          isImagePathOrType(item.href, item.mediaType) &&
+          /(?:^|[/_-])(cover|bia)(?:[._-]|$)/i.test(`${item.id} ${item.href}`)
+        ) {
+          const resolved = resolveZipPath(opfDir, item.href);
+          const entry = findZipFileCaseInsensitive(zip, resolved);
+          if (entry) {
+            coverCandidate = { entry, path: resolved, mediaType: item.mediaType };
+            break;
+          }
+        }
+      }
+    }
+
+    // 4) Guide <reference type="cover" href="...xhtml" />
+    if (!coverCandidate) {
+      const guideMatch = opfXml.match(
+        /<reference\b[^>]*\btype=["']cover["'][^>]*\bhref=["']([^"']+)["']|<reference\b[^>]*\bhref=["']([^"']+)["'][^>]*\btype=["']cover["']/i
+      );
+      const guideHref = guideMatch?.[1] ?? guideMatch?.[2];
+      if (guideHref) {
+        const resolved = resolveZipPath(opfDir, guideHref);
+        const fromHtml = await extractImageFromCoverHtml(zip, resolved);
+        if (fromHtml) {
+          coverCandidate = fromHtml;
+        }
       }
     }
 
@@ -294,6 +437,44 @@ export async function parseEpubBuffer(
       ) {
         orderedHtmlPaths.push(resolveZipPath(opfDir, item.href));
       }
+    }
+
+    // 5) Check first spine page (often cover.xhtml / titlepage.xhtml) if still no cover
+    if (!coverCandidate && orderedHtmlPaths.length > 0) {
+      const firstPath = orderedHtmlPaths[0];
+      if (/cover|title|bia/i.test(firstPath)) {
+        const fromHtml = await extractImageFromCoverHtml(zip, firstPath);
+        if (fromHtml) {
+          coverCandidate = fromHtml;
+        }
+      }
+    }
+  }
+
+  // 6) Fallback scan of ZIP image entries
+  if (!coverCandidate) {
+    const allImageKeys = Object.keys(zip.files)
+      .filter((name) => !zip.files[name].dir && /\.(jpe?g|png|webp|gif)$/i.test(name))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+    const preferredKey =
+      allImageKeys.find((name) => /cover|bia/i.test(name)) ??
+      (allImageKeys.length === 1 ? allImageKeys[0] : undefined);
+
+    if (preferredKey) {
+      coverCandidate = { entry: zip.files[preferredKey], path: preferredKey };
+    }
+  }
+
+  if (coverCandidate) {
+    try {
+      const mime = inferImageMimeType(coverCandidate.path, coverCandidate.mediaType);
+      const base64 = await coverCandidate.entry.async("base64");
+      if (base64) {
+        suggestedCoverUrl = `data:${mime};base64,${base64}`;
+      }
+    } catch {
+      // Non-fatal: fall back to generated cover if image entry is corrupt
     }
   }
 
@@ -347,6 +528,7 @@ export async function parseEpubBuffer(
     suggestedTitle,
     suggestedAuthor,
     suggestedDescription,
+    suggestedCoverUrl,
     chapters,
     removedSpamLines: totalRemovedSpam,
     sourceType: "epub",
