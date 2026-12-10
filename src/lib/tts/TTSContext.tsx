@@ -41,10 +41,22 @@ import {
   tickSleepTimer,
 } from "./sleepTimer";
 import { audioEngine } from "./audioEngine";
+import {
+  ambientAudio,
+  clampAmbientVolume,
+  DEFAULT_AMBIENT_VOLUME,
+} from "./ambientAudio";
 
 export type ChapterChangeRequester = (
   nextIndex: number
 ) => Promise<Chapter | null>;
+
+export interface OfflineDownloadState {
+  active: boolean;
+  done: number;
+  total: number;
+  label: string;
+}
 
 export interface TTSContextValue {
   // State
@@ -64,6 +76,7 @@ export interface TTSContextValue {
   currentParagraphIndex: number;
   settings: TTSSettings;
   sleepTimer: SleepTimerState;
+  offlineDownload: OfflineDownloadState;
   isExpanded: boolean;
 
   // Actions
@@ -86,6 +99,8 @@ export interface TTSContextValue {
   ) => void;
   prewarmChapter: (chapter: Chapter) => void;
   prewarmVoiceForCurrentChunk: (voiceId: string) => void;
+  downloadUpcomingChapters: (chapterCount?: number) => Promise<void>;
+  cancelOfflineDownload: () => void;
   playFromParagraph: (paragraphIndex?: number) => Promise<void>;
   togglePlay: () => Promise<void>;
   pause: () => void;
@@ -218,10 +233,17 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const [sleepTimer, setSleepTimer] = useState<SleepTimerState>(() =>
     createInitialSleepTimer()
   );
+  const [offlineDownload, setOfflineDownload] = useState<OfflineDownloadState>({
+    active: false,
+    done: 0,
+    total: 0,
+    label: "",
+  });
   const [isExpanded, setExpanded] = useState(false);
 
   // Refs for synchronous access inside audio callbacks without stale closures
   const chapterChangeRef = useRef<ChapterChangeRequester | null>(null);
+  const offlineDownloadAbortRef = useRef<AbortController | null>(null);
   const sentencesRef = useRef<TTSSentence[]>([]);
   const sentenceIndexRef = useRef(0);
   const settingsRef = useRef<TTSSettings>(DEFAULT_TTS_SETTINGS);
@@ -285,13 +307,20 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     audioEngine.attachAudioElement(audioRef.current);
     return () => {
+      if (offlineDownloadAbortRef.current) {
+        offlineDownloadAbortRef.current.abort();
+        offlineDownloadAbortRef.current = null;
+      }
+      ambientAudio.dispose();
       audioEngine.stop();
     };
   }, []);
 
   const geminiApiKeyRef = useRef<string>("");
+  const azureSpeechKeyRef = useRef<string>("");
+  const azureSpeechRegionRef = useRef<string>("southeastasia");
 
-  // Load persisted TTS settings & optional Gemini key from IndexedDB
+  // Load persisted TTS settings & optional Gemini/Azure keys from IndexedDB
   useEffect(() => {
     let mounted = true;
     getSettings()
@@ -299,10 +328,22 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         if (!mounted || !readerSettings) return;
         geminiApiKeyRef.current = readerSettings.geminiApiKey ?? "";
         audioEngine.setGeminiApiKey(geminiApiKeyRef.current);
+        azureSpeechKeyRef.current = readerSettings.azureSpeechKey ?? "";
+        azureSpeechRegionRef.current =
+          readerSettings.azureSpeechRegion ?? "southeastasia";
+        audioEngine.setAzureSpeechConfig(
+          azureSpeechKeyRef.current,
+          azureSpeechRegionRef.current
+        );
         if (readerSettings.tts) {
           const normalizedTts: TTSSettings = {
+            ...DEFAULT_TTS_SETTINGS,
             ...readerSettings.tts,
             voiceId: resolveSupportedVoiceId(readerSettings.tts.voiceId),
+            ambientMode: readerSettings.tts.ambientMode ?? "off",
+            ambientVolume: clampAmbientVolume(
+              readerSettings.tts.ambientVolume ?? DEFAULT_AMBIENT_VOLUME
+            ),
           };
           setSettings(normalizedTts);
           settingsRef.current = normalizedTts;
@@ -321,10 +362,22 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       if (!detail) return;
       geminiApiKeyRef.current = detail.geminiApiKey ?? "";
       audioEngine.setGeminiApiKey(geminiApiKeyRef.current);
+      azureSpeechKeyRef.current = detail.azureSpeechKey ?? "";
+      azureSpeechRegionRef.current =
+        detail.azureSpeechRegion ?? "southeastasia";
+      audioEngine.setAzureSpeechConfig(
+        azureSpeechKeyRef.current,
+        azureSpeechRegionRef.current
+      );
       if (detail.tts) {
         const normalizedTts: TTSSettings = {
+          ...DEFAULT_TTS_SETTINGS,
           ...detail.tts,
           voiceId: resolveSupportedVoiceId(detail.tts.voiceId),
+          ambientMode: detail.tts.ambientMode ?? "off",
+          ambientVolume: clampAmbientVolume(
+            detail.tts.ambientVolume ?? DEFAULT_AMBIENT_VOLUME
+          ),
         };
         setSettings(normalizedTts);
         settingsRef.current = normalizedTts;
@@ -337,6 +390,42 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("truyenam:settings-updated", onSettingsUpdated);
     };
   }, []);
+
+  // Auto-save TTS spoken paragraph progress (debounced ~800ms) so reopening resumes at the exact spoken paragraph
+  useEffect(() => {
+    if (!isPlaying || !activeNovel || !activeChapter) return;
+    const novelId = activeNovel.id;
+    const chapterIndex = activeChapter.index;
+    const totalParagraphs = Math.max(1, activeChapter.paragraphs.length);
+    const scrollPercent = Math.min(
+      100,
+      Math.max(
+        0,
+        Math.round(((currentParagraphIndex + 1) / totalParagraphs) * 100)
+      )
+    );
+    const timer = window.setTimeout(() => {
+      void saveProgress({
+        novelId,
+        chapterIndex,
+        paragraphIndex: currentParagraphIndex,
+        scrollPercent,
+        lastReadAt: Date.now(),
+      }).catch(() => {});
+    }, 800);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isPlaying, activeNovel, activeChapter, currentParagraphIndex]);
+
+  // Sync procedural Web Audio ambient BGM with TTS playback state
+  useEffect(() => {
+    ambientAudio.sync({
+      mode: settings.ambientMode ?? "off",
+      volume: settings.ambientVolume ?? DEFAULT_AMBIENT_VOLUME,
+      playing: isPlaying,
+    });
+  }, [isPlaying, settings.ambientMode, settings.ambientVolume]);
 
   // Sync Media Session metadata whenever active novel/chapter changes
   useEffect(() => {
@@ -351,6 +440,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
   const stop = useCallback(() => {
     cancelPendingVoiceSwitch();
+    ambientAudio.stop();
     audioEngine.stop();
     isPlayingRef.current = false;
     isLoadingRef.current = false;
@@ -366,7 +456,31 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   }, [cancelPendingVoiceSwitch]);
 
   const pause = useCallback(() => {
+    const wasPlaying = isPlayingRef.current;
+    const novel = activeNovelRef.current;
+    const chapter = activeChapterRef.current;
+    if (wasPlaying && novel && chapter) {
+      const paraIdx =
+        sentencesRef.current[sentenceIndexRef.current]?.paragraphIndex ?? 0;
+      const scrollPercent = Math.min(
+        100,
+        Math.max(
+          0,
+          Math.round(
+            ((paraIdx + 1) / Math.max(1, chapter.paragraphs.length)) * 100
+          )
+        )
+      );
+      void saveProgress({
+        novelId: novel.id,
+        chapterIndex: chapter.index,
+        paragraphIndex: paraIdx,
+        scrollPercent,
+        lastReadAt: Date.now(),
+      }).catch(() => {});
+    }
     cancelPendingVoiceSwitch();
+    ambientAudio.pause();
     audioEngine.pause();
     isPlayingRef.current = false;
     isLoadingRef.current = false;
@@ -385,8 +499,11 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       );
       setSleepTimer(nextState);
       audioEngine.setVolumeFactor(nextState.volumeFactor);
+      ambientAudio.setMasterFactor(nextState.volumeFactor);
 
       if (shouldStop) {
+        ambientAudio.pause();
+        ambientAudio.setMasterFactor(1);
         audioEngine.pause();
         audioEngine.setVolumeFactor(1);
         isPlayingRef.current = false;
@@ -676,6 +793,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     async (paragraphIndex = 0) => {
       // Synchronously unlock iOS WebKit audio session inside user tap gesture
       audioEngine.unlockAudioSession();
+      ambientAudio.unlock();
       setIsFallbackMode(false);
       isFallbackRef.current = false;
       setFallbackNotice(null);
@@ -750,6 +868,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     audioEngine.unlockAudioSession();
+    ambientAudio.unlock();
     await playSentenceAtIndex(sentenceIndexRef.current);
   }, [pause, playSentenceAtIndex]);
 
@@ -913,7 +1032,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       setSettings(merged);
 
       const engineAfter = getVoiceEngine(merged.voiceId);
-      const usesClientRateAfter = isClientSideRateVoice(merged.voiceId);
+      const usesClientRateAfter =
+        isClientSideRateVoice(merged.voiceId) &&
+        !(engineAfter !== "gemini" && audioEngine.hasAzureSpeechKey());
       const synthesisChanged =
         (partial.provider !== undefined && partial.provider !== prev.provider) ||
         (partial.voiceId !== undefined && partial.voiceId !== prev.voiceId) ||
@@ -926,6 +1047,17 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
       if (partial.keepAwake !== undefined) {
         void audioEngine.setKeepAwake(partial.keepAwake);
+      }
+
+      if (
+        partial.ambientMode !== undefined ||
+        partial.ambientVolume !== undefined
+      ) {
+        ambientAudio.sync({
+          mode: merged.ambientMode ?? "off",
+          volume: merged.ambientVolume ?? DEFAULT_AMBIENT_VOLUME,
+          playing: isPlayingRef.current,
+        });
       }
 
       // Reset fallback mode if user explicitly switches provider or voice
@@ -1135,17 +1267,150 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
   const setSleepTimerDuration = useCallback((minutes: number) => {
     audioEngine.setVolumeFactor(1);
+    ambientAudio.setMasterFactor(1);
     setSleepTimer(startDurationTimer(minutes));
   }, []);
 
   const setSleepTimerEndOfChapter = useCallback(() => {
     audioEngine.setVolumeFactor(1);
+    ambientAudio.setMasterFactor(1);
     setSleepTimer(startEndOfChapterTimer());
   }, []);
 
   const cancelSleepTimer = useCallback(() => {
     audioEngine.setVolumeFactor(1);
+    ambientAudio.setMasterFactor(1);
     setSleepTimer(createInitialSleepTimer());
+  }, []);
+
+  const cancelOfflineDownload = useCallback(() => {
+    if (offlineDownloadAbortRef.current) {
+      offlineDownloadAbortRef.current.abort();
+      offlineDownloadAbortRef.current = null;
+    }
+    setOfflineDownload({ active: false, done: 0, total: 0, label: "" });
+  }, []);
+
+  const downloadUpcomingChapters = useCallback(async (chapterCount = 3) => {
+    const novel = activeNovelRef.current;
+    const currentChap = activeChapterRef.current;
+    if (!novel || !currentChap) return;
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setOfflineDownload({
+        active: false,
+        done: 0,
+        total: 0,
+        label: "Đang ngoại tuyến, hãy kết nối mạng để tải trước chương.",
+      });
+      return;
+    }
+
+    if (offlineDownloadAbortRef.current) {
+      offlineDownloadAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    offlineDownloadAbortRef.current = controller;
+
+    const count = Math.max(1, Math.min(10, Math.floor(chapterCount)));
+    const targetSettings = settingsRef.current;
+
+    setOfflineDownload({
+      active: true,
+      done: 0,
+      total: 0,
+      label: "Đang chuẩn bị danh sách chương...",
+    });
+
+    try {
+      const loadedChapters: Chapter[] = [];
+      for (let offset = 0; offset < count; offset++) {
+        if (controller.signal.aborted) return;
+        const targetIndex = currentChap.index + offset;
+        const chap =
+          offset === 0
+            ? currentChap
+            : await getChapter(novel.id, targetIndex);
+        if (controller.signal.aborted) return;
+        if (!chap) break;
+        loadedChapters.push(chap);
+      }
+
+      const tasks: Array<{ chapterIndex: number; sentence: TTSSentence }> = [];
+      for (const chap of loadedChapters) {
+        const chunks = buildChunksForChapter(chap, targetSettings.voiceId);
+        for (const sentence of chunks) {
+          tasks.push({ chapterIndex: chap.index, sentence });
+        }
+      }
+
+      if (controller.signal.aborted) return;
+      if (tasks.length === 0) {
+        setOfflineDownload({
+          active: false,
+          done: 0,
+          total: 0,
+          label: "Không tìm thấy đoạn văn bản nào để tải.",
+        });
+        return;
+      }
+
+      const total = tasks.length;
+      let done = 0;
+      let cursor = 0;
+      setOfflineDownload({
+        active: true,
+        done: 0,
+        total,
+        label: `Đang tải C.${loadedChapters[0].index} (0/${total})`,
+      });
+
+      const workerCount = Math.min(2, total);
+      const runWorker = async () => {
+        while (!controller.signal.aborted) {
+          const nextIdx = cursor++;
+          if (nextIdx >= total) break;
+          const task = tasks[nextIdx];
+          await audioEngine.prewarmSentence(
+            task.sentence,
+            targetSettings,
+            controller.signal
+          );
+          if (controller.signal.aborted) return;
+          done += 1;
+          setOfflineDownload({
+            active: true,
+            done,
+            total,
+            label: `Đang tải C.${task.chapterIndex} (${done}/${total})`,
+          });
+        }
+      };
+
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+      if (!controller.signal.aborted) {
+        setOfflineDownload({
+          active: false,
+          done: total,
+          total,
+          label: `Đã tải sẵn ${loadedChapters.length} chương (${total} đoạn) để nghe ngoại tuyến`,
+        });
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setOfflineDownload({
+          active: false,
+          done: 0,
+          total: 0,
+          label: "Tải ngoại tuyến gặp sự cố mạng, vui lòng thử lại.",
+        });
+      }
+    } finally {
+      if (offlineDownloadAbortRef.current === controller) {
+        offlineDownloadAbortRef.current = null;
+      }
+    }
   }, []);
 
   const prewarmChapter = useCallback((chapter: Chapter) => {
@@ -1231,6 +1496,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       currentSentenceIndex,
       currentParagraphIndex,
       settings,
+      offlineDownload,
       isExpanded,
       loadChapterForTTS,
       registerChapterChangeRequester,
@@ -1238,6 +1504,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       syncChapterOnNavigate,
       prewarmChapter,
       prewarmVoiceForCurrentChunk,
+      downloadUpcomingChapters,
+      cancelOfflineDownload,
       playFromParagraph,
       togglePlay,
       pause,
@@ -1270,6 +1538,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       currentSentenceIndex,
       currentParagraphIndex,
       settings,
+      offlineDownload,
       isExpanded,
       loadChapterForTTS,
       registerChapterChangeRequester,
@@ -1277,6 +1546,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       syncChapterOnNavigate,
       prewarmChapter,
       prewarmVoiceForCurrentChunk,
+      downloadUpcomingChapters,
+      cancelOfflineDownload,
       playFromParagraph,
       togglePlay,
       pause,

@@ -1,7 +1,7 @@
 "use client";
 
 import { MarkdownText } from "@/components/common/MarkdownText";
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   X,
   Sparkles,
@@ -13,7 +13,20 @@ import {
   EyeOff,
   Copy,
   Check,
+  RefreshCw,
+  BookMarked,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
+import {
+  deleteAICache,
+  getAICache,
+  getNovelGlossary,
+  makeSummaryCacheKey,
+  makeTermCacheKey,
+  setAICache,
+  type AICacheEntry,
+} from "@/lib/db/database";
 import type { AIActionType, AIRequestPayload, AIResponsePayload, Chapter } from "@/types/novel";
 
 interface AIAssistDrawerProps {
@@ -27,7 +40,14 @@ interface AIAssistDrawerProps {
   useSmoothedView: boolean;
   onApplySmoothed: (paragraphs: string[]) => void;
   onToggleSmoothedView: (enabled: boolean) => void;
+  initialTerm?: string;
+  autoExplainNonce?: number;
 }
+
+type LastCachedAction =
+  | { kind: "summary" }
+  | { kind: "term"; term: string }
+  | null;
 
 export function AIAssistDrawer({
   open,
@@ -40,13 +60,218 @@ export function AIAssistDrawer({
   useSmoothedView,
   onApplySmoothed,
   onToggleSmoothedView,
+  initialTerm,
+  autoExplainNonce,
 }: AIAssistDrawerProps) {
+  const novelId = currentChapter.novelId;
   const [term, setTerm] = useState("");
   const [loadingAction, setLoadingAction] = useState<AIActionType | null>(null);
   const [resultText, setResultText] = useState<string>("");
   const [resultHeading, setResultHeading] = useState<string>("");
+  const [resultFromCache, setResultFromCache] = useState<boolean>(false);
+  const [lastAction, setLastAction] = useState<LastCachedAction>(null);
+  const [glossary, setGlossary] = useState<AICacheEntry[]>([]);
+  const [glossaryExpanded, setGlossaryExpanded] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const lastHandledNonceRef = useRef<number>(0);
+
+  const callAI = useCallback(
+    async (payload: AIRequestPayload): Promise<AIResponsePayload> => {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (geminiApiKey?.trim()) {
+        headers["x-gemini-api-key"] = geminiApiKey.trim();
+      }
+
+      const res = await fetch("/api/ai", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await res.json()) as AIResponsePayload;
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "Không thể kết nối Trợ lý AI.");
+      }
+      return data;
+    },
+    [geminiApiKey]
+  );
+
+  const runSummarize = useCallback(
+    async (bypassCache = false) => {
+      const target = previousChapter ?? currentChapter;
+      const heading = previousChapter
+        ? `Tóm tắt chương trước (${target.title})`
+        : `Tóm tắt ${target.title}`;
+      const cacheKey = makeSummaryCacheKey(novelId, target.index);
+
+      setError(null);
+
+      if (!bypassCache) {
+        try {
+          const cached = await getAICache(cacheKey);
+          if (cached?.result) {
+            setResultHeading(heading);
+            setResultText(cached.result);
+            setResultFromCache(true);
+            setLastAction({ kind: "summary" });
+            return;
+          }
+        } catch {
+          // Proceed to live AI call if IndexedDB read fails
+        }
+      }
+
+      setLoadingAction("summarize-chapter");
+      try {
+        const data = await callAI({
+          action: "summarize-chapter",
+          novelTitle,
+          chapterTitle: target.title,
+          content: target.paragraphs.join("\n\n").slice(0, 12000),
+        });
+        const result = (data.result || "").trim();
+        setResultHeading(heading);
+        setResultText(result);
+        setResultFromCache(false);
+        setLastAction({ kind: "summary" });
+
+        if (result) {
+          try {
+            await setAICache({
+              id: cacheKey,
+              novelId,
+              kind: "summary",
+              chapterIndex: target.index,
+              result,
+            });
+          } catch {
+            // Ignore cache write errors
+          }
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Lỗi gọi AI.");
+      } finally {
+        setLoadingAction(null);
+      }
+    },
+    [callAI, currentChapter, novelId, novelTitle, previousChapter]
+  );
+
+  const runExplainTerm = useCallback(
+    async (rawTerm: string, bypassCache = false) => {
+      const cleanedTerm = rawTerm.trim();
+      if (!cleanedTerm) return;
+
+      const cacheKey = makeTermCacheKey(novelId, cleanedTerm);
+      setError(null);
+
+      if (!bypassCache) {
+        try {
+          const cached = await getAICache(cacheKey);
+          if (cached?.result) {
+            const displayTerm = cached.term || cleanedTerm;
+            setResultHeading(`Giải thích: ${displayTerm}`);
+            setResultText(cached.result);
+            setResultFromCache(true);
+            setLastAction({ kind: "term", term: displayTerm });
+            return;
+          }
+        } catch {
+          // Proceed to live AI call if IndexedDB read fails
+        }
+      }
+
+      setLoadingAction("explain-term");
+      try {
+        const data = await callAI({
+          action: "explain-term",
+          novelTitle,
+          chapterTitle: currentChapter.title,
+          term: cleanedTerm,
+          content: currentChapter.paragraphs.join("\n\n").slice(0, 8000),
+        });
+        const result = (data.result || "").trim();
+        setResultHeading(`Giải thích: ${cleanedTerm}`);
+        setResultText(result);
+        setResultFromCache(false);
+        setLastAction({ kind: "term", term: cleanedTerm });
+
+        if (result) {
+          try {
+            const saved = await setAICache({
+              id: cacheKey,
+              novelId,
+              kind: "term",
+              chapterIndex: currentChapter.index,
+              term: cleanedTerm,
+              result,
+            });
+            setGlossary((prev) => [
+              saved,
+              ...prev.filter((item) => item.id !== saved.id),
+            ]);
+          } catch {
+            // Ignore cache write errors
+          }
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Lỗi gọi AI.");
+      } finally {
+        setLoadingAction(null);
+      }
+    },
+    [callAI, currentChapter, novelId, novelTitle]
+  );
+
+  // Load saved novel glossary whenever drawer opens
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    getNovelGlossary(novelId)
+      .then((entries) => {
+        if (!cancelled) {
+          setGlossary(entries);
+        }
+      })
+      .catch(() => {
+        // ignore IndexedDB errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, novelId]);
+
+  // Auto-explain term triggered from text selection popover
+  useEffect(() => {
+    if (!open) return;
+    if (
+      typeof autoExplainNonce !== "number" ||
+      autoExplainNonce <= 0 ||
+      autoExplainNonce === lastHandledNonceRef.current
+    ) {
+      return;
+    }
+
+    lastHandledNonceRef.current = autoExplainNonce;
+    const cleaned = initialTerm?.trim() ?? "";
+    if (!cleaned) return;
+
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setTerm(cleaned);
+      void runExplainTerm(cleaned, false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, initialTerm, autoExplainNonce, runExplainTerm]);
 
   if (!open) return null;
 
@@ -61,72 +286,51 @@ export function AIAssistDrawer({
     }
   };
 
-  const callAI = async (payload: AIRequestPayload): Promise<AIResponsePayload> => {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (geminiApiKey?.trim()) {
-      headers["x-gemini-api-key"] = geminiApiKey.trim();
-    }
-
-    const res = await fetch("/api/ai", {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
-
-    const data = (await res.json()) as AIResponsePayload;
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error || "Không thể kết nối Trợ lý AI.");
-    }
-    return data;
+  const handleSummarize = () => {
+    void runSummarize(false);
   };
 
-  const handleSummarize = async () => {
-    const target = previousChapter ?? currentChapter;
-    setLoadingAction("summarize-chapter");
-    setError(null);
-    try {
-      const data = await callAI({
-        action: "summarize-chapter",
-        novelTitle,
-        chapterTitle: target.title,
-        content: target.paragraphs.join("\n\n").slice(0, 12000),
-      });
-      setResultHeading(
-        previousChapter
-          ? `Tóm tắt chương trước (${target.title})`
-          : `Tóm tắt ${target.title}`
-      );
-      setResultText(data.result || "");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Lỗi gọi AI.");
-    } finally {
-      setLoadingAction(null);
-    }
-  };
-
-  const handleExplainTerm = async (e: React.FormEvent) => {
+  const handleExplainTerm = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanedTerm = term.trim();
-    if (!cleanedTerm) return;
+    void runExplainTerm(term, false);
+  };
 
-    setLoadingAction("explain-term");
+  const handleRefreshCachedResult = () => {
+    if (!lastAction || loadingAction !== null) return;
+    if (lastAction.kind === "summary") {
+      void runSummarize(true);
+    } else {
+      void runExplainTerm(lastAction.term, true);
+    }
+  };
+
+  const handleSelectGlossaryEntry = (entry: AICacheEntry) => {
+    const label = entry.term || "";
+    setTerm(label);
     setError(null);
+    setResultHeading(`Giải thích: ${label}`);
+    setResultText(entry.result);
+    setResultFromCache(true);
+    setLastAction({ kind: "term", term: label });
+  };
+
+  const handleDeleteGlossaryEntry = async (
+    e: React.MouseEvent,
+    entry: AICacheEntry
+  ) => {
+    e.stopPropagation();
     try {
-      const data = await callAI({
-        action: "explain-term",
-        novelTitle,
-        chapterTitle: currentChapter.title,
-        term: cleanedTerm,
-        content: currentChapter.paragraphs.join("\n\n").slice(0, 8000),
-      });
-      setResultHeading(`Giải thích: ${cleanedTerm}`);
-      setResultText(data.result || "");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Lỗi gọi AI.");
-    } finally {
-      setLoadingAction(null);
+      await deleteAICache(entry.id);
+    } catch {
+      // ignore DB delete errors
+    }
+    setGlossary((prev) => prev.filter((item) => item.id !== entry.id));
+    if (
+      resultFromCache &&
+      lastAction?.kind === "term" &&
+      makeTermCacheKey(novelId, lastAction.term) === entry.id
+    ) {
+      setResultFromCache(false);
     }
   };
 
@@ -152,6 +356,8 @@ export function AIAssistDrawer({
         setResultText(
           `Đã làm mượt ${smoothed.length} đoạn văn và bật chế độ xem bản biên tập.`
         );
+        setResultFromCache(false);
+        setLastAction(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Lỗi gọi AI.");
@@ -307,6 +513,74 @@ export function AIAssistDrawer({
             </div>
           </form>
 
+          {/* Saved Novel Glossary */}
+          {glossary.length > 0 && (
+            <div
+              className="rounded-2xl border p-3"
+              style={{
+                backgroundColor: "var(--reader-bg)",
+                borderColor: "var(--reader-border)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setGlossaryExpanded((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold uppercase tracking-wide"
+                style={{ color: "var(--reader-muted)" }}
+                aria-expanded={glossaryExpanded}
+              >
+                <span className="flex items-center gap-1.5">
+                  <BookMarked
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: "var(--reader-accent)" }}
+                  />
+                  <span>Từ điển truyện đã lưu ({glossary.length})</span>
+                </span>
+                {glossaryExpanded ? (
+                  <ChevronUp className="h-4 w-4 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0" />
+                )}
+              </button>
+
+              {glossaryExpanded && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {glossary.map((entry) => {
+                    const label = entry.term || entry.id;
+                    return (
+                      <div
+                        key={entry.id}
+                        className="inline-flex max-w-full items-center rounded-full border text-xs transition"
+                        style={{
+                          backgroundColor: "var(--reader-surface)",
+                          borderColor: "var(--reader-border)",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectGlossaryEntry(entry)}
+                          className="min-w-0 max-w-[200px] truncate py-1 pl-2.5 pr-1.5 text-left font-medium hover:opacity-80"
+                          title={`Xem lại: ${label}`}
+                        >
+                          {label}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => void handleDeleteGlossaryEntry(e, entry)}
+                          aria-label={`Xóa thuật ngữ ${label}`}
+                          title="Xóa khỏi từ điển"
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full opacity-60 transition hover:opacity-100"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Error state */}
           {error && (
             <div className="rounded-2xl border border-red-500/40 bg-red-500/10 p-3.5 text-sm text-red-300">
@@ -328,7 +602,7 @@ export function AIAssistDrawer({
                 style={{ borderColor: "var(--reader-border)" }}
               >
                 <div
-                  className="text-xs font-bold uppercase tracking-wide"
+                  className="min-w-0 text-xs font-bold uppercase tracking-wide"
                   style={{ color: "var(--reader-accent)" }}
                 >
                   {resultHeading}
@@ -355,6 +629,24 @@ export function AIAssistDrawer({
                   )}
                 </button>
               </div>
+              {resultFromCache && lastAction && (
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRefreshCachedResult}
+                    disabled={loadingAction !== null}
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:opacity-85 disabled:opacity-50"
+                    style={{
+                      backgroundColor: "var(--reader-surface)",
+                      borderColor: "var(--reader-border)",
+                      color: "var(--reader-muted)",
+                    }}
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>Từ bộ nhớ đệm · Hỏi lại AI</span>
+                  </button>
+                </div>
+              )}
               <MarkdownText text={resultText} />
             </div>
           )}

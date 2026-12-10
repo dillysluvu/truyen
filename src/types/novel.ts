@@ -109,11 +109,15 @@ export interface ReaderSettings {
   blueLightFilter: number; // 0..40 (% opacity of warm amber overlay)
   sidebarPinned: boolean; // Desktop TOC sidebar pin state
   geminiApiKey?: string; // Optional user-supplied Gemini API key (stored locally)
+  azureSpeechKey?: string; // Optional user-supplied Azure Speech F0 key (stored locally)
+  azureSpeechRegion?: string; // Optional Azure Speech region (default "southeastasia")
   tts: TTSSettings;
   updatedAt: number;
 }
 
 export type NarrationStyleId = "natural" | "wuxia" | "bedtime" | "dramatic";
+
+export type AmbientSoundMode = "off" | "rain" | "wind" | "fireplace";
 
 export const DEFAULT_TTS_SETTINGS: TTSSettings = {
   provider: "edge-tts",
@@ -121,6 +125,8 @@ export const DEFAULT_TTS_SETTINGS: TTSSettings = {
   rate: 1.05,
   pitch: 0,
   narrationStyle: "natural",
+  ambientMode: "off",
+  ambientVolume: 0.15,
   autoAdvanceChapter: true,
   autoScroll: true,
   keepAwake: true,
@@ -138,6 +144,8 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   blueLightFilter: 0,
   sidebarPinned: false,
   geminiApiKey: "",
+  azureSpeechKey: "",
+  azureSpeechRegion: "southeastasia",
   tts: DEFAULT_TTS_SETTINGS,
   updatedAt: 0,
 };
@@ -370,6 +378,8 @@ export interface TTSSettings {
   rate: number; // 0.75..2.5
   pitch: number; // -20..+20 (Hz / %)
   narrationStyle?: NarrationStyleId;
+  ambientMode?: AmbientSoundMode;
+  ambientVolume?: number; // 0.05..0.35
   autoAdvanceChapter: boolean;
   autoScroll: boolean;
   keepAwake: boolean;

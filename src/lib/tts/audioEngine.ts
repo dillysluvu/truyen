@@ -25,7 +25,7 @@ const GEMINI_PREFETCH_AHEAD_COUNT = 1;
 const BLOB_LRU_MAX_ENTRIES = 20;
 const PREVIEW_CACHE_MAX_ENTRIES = 8;
 const PERSISTENT_CACHE_NAME = "truyen-am-tts-v2";
-const PERSISTENT_CACHE_MAX_ENTRIES = 60;
+const PERSISTENT_CACHE_MAX_ENTRIES = 250;
 
 /**
  * Deterministic compact 64-bit hex fingerprint (dual FNV-1a) for Cache API URLs.
@@ -126,9 +126,27 @@ export class AudioEngine {
   private artworkCache = new Map<string, string>();
   private visibilityListenerBound = false;
   private geminiApiKey = "";
+  private azureSpeechKey = "";
+  private azureSpeechRegion = "southeastasia";
 
   setGeminiApiKey(key?: string): void {
     this.geminiApiKey = (key ?? "").trim();
+  }
+
+  setAzureSpeechConfig(key?: string, region?: string): void {
+    const nextKey = (key ?? "").trim();
+    const nextRegion = (region ?? "").trim() || "southeastasia";
+    const changed =
+      nextKey !== this.azureSpeechKey || nextRegion !== this.azureSpeechRegion;
+    this.azureSpeechKey = nextKey;
+    this.azureSpeechRegion = nextRegion;
+    if (changed) {
+      this.clearPrefetchCache();
+    }
+  }
+
+  hasAzureSpeechKey(): boolean {
+    return this.azureSpeechKey.length > 0;
   }
 
   attachAudioElement(el: HTMLAudioElement | null): void {
@@ -276,9 +294,11 @@ export class AudioEngine {
     const tuning =
       engine === "gemini"
         ? `gem|${settings.narrationStyle ?? "natural"}`
-        : engine === "tiktok"
-          ? "tiktok"
-          : `${settings.rate.toFixed(2)}|${settings.pitch}`;
+        : this.azureSpeechKey
+          ? `azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}`
+          : engine === "tiktok"
+            ? "tiktok"
+            : `${settings.rate.toFixed(2)}|${settings.pitch}`;
     return `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.globalIndex}|${sentence.text}`;
   }
 
@@ -290,9 +310,11 @@ export class AudioEngine {
     const tuning =
       engine === "gemini"
         ? `gem|${settings.narrationStyle ?? "natural"}`
-        : engine === "tiktok"
-          ? "tiktok"
-          : `${settings.rate.toFixed(2)}|${settings.pitch}`;
+        : this.azureSpeechKey
+          ? `azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}`
+          : engine === "tiktok"
+            ? "tiktok"
+            : `${settings.rate.toFixed(2)}|${settings.pitch}`;
     const raw = `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.text}`;
     return `/__tts_cache__/v2/${hashCacheString(raw)}`;
   }
@@ -368,7 +390,7 @@ export class AudioEngine {
       });
       await cache.put(cacheUrl, response);
 
-      // Cap persistent Cache API store at PERSISTENT_CACHE_MAX_ENTRIES (~60)
+      // Cap persistent Cache API store at PERSISTENT_CACHE_MAX_ENTRIES (250)
       const keys = await cache.keys();
       if (keys.length > PERSISTENT_CACHE_MAX_ENTRIES) {
         const overflow = keys.length - PERSISTENT_CACHE_MAX_ENTRIES;
@@ -409,6 +431,8 @@ export class AudioEngine {
     const blob = useEdge
       ? await edgeTTSAdapter.synthesizeToBlob(sentence.text, settings, signal, {
           geminiApiKey: this.geminiApiKey,
+          azureSpeechKey: this.azureSpeechKey,
+          azureSpeechRegion: this.azureSpeechRegion,
           onResponseHeaders: (headers) => {
             const engine = (headers.get("x-tts-engine") ?? "").toLowerCase();
             const fallback = headers.get("x-tts-fallback");
@@ -435,7 +459,7 @@ export class AudioEngine {
 
     // 2. Persist real neural audio blobs to Cache API (never persist emergency gtranslate)
     if (!signal.aborted && responseEngine !== "gtranslate") {
-      void this.writePersistentCache(sentence, settings, blob, {
+      await this.writePersistentCache(sentence, settings, blob, {
         fellBackFromPro,
         serverFallback,
         clientSideRate,
@@ -530,8 +554,12 @@ export class AudioEngine {
    */
   async prewarmSentence(
     sentence: TTSSentence,
-    settings: TTSSettings
+    settings: TTSSettings,
+    signal?: AbortSignal
   ): Promise<void> {
+    if (signal?.aborted) {
+      return;
+    }
     if (
       typeof navigator !== "undefined" &&
       navigator.onLine === false
@@ -543,11 +571,24 @@ export class AudioEngine {
     }
 
     const key = this.buildCacheKey(sentence, settings);
-    if (this.blobLruCache.has(key) || this.prefetchCache.has(key)) {
+    if (this.blobLruCache.has(key)) {
+      return;
+    }
+
+    const existingPrefetch = this.prefetchCache.get(key);
+    if (existingPrefetch) {
+      try {
+        await existingPrefetch.promise;
+      } catch {
+        // ignore
+      }
       return;
     }
 
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    signal?.addEventListener("abort", onExternalAbort, { once: true });
+
     const entry: PrefetchEntry = {
       url: "",
       fellBackFromPro: false,
@@ -582,6 +623,8 @@ export class AudioEngine {
       await entry.promise;
     } catch {
       this.prefetchCache.delete(key);
+    } finally {
+      signal?.removeEventListener("abort", onExternalAbort);
     }
   }
 
@@ -907,9 +950,11 @@ export class AudioEngine {
     const cacheKey =
       voiceEngine === "gemini"
         ? `${settings.voiceId}|${settings.narrationStyle ?? "natural"}|${sampleText}`
-        : voiceEngine === "tiktok"
-          ? `${settings.voiceId}|tiktok|${sampleText}`
-          : `${settings.voiceId}|${settings.rate.toFixed(2)}|${settings.pitch}|${sampleText}`;
+        : this.azureSpeechKey
+          ? `${settings.voiceId}|azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}|${sampleText}`
+          : voiceEngine === "tiktok"
+            ? `${settings.voiceId}|tiktok|${sampleText}`
+            : `${settings.voiceId}|${settings.rate.toFixed(2)}|${settings.pitch}|${sampleText}`;
 
     try {
       let cached = this.previewCache.get(cacheKey);
@@ -921,6 +966,8 @@ export class AudioEngine {
           controller.signal,
           {
             geminiApiKey: this.geminiApiKey,
+            azureSpeechKey: this.azureSpeechKey,
+            azureSpeechRegion: this.azureSpeechRegion,
             onResponseHeaders: (headers) => {
               const engine = (headers.get("x-tts-engine") ?? "").toLowerCase();
               if (engine === "edge" || engine === "azure") {
@@ -1061,7 +1108,6 @@ export class AudioEngine {
     if (
       audio &&
       !forceFallback &&
-      !isOffline &&
       settings.provider !== "web-speech" &&
       this.activeCacheKey === key &&
       this.activeObjectUrl &&
@@ -1116,10 +1162,9 @@ export class AudioEngine {
     this.cancelCurrentPlayback();
     this.isPlayingState = true;
 
-    if (forceFallback || isOffline || settings.provider === "web-speech") {
-      const notice = isOffline
-        ? "Đang ngoại tuyến: tự động chuyển sang giọng đọc trình duyệt (Web Speech)."
-        : "Đang dùng giọng đọc dự phòng của trình duyệt (Web Speech). Trên iOS, giữ màn hình sáng để đọc liên tục.";
+    if (forceFallback || settings.provider === "web-speech") {
+      const notice =
+        "Đang dùng giọng đọc dự phòng của trình duyệt (Web Speech). Trên iOS, giữ màn hình sáng để đọc liên tục.";
       onFallbackActivated(notice);
       this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
       return;
@@ -1139,6 +1184,28 @@ export class AudioEngine {
       const lruHit = this.getCachedBlob(key);
       if (lruHit) {
         fetched = lruHit;
+      } else if (isOffline) {
+        // Offline playback: serve pre-downloaded neural audio from Browser Cache API if present
+        const diskHit = await this.readPersistentCache(sentence, settings);
+        if (controller.signal.aborted) {
+          if (diskHit) {
+            try {
+              URL.revokeObjectURL(diskHit.url);
+            } catch {
+              // ignore
+            }
+          }
+          return;
+        }
+        if (!diskHit) {
+          onFallbackActivated(
+            "Đang ngoại tuyến (chưa tải sẵn đoạn này): tự động chuyển sang giọng đọc trình duyệt (Web Speech)."
+          );
+          this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
+          return;
+        }
+        this.putCachedBlob(key, diskHit);
+        fetched = diskHit;
       } else {
         const inflight = this.prefetchCache.get(key);
         if (inflight) {

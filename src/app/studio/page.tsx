@@ -5,18 +5,22 @@ import Link from "next/link";
 import {
   ArrowLeft,
   BookPlus,
+  Check,
   CheckCircle2,
   ClipboardPaste,
+  Copy,
   Download,
   FileText,
   KeyRound,
   Library,
   Loader2,
   MoreHorizontal,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Trash2,
   Upload,
+  Volume2,
   Wand2,
 } from "lucide-react";
 import { MarkdownText } from "@/components/common/MarkdownText";
@@ -37,6 +41,7 @@ import {
 } from "@/lib/db/database";
 import { buildGeneratedCoverSvg } from "@/lib/db/coverGenerator";
 import { parseImportedFile, parseTxtToChapters } from "@/lib/db/importer";
+import { createLocalSyncCode, importSyncCode } from "@/lib/db/syncCode";
 import type {
   AIActionType,
   AIResponsePayload,
@@ -62,6 +67,17 @@ export default function StudioPage() {
   const [settings, setSettings] = useState<ReaderSettings | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [savingKey, setSavingKey] = useState(false);
+  const [azureKeyInput, setAzureKeyInput] = useState("");
+  const [azureRegionInput, setAzureRegionInput] = useState("southeastasia");
+  const [savingAzure, setSavingAzure] = useState(false);
+
+  // Quick cross-device sync code state
+  const [generatedSyncCode, setGeneratedSyncCode] = useState("");
+  const [creatingSyncCode, setCreatingSyncCode] = useState(false);
+  const [syncCopied, setSyncCopied] = useState(false);
+  const [syncCodeInput, setSyncCodeInput] = useState("");
+  const [importingSyncCode, setImportingSyncCode] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
   // Import state
   const [importInputTab, setImportInputTab] = useState<"file" | "paste">("file");
@@ -107,6 +123,8 @@ export default function StudioPage() {
     setNovels(allNovels);
     setSettings(currentSettings);
     setApiKeyInput(currentSettings.geminiApiKey ?? "");
+    setAzureKeyInput(currentSettings.azureSpeechKey ?? "");
+    setAzureRegionInput(currentSettings.azureSpeechRegion || "southeastasia");
 
     if (typeof document !== "undefined") {
       document.documentElement.setAttribute(
@@ -134,6 +152,8 @@ export default function StudioPage() {
       setNovels(allNovels);
       setSettings(currentSettings);
       setApiKeyInput(currentSettings.geminiApiKey ?? "");
+      setAzureKeyInput(currentSettings.azureSpeechKey ?? "");
+      setAzureRegionInput(currentSettings.azureSpeechRegion || "southeastasia");
 
       if (typeof document !== "undefined") {
         document.documentElement.setAttribute(
@@ -341,6 +361,82 @@ export default function StudioPage() {
       notify("success", "Đã lưu Gemini API Key an toàn trên thiết bị.");
     } finally {
       setSavingKey(false);
+    }
+  };
+
+  const handleSaveAzureSpeech = async () => {
+    setSavingAzure(true);
+    try {
+      const cleanRegion = azureRegionInput.trim() || "southeastasia";
+      const updated = await saveSettings({
+        azureSpeechKey: azureKeyInput.trim(),
+        azureSpeechRegion: cleanRegion,
+      });
+      setSettings(updated);
+      setAzureRegionInput(cleanRegion);
+      notify(
+        "success",
+        azureKeyInput.trim()
+          ? `Đã lưu Azure Speech F0 (${cleanRegion}) cục bộ trên thiết bị.`
+          : "Đã xóa khóa Azure Speech khỏi thiết bị."
+      );
+    } finally {
+      setSavingAzure(false);
+    }
+  };
+
+  const handleCreateAndCopySyncCode = async () => {
+    setCreatingSyncCode(true);
+    setSyncFeedback(null);
+    setSyncCopied(false);
+    try {
+      const { code, payload } = await createLocalSyncCode();
+      setGeneratedSyncCode(code);
+
+      let copied = false;
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(code);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      setSyncCopied(copied);
+      const summary = `${copied ? "Đã tạo & sao chép mã đồng bộ" : "Đã tạo mã đồng bộ"} (${code.length} ký tự · ${payload.progress.length} tiến độ, ${payload.bookmarks.length} dấu trang).`;
+      setSyncFeedback(summary);
+      notify("success", summary);
+    } catch (err) {
+      notify(
+        "error",
+        err instanceof Error ? err.message : "Không thể tạo mã đồng bộ."
+      );
+    } finally {
+      setCreatingSyncCode(false);
+    }
+  };
+
+  const handleImportSyncCode = async () => {
+    if (!syncCodeInput.trim()) {
+      notify("error", "Vui lòng dán mã đồng bộ TRUYENAM1 trước khi nhập.");
+      return;
+    }
+    setImportingSyncCode(true);
+    setSyncFeedback(null);
+    try {
+      const res = await importSyncCode(syncCodeInput);
+      await refreshData();
+      setSyncCodeInput("");
+      const msg = `Đã đồng bộ ${res.progressMerged} tiến độ đọc và ${res.bookmarksAdded} dấu trang${res.settingsUpdated ? " (đã cập nhật cài đặt giao diện/giọng đọc, giữ nguyên khóa API)" : ""}.`;
+      setSyncFeedback(msg);
+      notify("success", msg);
+    } catch (err) {
+      notify(
+        "error",
+        err instanceof Error ? err.message : "Mã đồng bộ không hợp lệ."
+      );
+    } finally {
+      setImportingSyncCode(false);
     }
   };
 
@@ -1028,9 +1124,150 @@ export default function StudioPage() {
               />
             </label>
           </div>
+
+          {/* Quick Cross-Device Sync Code Card */}
+          <div
+            className="mt-5 space-y-3 rounded-2xl border p-4"
+            style={{
+              backgroundColor: "var(--reader-bg, #16171A)",
+              borderColor: "var(--reader-border, #2E313B)",
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <RefreshCw
+                  className="h-4 w-4"
+                  style={{ color: "var(--reader-accent, #D99B52)" }}
+                />
+                <h3 className="text-sm font-bold">
+                  Đồng bộ nhanh Laptop ↔ Điện thoại
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCreateAndCopySyncCode()}
+                disabled={creatingSyncCode}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+              >
+                {creatingSyncCode ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : syncCopied ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {syncCopied
+                    ? "Đã sao chép mã đồng bộ"
+                    : "Tạo & sao chép mã đồng bộ"}
+                </span>
+              </button>
+            </div>
+
+            <p
+              className="text-xs leading-relaxed"
+              style={{ color: "var(--reader-muted, #848B98)" }}
+            >
+              Chuyển nhanh tiến độ đọc, dấu trang & cài đặt giao diện qua 1 chuỗi
+              gọn nhẹ (không chứa API Key cá nhân, không xóa truyện có sẵn trên
+              thiết bị đích).
+            </p>
+
+            {generatedSyncCode && (
+              <div className="space-y-1">
+                <div
+                  className="flex items-center justify-between text-[11px]"
+                  style={{ color: "var(--reader-muted, #848B98)" }}
+                >
+                  <span>Mã đồng bộ vừa tạo ({generatedSyncCode.length} ký tự)</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        typeof navigator !== "undefined" &&
+                        navigator.clipboard?.writeText
+                      ) {
+                        void navigator.clipboard
+                          .writeText(generatedSyncCode)
+                          .then(() => setSyncCopied(true));
+                      }
+                    }}
+                    className="font-semibold underline"
+                    style={{ color: "var(--reader-accent, #D99B52)" }}
+                  >
+                    Sao chép lại
+                  </button>
+                </div>
+                <textarea
+                  readOnly
+                  rows={2}
+                  value={generatedSyncCode}
+                  onFocus={(e) => e.currentTarget.select()}
+                  aria-label="Mã đồng bộ vừa tạo"
+                  className="w-full rounded-xl border px-3 py-2 font-mono text-base outline-none"
+                  style={{
+                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                    color: "var(--reader-text, #C4C8D0)",
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="space-y-2 pt-1">
+              <label
+                htmlFor="sync-code-import-input"
+                className="block text-xs font-semibold"
+              >
+                Dán mã đồng bộ từ thiết bị khác
+              </label>
+              <textarea
+                id="sync-code-import-input"
+                rows={2}
+                value={syncCodeInput}
+                onChange={(e) => setSyncCodeInput(e.target.value)}
+                placeholder="Dán mã bắt đầu bằng TRUYENAM1: hoặc TRUYENAM1Z:..."
+                className="w-full rounded-xl border px-3 py-2 font-mono text-base outline-none"
+                style={{
+                  backgroundColor: "var(--reader-surface, #1F2127)",
+                  borderColor: "var(--reader-border, #2E313B)",
+                  color: "var(--reader-text, #C4C8D0)",
+                }}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleImportSyncCode()}
+                  disabled={importingSyncCode || !syncCodeInput.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition-opacity hover:opacity-85 disabled:opacity-45"
+                  style={{
+                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    borderColor: "var(--reader-accent, #D99B52)",
+                    color: "var(--reader-accent, #D99B52)",
+                  }}
+                >
+                  {importingSyncCode ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>Nhập mã đồng bộ</span>
+                </button>
+                {syncFeedback && (
+                  <span
+                    className="text-xs font-medium"
+                    style={{ color: "var(--reader-accent, #D99B52)" }}
+                  >
+                    {syncFeedback}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
         </section>
 
-        {/* Section 3: Gemini API Config & AI Workbench */}
+        {/* Section 4: Gemini API Config, Azure Speech F0 & AI Workbench */}
         <section
           className="rounded-2xl border p-4 sm:p-6"
           style={{
@@ -1048,49 +1285,127 @@ export default function StudioPage() {
             </h2>
           </div>
 
-          {/* API Key Input */}
-          <div
-            className="mb-5 rounded-2xl border p-3.5"
-            style={{
-              backgroundColor: "var(--reader-bg, #16171A)",
-              borderColor: "var(--reader-border, #2E313B)",
-            }}
-          >
-            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">
-              <KeyRound className="h-3.5 w-3.5" />
-              <span>Gemini API Key cá nhân (tùy chọn — máy chủ đã tích hợp sẵn)</span>
-            </label>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                type="password"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-                placeholder="AIzaSy... (hoặc dùng GEMINI_API_KEY trong .env.local)"
-                className="flex-1 rounded-xl border px-3 py-2 text-base outline-none"
-                style={{
-                  backgroundColor: "var(--reader-surface, #1F2127)",
-                  borderColor: "var(--reader-border, #2E313B)",
-                  color: "var(--reader-text, #C4C8D0)",
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => void handleSaveApiKey()}
-                disabled={savingKey}
-                className="rounded-xl px-4 py-2 text-sm font-semibold text-white"
-                style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
-              >
-                {savingKey ? "Đang lưu..." : "Lưu khóa API"}
-              </button>
-            </div>
-            {settings?.geminiApiKey && (
+          {/* API Keys Grid: Gemini + Azure Speech F0 */}
+          <div className="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* Gemini API Key Card */}
+            <div
+              className="flex flex-col justify-between rounded-2xl border p-3.5"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>
+                    Gemini API Key cá nhân (tùy chọn — máy chủ đã tích hợp sẵn)
+                  </span>
+                </label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="password"
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder="AIzaSy... (hoặc dùng GEMINI_API_KEY)"
+                    className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-base outline-none"
+                    style={{
+                      backgroundColor: "var(--reader-surface, #1F2127)",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: "var(--reader-text, #C4C8D0)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveApiKey()}
+                    disabled={savingKey}
+                    className="shrink-0 rounded-xl px-4 py-2 text-sm font-semibold text-white"
+                    style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                  >
+                    {savingKey ? "Đang lưu..." : "Lưu khóa API"}
+                  </button>
+                </div>
+              </div>
               <p
-                className="mt-1.5 text-xs"
+                className="mt-2 text-xs leading-relaxed"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
-                Đã cấu hình khóa API cá nhân trên thiết bị này.
+                {settings?.geminiApiKey
+                  ? "Đã cấu hình khóa Gemini cá nhân cục bộ trên thiết bị này."
+                  : "Lưu 100% cục bộ trong IndexedDB để tóm tắt chương & giải thích thuật ngữ không giới hạn."}
               </p>
-            )}
+            </div>
+
+            {/* Azure Speech F0 Setup Card */}
+            <div
+              className="flex flex-col justify-between rounded-2xl border p-3.5"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <div className="space-y-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Volume2
+                    className="h-3.5 w-3.5"
+                    style={{ color: "var(--reader-accent, #D99B52)" }}
+                  />
+                  <span>
+                    Azure Speech F0 (Miễn phí 500k ký tự/tháng · &lt;350ms)
+                  </span>
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_auto]">
+                  <input
+                    type="password"
+                    value={azureKeyInput}
+                    onChange={(e) => setAzureKeyInput(e.target.value)}
+                    placeholder="Azure Speech Key (tùy chọn)..."
+                    aria-label="Azure Speech Key"
+                    className="min-w-0 rounded-xl border px-3 py-2 text-base outline-none"
+                    style={{
+                      backgroundColor: "var(--reader-surface, #1F2127)",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: "var(--reader-text, #C4C8D0)",
+                    }}
+                  />
+                  <select
+                    value={azureRegionInput}
+                    onChange={(e) => setAzureRegionInput(e.target.value)}
+                    aria-label="Azure Speech Region"
+                    className="rounded-xl border px-3 py-2 text-base outline-none"
+                    style={{
+                      backgroundColor: "var(--reader-surface, #1F2127)",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: "var(--reader-text, #C4C8D0)",
+                    }}
+                  >
+                    <option value="southeastasia">southeastasia (SG)</option>
+                    <option value="eastasia">eastasia (HK)</option>
+                    <option value="japaneast">japaneast (JP)</option>
+                    <option value="koreacentral">koreacentral (KR)</option>
+                    <option value="eastus">eastus (US)</option>
+                    <option value="westus2">westus2 (US)</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveAzureSpeech()}
+                    disabled={savingAzure}
+                    className="shrink-0 rounded-xl px-4 py-2 text-sm font-semibold text-white"
+                    style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                  >
+                    {savingAzure ? "Đang lưu..." : "Lưu khóa Azure"}
+                  </button>
+                </div>
+              </div>
+              <p
+                className="mt-2 text-xs leading-relaxed"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                {settings?.azureSpeechKey
+                  ? `Đã kích hoạt Azure Speech F0 (${settings.azureSpeechRegion || "southeastasia"}) cục bộ — tự động bật giọng Neural tiếng Việt <350ms.`
+                  : "Khóa chỉ lưu 100% cục bộ trong IndexedDB (không bao giờ đồng bộ ra ngoài). Nhập khóa F0 miễn phí để tự động bật giọng Neural tiếng Việt siêu mượt <350ms."}
+              </p>
+            </div>
           </div>
 
           {/* AI Workbench */}

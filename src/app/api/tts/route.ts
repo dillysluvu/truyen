@@ -215,11 +215,18 @@ async function synthesizeAzureSpeech(
   text: string,
   gender: "female" | "male",
   rate: number,
-  pitch: number
+  pitch: number,
+  apiKey?: string,
+  region?: string
 ): Promise<Buffer | null> {
-  const key = process.env.AZURE_SPEECH_KEY?.trim();
-  const region = process.env.AZURE_SPEECH_REGION?.trim();
-  if (!key || !region) return null;
+  const key = apiKey?.trim() || process.env.AZURE_SPEECH_KEY?.trim();
+  const rawRegion =
+    region?.trim() || process.env.AZURE_SPEECH_REGION?.trim() || "southeastasia";
+  if (!key || !rawRegion) return null;
+
+  const safeRegion = /^[a-z0-9-]{2,32}$/.test(rawRegion.toLowerCase())
+    ? rawRegion.toLowerCase()
+    : "southeastasia";
 
   const voice =
     gender === "male" ? "vi-VN-NamMinhNeural" : "vi-VN-HoaiMyNeural";
@@ -235,7 +242,7 @@ async function synthesizeAzureSpeech(
   try {
     const res = await fetch(
       `https://${encodeURIComponent(
-        region
+        safeRegion
       )}.tts.speech.microsoft.com/cognitiveservices/v1`,
       {
         method: "POST",
@@ -558,7 +565,11 @@ async function runNeuralChain(params: {
   primaryCacheKey: string;
   fallbackCacheKey: string;
   steps: NeuralStep[];
-  allowAzureFastPath?: { gender: "female" | "male" };
+  allowAzureFastPath?: {
+    gender: "female" | "male";
+    apiKey?: string;
+    region?: string;
+  };
 }): Promise<SynthesisResult> {
   const {
     text,
@@ -570,26 +581,41 @@ async function runNeuralChain(params: {
     allowAzureFastPath,
   } = params;
 
+  if (allowAzureFastPath) {
+    const azureKey =
+      allowAzureFastPath.apiKey?.trim() || process.env.AZURE_SPEECH_KEY?.trim();
+    const azureRegion =
+      allowAzureFastPath.region?.trim() ||
+      process.env.AZURE_SPEECH_REGION?.trim() ||
+      "southeastasia";
+    if (azureKey) {
+      const azureCacheKey = `azure|${hashApiKey(azureKey)}|${azureRegion.toLowerCase()}|${allowAzureFastPath.gender}|${rate.toFixed(2)}|${pitch}|${text}`;
+      const azureHit = getCachedAudio(azureCacheKey);
+      if (azureHit) {
+        return { buffer: azureHit.buffer, engine: azureHit.engine };
+      }
+      try {
+        const azureBuf = await synthesizeAzureSpeech(
+          text,
+          allowAzureFastPath.gender,
+          rate,
+          pitch,
+          azureKey,
+          azureRegion
+        );
+        if (azureBuf) {
+          setCachedAudio(azureCacheKey, { buffer: azureBuf, engine: "azure" });
+          return { buffer: azureBuf, engine: "azure" };
+        }
+      } catch {
+        // Fall through cleanly to primary neural step
+      }
+    }
+  }
+
   const primaryHit = getCachedAudio(primaryCacheKey);
   if (primaryHit) {
     return { buffer: primaryHit.buffer, engine: primaryHit.engine };
-  }
-
-  if (allowAzureFastPath) {
-    try {
-      const azureBuf = await synthesizeAzureSpeech(
-        text,
-        allowAzureFastPath.gender,
-        rate,
-        pitch
-      );
-      if (azureBuf) {
-        setCachedAudio(primaryCacheKey, { buffer: azureBuf, engine: "azure" });
-        return { buffer: azureBuf, engine: "azure" };
-      }
-    } catch {
-      // Fall through cleanly to primary neural step
-    }
   }
 
   for (let i = 0; i < steps.length; i++) {
@@ -1065,6 +1091,14 @@ async function handleTTSRequest(
     req.headers.get("x-gemini-api-key")?.trim() ||
     process.env.GEMINI_API_KEY?.trim() ||
     "";
+  const azureSpeechKey =
+    req.headers.get("x-azure-speech-key")?.trim() ||
+    process.env.AZURE_SPEECH_KEY?.trim() ||
+    "";
+  const azureSpeechRegion =
+    req.headers.get("x-azure-speech-region")?.trim() ||
+    process.env.AZURE_SPEECH_REGION?.trim() ||
+    "southeastasia";
 
   try {
     if (voiceSpec.engine === "gemini") {
@@ -1080,9 +1114,11 @@ async function handleTTSRequest(
           "X-TTS-Model": model,
         });
       } catch {
-        // Gemini lỗi/hết hạn mức 429: chuyển sang giọng neural cùng giới tính (TikTok -> Edge)
+        // Gemini lỗi/hết hạn mức 429: chuyển sang giọng neural cùng giới tính (Azure -> TikTok -> Edge)
         const fallbackKey = `gem-fb|${voiceSpec.gender}|${rate.toFixed(2)}|${text}`;
-        const cachedFb = getFreshFallbackCache(fallbackKey);
+        const cachedFb = !azureSpeechKey
+          ? getFreshFallbackCache(fallbackKey)
+          : null;
         if (cachedFb) {
           return buildAudioResponse(req, cachedFb.buffer, "audio/mpeg", {
             "X-TTS-Engine": cachedFb.engine,
@@ -1097,10 +1133,20 @@ async function handleTTSRequest(
           primaryCacheKey: `gem-never-primary|${fallbackKey}`,
           fallbackCacheKey: fallbackKey,
           steps: buildGeminiFallbackSteps(voiceSpec.gender),
+          allowAzureFastPath: azureSpeechKey
+            ? {
+                gender: voiceSpec.gender,
+                apiKey: azureSpeechKey,
+                region: azureSpeechRegion,
+              }
+            : undefined,
         });
         return buildAudioResponse(req, result.buffer, "audio/mpeg", {
           "X-TTS-Engine": result.engine,
-          "X-TTS-Fallback": result.fallbackHeader ?? "tiktok-tts",
+          "X-TTS-Fallback":
+            result.engine === "azure"
+              ? "azure-tts"
+              : (result.fallbackHeader ?? "tiktok-tts"),
         });
       }
     }
@@ -1118,8 +1164,13 @@ async function handleTTSRequest(
       primaryCacheKey,
       fallbackCacheKey,
       steps: buildStepsForVoice(voiceSpec),
-      allowAzureFastPath:
-        voiceSpec.engine === "edge" ? { gender: voiceSpec.gender } : undefined,
+      allowAzureFastPath: azureSpeechKey
+        ? {
+            gender: voiceSpec.gender,
+            apiKey: azureSpeechKey,
+            region: azureSpeechRegion,
+          }
+        : undefined,
     });
 
     return buildAudioResponse(req, result.buffer, "audio/mpeg", {

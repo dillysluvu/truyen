@@ -1,17 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   BookOpen,
   BookPlus,
+  Check,
   CheckSquare,
+  Edit3,
   ImagePlus,
   List,
   Loader2,
   Pencil,
   Save,
+  Search,
+  Sparkles,
   Square,
   Trash2,
   X,
@@ -22,13 +26,226 @@ import {
   processUploadedCoverImage,
 } from "@/lib/db/coverGenerator";
 import {
+  cleanNovelChapters,
   deleteChapters,
   deleteNovel,
   getBookmarks,
   getChaptersByNovel,
+  renameChapter,
   updateNovelMetadata,
 } from "@/lib/db/database";
+import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import type { Chapter, Novel } from "@/types/novel";
+
+const CHAPTER_HEADING_REGEX =
+  /^(?:(?:quyển|tập|phần)\s*(?:thứ\s*)?\d+[\s:：.\-–—·]*)*(?:chương|hồi|tiết|chapter)\s*(?:thứ\s*)?\d+(?:\s*[:：.\-–—·]\s*.*)?$/i;
+
+const NON_CHAPTER_HEADING_REGEX =
+  /^(?:mục\s*lục|table\s*of\s*contents|contents|bìa(?:\s*sách|\s*truyện)?|trang\s*bìa|cover(?:\s*page)?|title\s*page|thông\s*tin(?:\s*(?:truyện|sách|ebook|tác\s*phẩm))?|book\s*info(?:rmation)?|giới\s*thiệu(?:\s*(?:truyện|sách|tác\s*phẩm|tác\s*giả))?|văn\s*án|tóm\s*tắt(?:\s*(?:truyện|nội\s*dung))?|synopsis|summary|lời\s*(?:mở\s*đầu|nói\s*đầu|tựa|tác\s*giả|dịch\s*giả|người\s*dịch|kết|cảm\s*ơn)|bản\s*quyền|copyright(?:\s*(?:page|notice))?|colophon|credits?|cảm\s*ơn|acknowledgm?ents?|dedication|preface|foreword|introduction|about(?:\s*(?:the\s*)?(?:book|author))?|ghi\s*chú|chú\s*thích|lưu\s*ý|hết|kết\s*thúc|toàn\s*văn\s*hoàn|the\s*end)$/i;
+
+const TOC_ENTRY_LINE_REGEX =
+  /^(?:(?:quyển|tập|phần|bộ)\s*(?:thứ\s*)?(?:\d+|[IVXLCDM]+)|(?:chương|hồi|tiết|chapter)\s*(?:thứ\s*)?\d+)(?:\s*[:：.\-–—·]|\s|$)/i;
+
+const METADATA_LINE_REGEX =
+  /^(?:tác\s*giả|thể\s*loại|nguồn|ebook|convert|converter|dịch\s*giả|nhóm\s*dịch|biên\s*tập|trạng\s*thái|tình\s*trạng|số\s*chương|thực\s*hiện|tên\s*truyện|tác\s*phẩm|bản\s*quyền|nhà\s*xuất\s*bản|nxb|ngày\s*(?:tạo|cập\s*nhật|đăng)|editor|beta|uploader|poster|copyright|author|genre|source|status|publisher|translator|title)\s*[:：\-–—]/i;
+
+const VOLUME_DIVIDER_REGEX =
+  /^(?:quyển|tập|phần|bộ|volume|vol\.?|book|part)\s*(?:thứ\s*)?(?:\d+|[IVXLCDM]+|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)(?:\s*[:：.\-–—·]\s*.*)?$/i;
+
+const MIN_EPUB_CHAPTER_WORDS = 25;
+
+function cleanHeadingForMatch(text: string): string {
+  return text
+    .normalize("NFC")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/^[\s\-–—·•*_=~#【】[\]()「」『』<>:：]+/, "")
+    .replace(/[\s\-–—·•*_=~#【】[\]()「」『』<>:：]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function countWordsInLines(lines: string[]): number {
+  return lines
+    .join(" ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
+interface JunkChapterMatch {
+  chapter: Chapter;
+  reason: string;
+}
+
+function detectEpubJunkChapters(chapters: Chapter[]): {
+  junk: JunkChapterMatch[];
+  duplicateTitleCount: number;
+} {
+  const junk: JunkChapterMatch[] = [];
+  let duplicateTitleCount = 0;
+
+  for (const ch of chapters) {
+    const words = ch.wordCount || countWordsInLines(ch.paragraphs);
+    const hasExplicitChapter = CHAPTER_HEADING_REGEX.test(ch.title.trim());
+    const cleanedTitle = cleanHeadingForMatch(ch.title);
+    const firstPara = ch.paragraphs[0]?.trim() ?? "";
+
+    let reason: string | null = null;
+
+    if (ch.paragraphs.length === 0 || words === 0) {
+      reason = "Chương trống";
+    } else if (
+      !hasExplicitChapter &&
+      (NON_CHAPTER_HEADING_REGEX.test(cleanedTitle) ||
+        (firstPara.length <= 60 &&
+          NON_CHAPTER_HEADING_REGEX.test(cleanHeadingForMatch(firstPara))))
+    ) {
+      reason = "Trang mở đầu / mục lục / bản quyền";
+    } else if (words < MIN_EPUB_CHAPTER_WORDS) {
+      reason = `Quá ngắn (${words} từ < 25)`;
+    } else if (ch.paragraphs.length >= 3) {
+      let tocEntries = 0;
+      let narrativeLines = 0;
+      for (const line of ch.paragraphs) {
+        if (line.length <= 120 && TOC_ENTRY_LINE_REGEX.test(line.trim())) {
+          tocEntries += 1;
+        } else if (countWordsInLines([line]) >= 18) {
+          narrativeLines += 1;
+        }
+      }
+      const ratio = tocEntries / ch.paragraphs.length;
+      if (
+        (tocEntries >= 2 && ratio >= 0.5 && narrativeLines === 0) ||
+        (tocEntries >= 4 && ratio >= 0.5)
+      ) {
+        reason = "Danh sách chỉ mục (Mục lục)";
+      }
+    }
+
+    if (!reason) {
+      let metaLines = 0;
+      const nonMeta: string[] = [];
+      for (const line of ch.paragraphs) {
+        if (METADATA_LINE_REGEX.test(line.trim())) {
+          metaLines += 1;
+        } else {
+          nonMeta.push(line);
+        }
+      }
+      if (metaLines > 0) {
+        const proseWords = countWordsInLines(nonMeta);
+        if (
+          (metaLines >= 2 &&
+            (proseWords < 40 || metaLines >= ch.paragraphs.length * 0.45)) ||
+          proseWords < MIN_EPUB_CHAPTER_WORDS
+        ) {
+          reason = "Trang thông tin / metadata";
+        }
+      }
+    }
+
+    if (
+      !reason &&
+      !hasExplicitChapter &&
+      VOLUME_DIVIDER_REGEX.test(ch.title.trim())
+    ) {
+      const remainder = stripDuplicateChapterTitle(ch.title, ch.paragraphs);
+      if (countWordsInLines(remainder) < 40) {
+        reason = "Trang phân cách quyển/phần";
+      }
+    }
+
+    if (reason) {
+      junk.push({ chapter: ch, reason });
+    } else {
+      const stripped = stripDuplicateChapterTitle(ch.title, ch.paragraphs);
+      if (stripped.length > 0 && stripped.length < ch.paragraphs.length) {
+        duplicateTitleCount += 1;
+      }
+    }
+  }
+
+  return { junk, duplicateTitleCount };
+}
+
+function stripDiacritics(input: string): string {
+  return input
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
+}
+
+function findMatchRange(
+  text: string,
+  query: string
+): { start: number; end: number } | null {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+
+  const lowerText = text.toLowerCase();
+  const lowerQuery = trimmed.toLowerCase();
+  const directIdx = lowerText.indexOf(lowerQuery);
+  if (directIdx !== -1) {
+    return { start: directIdx, end: directIdx + lowerQuery.length };
+  }
+
+  // Fallback: diacritic-insensitive search with character-index mapping
+  const foldQuery = stripDiacritics(trimmed);
+  if (!foldQuery) return null;
+  let folded = "";
+  const indexMap: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const piece = stripDiacritics(text[i]);
+    for (let j = 0; j < piece.length; j += 1) {
+      folded += piece[j];
+      indexMap.push(i);
+    }
+  }
+  const foldIdx = folded.indexOf(foldQuery);
+  if (foldIdx === -1) return null;
+  const start = indexMap[foldIdx];
+  const end = indexMap[foldIdx + foldQuery.length - 1] + 1;
+  return { start, end };
+}
+
+function renderHighlightedSnippet(
+  paragraph: string,
+  query: string
+): ReactNode {
+  const range = findMatchRange(paragraph, query);
+  if (!range) return paragraph.slice(0, 140);
+
+  const contextBefore = 45;
+  const contextAfter = 85;
+  const sliceStart = Math.max(0, range.start - contextBefore);
+  const sliceEnd = Math.min(paragraph.length, range.end + contextAfter);
+  const prefix = sliceStart > 0 ? "…" : "";
+  const suffix = sliceEnd < paragraph.length ? "…" : "";
+
+  const before = paragraph.slice(sliceStart, range.start);
+  const match = paragraph.slice(range.start, range.end);
+  const after = paragraph.slice(range.end, sliceEnd);
+
+  return (
+    <>
+      {prefix}
+      {before}
+      <mark
+        className="rounded px-0.5 font-semibold"
+        style={{
+          backgroundColor: "color-mix(in srgb, var(--reader-accent, #D99B52) 32%, transparent)",
+          color: "inherit",
+        }}
+      >
+        {match}
+      </mark>
+      {after}
+      {suffix}
+    </>
+  );
+}
 
 interface ManageNovelModalProps {
   novel: Novel | null;
@@ -76,6 +293,22 @@ function ManageNovelDialog({
     Set<number>
   >(new Set());
   const [deletingChapters, setDeletingChapters] = useState(false);
+
+  // In-novel search state
+  const [searchMode, setSearchMode] = useState<"title" | "content">("title");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Inline chapter rename state
+  const [editingChapterIndex, setEditingChapterIndex] = useState<number | null>(
+    null
+  );
+  const [editingChapterTitle, setEditingChapterTitle] = useState("");
+  const [renamingChapter, setRenamingChapter] = useState(false);
+
+  // Retroactive EPUB junk cleaner state
+  const [showCleanerPreview, setShowCleanerPreview] = useState(false);
+  const [cleaningEpub, setCleaningEpub] = useState(false);
+  const [cleanNotice, setCleanNotice] = useState<string | null>(null);
 
   // Metadata edit state initialized directly from novel
   const [title, setTitle] = useState(novel.title);
@@ -139,11 +372,13 @@ function ManageNovelDialog({
 
     setDeletingChapters(true);
     setErrorMsg(null);
+    setCleanNotice(null);
     try {
       const removed = await deleteChapters(novel.id, targets);
       const updatedChapters = await getChaptersByNovel(novel.id);
       setChapters(updatedChapters);
       setSelectedChapterIndices(new Set());
+      setEditingChapterIndex(null);
       await onChanged(`Đã xóa ${removed} chương và đánh số lại mục lục.`);
     } catch (err) {
       setErrorMsg(
@@ -153,6 +388,123 @@ function ManageNovelDialog({
       setDeletingChapters(false);
     }
   };
+
+  const startRenameChapter = (ch: Chapter) => {
+    setEditingChapterIndex(ch.index);
+    setEditingChapterTitle(ch.title);
+    setErrorMsg(null);
+  };
+
+  const cancelRenameChapter = () => {
+    setEditingChapterIndex(null);
+    setEditingChapterTitle("");
+  };
+
+  const handleSaveChapterRename = async (chapterIndex: number) => {
+    const trimmed = editingChapterTitle.trim();
+    if (!trimmed) {
+      setErrorMsg("Tiêu đề chương không được để trống.");
+      return;
+    }
+
+    setRenamingChapter(true);
+    setErrorMsg(null);
+    try {
+      await renameChapter(novel.id, chapterIndex, trimmed);
+      setChapters((prev) =>
+        prev.map((ch) =>
+          ch.index === chapterIndex ? { ...ch, title: trimmed } : ch
+        )
+      );
+      setEditingChapterIndex(null);
+      setEditingChapterTitle("");
+      await onChanged(`Đã đổi tên chương ${chapterIndex} thành "${trimmed}".`);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Không thể đổi tên chương."
+      );
+    } finally {
+      setRenamingChapter(false);
+    }
+  };
+
+  const epubScan = useMemo(() => detectEpubJunkChapters(chapters), [chapters]);
+
+  const handleRunEpubCleaner = async () => {
+    const junkIndices = epubScan.junk.map((item) => item.chapter.index);
+    if (junkIndices.length === 0 && epubScan.duplicateTitleCount === 0) {
+      setCleanNotice("Truyện đã sạch, không có chương rác hoặc tiêu đề lặp.");
+      return;
+    }
+
+    setCleaningEpub(true);
+    setErrorMsg(null);
+    setCleanNotice(null);
+    try {
+      const res = await cleanNovelChapters(novel.id, junkIndices, true);
+      const updatedChapters = await getChaptersByNovel(novel.id);
+      setChapters(updatedChapters);
+      setSelectedChapterIndices(new Set());
+      setEditingChapterIndex(null);
+      const summaryParts: string[] = [];
+      if (res.deleted > 0) summaryParts.push(`đã xóa ${res.deleted} chương rác`);
+      if (res.cleanedTitles > 0) {
+        summaryParts.push(`lọc tiêu đề lặp ở ${res.cleanedTitles} chương`);
+      }
+      const message =
+        summaryParts.length > 0
+          ? `Dọn EPUB hoàn tất: ${summaryParts.join(", ")}.`
+          : "Không có thay đổi nào cần áp dụng.";
+      setCleanNotice(message);
+      setShowCleanerPreview(false);
+      await onChanged(message);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Không thể dọn chương rác EPUB."
+      );
+    } finally {
+      setCleaningEpub(false);
+    }
+  };
+
+  const trimmedQuery = searchQuery.trim();
+
+  const filteredChaptersByTitle = useMemo(() => {
+    if (searchMode !== "title" || !trimmedQuery) return chapters;
+    return chapters.filter((ch) => {
+      const hay = `${ch.title} chương ${ch.index}`;
+      return findMatchRange(hay, trimmedQuery) !== null;
+    });
+  }, [chapters, searchMode, trimmedQuery]);
+
+  const contentSearchResults = useMemo(() => {
+    if (searchMode !== "content" || !trimmedQuery) return [];
+    const results: Array<{
+      chapter: Chapter;
+      snippetParagraph: string;
+      matchCount: number;
+    }> = [];
+
+    for (const ch of chapters) {
+      let firstMatchPara: string | null = null;
+      let matchCount = 0;
+      for (const para of ch.paragraphs) {
+        if (findMatchRange(para, trimmedQuery) !== null) {
+          if (firstMatchPara === null) firstMatchPara = para;
+          matchCount += 1;
+        }
+      }
+      if (firstMatchPara !== null) {
+        results.push({
+          chapter: ch,
+          snippetParagraph: firstMatchPara,
+          matchCount,
+        });
+        if (results.length >= 80) break;
+      }
+    }
+    return results;
+  }, [chapters, searchMode, trimmedQuery]);
 
   const handleSaveMetadata = async () => {
     const cleanTitle = title.trim();
@@ -332,22 +684,63 @@ function ManageNovelDialog({
 
           {activeTab === "chapters" && (
             <div className="space-y-3">
+              {/* Primary Actions Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const id = novel.id;
-                    onClose();
-                    onRequestAddChapters(id);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white"
-                  style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
-                >
-                  <BookPlus className="h-4 w-4" />
-                  <span>Thêm chương mới</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = novel.id;
+                      onClose();
+                      onRequestAddChapters(id);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white"
+                    style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                  >
+                    <BookPlus className="h-4 w-4" />
+                    <span>Thêm chương mới</span>
+                  </button>
 
-                {chapters.length > 0 && (
+                  {chapters.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCleanerPreview((prev) => !prev);
+                        setCleanNotice(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
+                      style={{
+                        backgroundColor: showCleanerPreview
+                          ? "color-mix(in srgb, var(--reader-accent, #D99B52) 16%, transparent)"
+                          : "var(--reader-bg, #16171A)",
+                        borderColor:
+                          epubScan.junk.length > 0 ||
+                          epubScan.duplicateTitleCount > 0
+                            ? "var(--reader-accent, #D99B52)"
+                            : "var(--reader-border, #2E313B)",
+                      }}
+                    >
+                      <Sparkles
+                        className="h-3.5 w-3.5"
+                        style={{ color: "var(--reader-accent, #D99B52)" }}
+                      />
+                      <span>Dọn chương rác EPUB</span>
+                      {(epubScan.junk.length > 0 ||
+                        epubScan.duplicateTitleCount > 0) && (
+                        <span
+                          className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
+                          style={{
+                            backgroundColor: "var(--reader-accent, #D99B52)",
+                          }}
+                        >
+                          {epubScan.junk.length + epubScan.duplicateTitleCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {chapters.length > 0 && searchMode === "title" && (
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -378,6 +771,225 @@ function ManageNovelDialog({
                 )}
               </div>
 
+              {/* Clean Notice */}
+              {cleanNotice && (
+                <div
+                  className="rounded-xl border px-3.5 py-2.5 text-xs font-medium"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-accent, #D99B52)",
+                  }}
+                >
+                  {cleanNotice}
+                </div>
+              )}
+
+              {/* Retroactive EPUB Junk Cleaner Preview */}
+              {showCleanerPreview && !loadingChapters && (
+                <div
+                  className="space-y-3 rounded-2xl border p-3.5"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-accent, #D99B52)",
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-bold">
+                        Kết quả quét chương rác EPUB
+                      </div>
+                      <p
+                        className="text-xs"
+                        style={{ color: "var(--reader-muted, #848B98)" }}
+                      >
+                        Phát hiện{" "}
+                        <strong style={{ color: "var(--reader-text, #C4C8D0)" }}>
+                          {epubScan.junk.length} chương rác
+                        </strong>{" "}
+                        (Mục lục, Giới thiệu, Bản quyền, &lt;25 từ, danh sách chỉ mục)
+                        {epubScan.duplicateTitleCount > 0 ? (
+                          <>
+                            {" "}
+                            và{" "}
+                            <strong
+                              style={{ color: "var(--reader-text, #C4C8D0)" }}
+                            >
+                              {epubScan.duplicateTitleCount} chương
+                            </strong>{" "}
+                            bị lặp tiêu đề ở đầu đoạn.
+                          </>
+                        ) : (
+                          "."
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowCleanerPreview(false)}
+                      aria-label="Đóng xem trước dọn EPUB"
+                      className="rounded-lg p-1 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {epubScan.junk.length > 0 && (
+                    <div
+                      className="max-h-36 space-y-1 overflow-y-auto rounded-xl border p-2 text-xs"
+                      style={{ borderColor: "var(--reader-border, #2E313B)" }}
+                    >
+                      {epubScan.junk.map(({ chapter, reason }) => (
+                        <div
+                          key={chapter.id}
+                          className="flex items-center justify-between gap-2 py-0.5"
+                        >
+                          <span className="truncate font-medium">
+                            #{chapter.index} · {chapter.title}
+                          </span>
+                          <span
+                            className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px]"
+                            style={{
+                              backgroundColor: "var(--reader-surface, #1F2127)",
+                              color: "var(--reader-muted, #848B98)",
+                            }}
+                          >
+                            {reason}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {epubScan.junk.length === 0 &&
+                  epubScan.duplicateTitleCount === 0 ? (
+                    <div
+                      className="rounded-xl border px-3 py-2 text-xs"
+                      style={{
+                        borderColor: "var(--reader-border, #2E313B)",
+                        color: "var(--reader-muted, #848B98)",
+                      }}
+                    >
+                      Tuyệt vời! Bộ truyện này không có chương rác EPUB hay tiêu đề lặp nào.
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleRunEpubCleaner()}
+                      disabled={cleaningEpub}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                    >
+                      {cleaningEpub ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-4 w-4" />
+                      )}
+                      <span>
+                        Dọn sạch trong 1 chạm (
+                        {epubScan.junk.length > 0
+                          ? `xóa ${epubScan.junk.length} chương rác`
+                          : ""}
+                        {epubScan.junk.length > 0 &&
+                        epubScan.duplicateTitleCount > 0
+                          ? " + "
+                          : ""}
+                        {epubScan.duplicateTitleCount > 0
+                          ? `sửa ${epubScan.duplicateTitleCount} tiêu đề lặp`
+                          : ""}
+                        )
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* In-Novel Search Bar (Title + Full-Text Content) */}
+              {chapters.length > 0 && (
+                <div
+                  className="space-y-2 rounded-2xl border p-3"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                  }}
+                >
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSearchMode("title")}
+                      className="rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors"
+                      style={{
+                        backgroundColor:
+                          searchMode === "title"
+                            ? "var(--reader-accent, #D99B52)"
+                            : "transparent",
+                        borderColor:
+                          searchMode === "title"
+                            ? "var(--reader-accent, #D99B52)"
+                            : "var(--reader-border, #2E313B)",
+                        color: searchMode === "title" ? "#FFFFFF" : "inherit",
+                      }}
+                    >
+                      Tìm theo tiêu đề
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSearchMode("content")}
+                      className="rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors"
+                      style={{
+                        backgroundColor:
+                          searchMode === "content"
+                            ? "var(--reader-accent, #D99B52)"
+                            : "transparent",
+                        borderColor:
+                          searchMode === "content"
+                            ? "var(--reader-accent, #D99B52)"
+                            : "var(--reader-border, #2E313B)",
+                        color: searchMode === "content" ? "#FFFFFF" : "inherit",
+                      }}
+                    >
+                      Tìm trong nội dung
+                    </button>
+                  </div>
+
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 opacity-60"
+                    />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={
+                        searchMode === "title"
+                          ? "Tìm tên chương hoặc số chương..."
+                          : "Tìm nhân vật, bảo vật, câu thoại trong toàn truyện..."
+                      }
+                      aria-label={
+                        searchMode === "title"
+                          ? "Tìm theo tiêu đề chương"
+                          : "Tìm trong nội dung truyện"
+                      }
+                      className="w-full rounded-xl border py-2 pr-9 pl-9 text-base outline-none"
+                      style={{
+                        backgroundColor: "var(--reader-surface, #1F2127)",
+                        borderColor: "var(--reader-border, #2E313B)",
+                        color: "var(--reader-text, #C4C8D0)",
+                      }}
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="Xóa từ khóa tìm kiếm"
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-lg p-1 opacity-70 hover:opacity-100"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {loadingChapters ? (
                 <div className="flex justify-center py-8">
                   <Loader2 className="h-6 w-6 animate-spin opacity-60" />
@@ -393,6 +1005,112 @@ function ManageNovelDialog({
                 >
                   Truyện này hiện chưa có chương nào. Hãy bấm &ldquo;Thêm chương mới&rdquo;.
                 </div>
+              ) : searchMode === "content" ? (
+                !trimmedQuery ? (
+                  <div
+                    className="rounded-2xl border p-5 text-center text-xs"
+                    style={{
+                      backgroundColor: "var(--reader-bg, #16171A)",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: "var(--reader-muted, #848B98)",
+                    }}
+                  >
+                    Nhập từ khóa ở ô phía trên để quét toàn bộ{" "}
+                    <strong>{chapters.length} chương</strong> của truyện.
+                  </div>
+                ) : contentSearchResults.length === 0 ? (
+                  <div
+                    className="rounded-2xl border p-5 text-center text-xs"
+                    style={{
+                      backgroundColor: "var(--reader-bg, #16171A)",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: "var(--reader-muted, #848B98)",
+                    }}
+                  >
+                    Không tìm thấy đoạn văn nào chứa &ldquo;{trimmedQuery}&rdquo;.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div
+                      className="text-xs font-medium"
+                      style={{ color: "var(--reader-muted, #848B98)" }}
+                    >
+                      Tìm thấy trong {contentSearchResults.length} chương
+                      {contentSearchResults.length >= 80
+                        ? " (hiển thị 80 chương đầu tiên)"
+                        : ""}
+                    </div>
+                    <div
+                      className="divide-y overflow-hidden rounded-2xl border"
+                      style={{
+                        backgroundColor: "var(--reader-bg, #16171A)",
+                        borderColor: "var(--reader-border, #2E313B)",
+                      }}
+                    >
+                      {contentSearchResults.map(
+                        ({ chapter: ch, snippetParagraph, matchCount }) => (
+                          <div
+                            key={ch.id}
+                            className="space-y-1.5 px-3.5 py-3"
+                            style={{
+                              borderColor: "var(--reader-border, #2E313B)",
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-semibold">
+                                  {ch.title}
+                                </div>
+                                <div
+                                  className="text-[11px]"
+                                  style={{
+                                    color: "var(--reader-muted, #848B98)",
+                                  }}
+                                >
+                                  Chương {ch.index} · {matchCount} đoạn khớp
+                                </div>
+                              </div>
+                              <Link
+                                href={`/read/${novel.id}/${ch.index}`}
+                                onClick={onClose}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
+                                style={{
+                                  backgroundColor:
+                                    "var(--reader-accent, #D99B52)",
+                                }}
+                              >
+                                <BookOpen className="h-3.5 w-3.5" />
+                                <span>Mở đọc</span>
+                              </Link>
+                            </div>
+                            <p
+                              className="text-xs leading-relaxed"
+                              style={{
+                                color: "var(--reader-muted, #848B98)",
+                              }}
+                            >
+                              {renderHighlightedSnippet(
+                                snippetParagraph,
+                                trimmedQuery
+                              )}
+                            </p>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  </div>
+                )
+              ) : filteredChaptersByTitle.length === 0 ? (
+                <div
+                  className="rounded-2xl border p-5 text-center text-xs"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                    color: "var(--reader-muted, #848B98)",
+                  }}
+                >
+                  Không có tiêu đề chương nào khớp với &ldquo;{trimmedQuery}&rdquo;.
+                </div>
               ) : (
                 <div
                   className="divide-y overflow-hidden rounded-2xl border"
@@ -401,12 +1119,13 @@ function ManageNovelDialog({
                     borderColor: "var(--reader-border, #2E313B)",
                   }}
                 >
-                  {chapters.map((ch) => {
+                  {filteredChaptersByTitle.map((ch) => {
                     const checked = selectedChapterIndices.has(ch.index);
+                    const isEditing = editingChapterIndex === ch.index;
                     return (
                       <div
                         key={ch.id}
-                        className="flex items-center gap-2.5 px-3 py-2.5"
+                        className="flex items-center gap-2 px-3 py-2.5"
                         style={{
                           borderColor: "var(--reader-border, #2E313B)",
                         }}
@@ -428,40 +1147,116 @@ function ManageNovelDialog({
                             <Square className="h-4 w-4" />
                           )}
                         </button>
-                        <Link
-                          href={`/read/${novel.id}/${ch.index}`}
-                          onClick={onClose}
-                          className="min-w-0 flex-1"
-                        >
-                          <div className="truncate text-sm font-medium">
-                            {ch.title}
+
+                        {isEditing ? (
+                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={editingChapterTitle}
+                              onChange={(e) =>
+                                setEditingChapterTitle(e.target.value)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void handleSaveChapterRename(ch.index);
+                                } else if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  cancelRenameChapter();
+                                }
+                              }}
+                              aria-label={`Đổi tên chương ${ch.index}`}
+                              autoFocus
+                              className="min-w-0 flex-1 rounded-lg border px-2.5 py-1 text-base outline-none"
+                              style={{
+                                backgroundColor:
+                                  "var(--reader-surface, #1F2127)",
+                                borderColor: "var(--reader-accent, #D99B52)",
+                                color: "var(--reader-text, #C4C8D0)",
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleSaveChapterRename(ch.index)
+                              }
+                              disabled={renamingChapter}
+                              title="Lưu tên chương"
+                              aria-label="Lưu tên chương"
+                              className="rounded-lg p-1.5 text-white disabled:opacity-50"
+                              style={{
+                                backgroundColor:
+                                  "var(--reader-accent, #D99B52)",
+                              }}
+                            >
+                              {renamingChapter ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Check className="h-4 w-4" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={cancelRenameChapter}
+                              title="Hủy đổi tên"
+                              aria-label="Hủy đổi tên"
+                              className="rounded-lg border p-1.5 opacity-80 hover:opacity-100"
+                              style={{
+                                borderColor: "var(--reader-border, #2E313B)",
+                              }}
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
                           </div>
-                          <div
-                            className="text-[11px]"
-                            style={{ color: "var(--reader-muted, #848B98)" }}
-                          >
-                            Chương {ch.index} · {ch.wordCount} từ
-                          </div>
-                        </Link>
-                        <Link
-                          href={`/read/${novel.id}/${ch.index}`}
-                          onClick={onClose}
-                          title="Đọc chương này"
-                          className="rounded-lg p-1.5 opacity-75 hover:opacity-100"
-                        >
-                          <BookOpen className="h-4 w-4" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleDeleteSelectedChapters([ch.index])
-                          }
-                          disabled={deletingChapters}
-                          title="Xóa chương này"
-                          className="rounded-lg p-1.5 text-red-400/80 transition-colors hover:bg-red-500/15 hover:text-red-400 disabled:opacity-40"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        ) : (
+                          <>
+                            <Link
+                              href={`/read/${novel.id}/${ch.index}`}
+                              onClick={onClose}
+                              className="min-w-0 flex-1"
+                            >
+                              <div className="truncate text-sm font-medium">
+                                {ch.title}
+                              </div>
+                              <div
+                                className="text-[11px]"
+                                style={{
+                                  color: "var(--reader-muted, #848B98)",
+                                }}
+                              >
+                                Chương {ch.index} · {ch.wordCount} từ
+                              </div>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => startRenameChapter(ch)}
+                              title="Đổi tên chương"
+                              aria-label={`Đổi tên ${ch.title}`}
+                              className="rounded-lg p-1.5 opacity-75 transition-opacity hover:opacity-100"
+                            >
+                              <Edit3 className="h-4 w-4" />
+                            </button>
+                            <Link
+                              href={`/read/${novel.id}/${ch.index}`}
+                              onClick={onClose}
+                              title="Đọc chương này"
+                              className="rounded-lg p-1.5 opacity-75 hover:opacity-100"
+                            >
+                              <BookOpen className="h-4 w-4" />
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleDeleteSelectedChapters([ch.index])
+                              }
+                              disabled={deletingChapters}
+                              title="Xóa chương này"
+                              className="rounded-lg p-1.5 text-red-400/80 transition-colors hover:bg-red-500/15 hover:text-red-400 disabled:opacity-40"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     );
                   })}

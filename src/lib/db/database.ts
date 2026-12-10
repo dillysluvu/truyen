@@ -1,5 +1,6 @@
 import Dexie, { type Table } from "dexie";
 import { SEED_CHAPTERS, SEED_NOVELS } from "@/data/seedNovels";
+import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import {
   DEFAULT_READER_SETTINGS,
   DEFAULT_TTS_SETTINGS,
@@ -13,12 +14,23 @@ import {
   type ReadingProgress,
 } from "@/types/novel";
 
+export interface AICacheEntry {
+  id: string;
+  novelId: string;
+  kind: "summary" | "term";
+  chapterIndex?: number;
+  term?: string;
+  result: string;
+  updatedAt: number;
+}
+
 export class TruyenAmDB extends Dexie {
   novels!: Table<Novel, string>;
   chapters!: Table<Chapter, string>;
   progress!: Table<ReadingProgress, string>;
   bookmarks!: Table<Bookmark, string>;
   settings!: Table<ReaderSettings, string>;
+  aiCache!: Table<AICacheEntry, string>;
 
   constructor() {
     super("truyen-am-db");
@@ -28,6 +40,14 @@ export class TruyenAmDB extends Dexie {
       progress: "novelId, lastReadAt",
       bookmarks: "id, novelId, [novelId+chapterIndex], createdAt",
       settings: "id",
+    });
+    this.version(2).stores({
+      novels: "id, title, updatedAt",
+      chapters: "id, novelId, [novelId+index]",
+      progress: "novelId, lastReadAt",
+      bookmarks: "id, novelId, [novelId+chapterIndex], createdAt",
+      settings: "id",
+      aiCache: "id, novelId, [novelId+kind], updatedAt",
     });
   }
 }
@@ -334,15 +354,13 @@ export async function deleteNovel(novelId: string): Promise<void> {
   markSeededFlag();
   await db.transaction(
     "rw",
-    db.novels,
-    db.chapters,
-    db.progress,
-    db.bookmarks,
+    [db.novels, db.chapters, db.progress, db.bookmarks, db.aiCache],
     async () => {
       await db.novels.delete(novelId);
       await db.chapters.where("novelId").equals(novelId).delete();
       await db.progress.delete(novelId);
       await db.bookmarks.where("novelId").equals(novelId).delete();
+      await db.aiCache.where("novelId").equals(novelId).delete();
     }
   );
 }
@@ -354,16 +372,14 @@ export async function deleteNovels(novelIds: string[]): Promise<number> {
   markSeededFlag();
   await db.transaction(
     "rw",
-    db.novels,
-    db.chapters,
-    db.progress,
-    db.bookmarks,
+    [db.novels, db.chapters, db.progress, db.bookmarks, db.aiCache],
     async () => {
       for (const novelId of uniqueIds) {
         await db.novels.delete(novelId);
         await db.chapters.where("novelId").equals(novelId).delete();
         await db.progress.delete(novelId);
         await db.bookmarks.where("novelId").equals(novelId).delete();
+        await db.aiCache.where("novelId").equals(novelId).delete();
       }
     }
   );
@@ -404,10 +420,7 @@ export async function deleteChapters(
 
   return db.transaction(
     "rw",
-    db.novels,
-    db.chapters,
-    db.progress,
-    db.bookmarks,
+    [db.novels, db.chapters, db.progress, db.bookmarks, db.aiCache],
     async () => {
       const novel = await db.novels.get(novelId);
       if (!novel) {
@@ -476,6 +489,12 @@ export async function deleteChapters(
         }
       }
 
+      // Invalidate chapter summary cache entries since chapter indices shifted
+      await db.aiCache
+        .where("[novelId+kind]")
+        .equals([novelId, "summary"])
+        .delete();
+
       return removedCount;
     }
   );
@@ -486,6 +505,128 @@ export async function deleteChapter(
   chapterIndex: number
 ): Promise<number> {
   return deleteChapters(novelId, [chapterIndex]);
+}
+
+export async function renameChapter(
+  novelId: string,
+  chapterIndex: number,
+  newTitle: string
+): Promise<void> {
+  const trimmed = newTitle.trim();
+  if (!trimmed) {
+    throw new Error("Tiêu đề chương không được để trống.");
+  }
+
+  await db.transaction("rw", [db.chapters, db.novels, db.bookmarks], async () => {
+    const chapter = await db.chapters
+      .where("[novelId+index]")
+      .equals([novelId, chapterIndex])
+      .first();
+    if (!chapter) {
+      throw new Error(`Không tìm thấy chương ${chapterIndex} của truyện "${novelId}".`);
+    }
+
+    const now = Date.now();
+    await db.chapters.update(chapter.id, {
+      title: trimmed,
+      updatedAt: now,
+    });
+    await db.novels.update(novelId, { updatedAt: now });
+
+    const bms = await db.bookmarks
+      .where("[novelId+chapterIndex]")
+      .equals([novelId, chapterIndex])
+      .toArray();
+    for (const bm of bms) {
+      await db.bookmarks.update(bm.id, { chapterTitle: trimmed });
+    }
+  });
+}
+
+export async function cleanNovelChapters(
+  novelId: string,
+  indicesToDelete: number[],
+  stripDuplicateTitles = true
+): Promise<{ deleted: number; cleanedTitles: number }> {
+  let deleted = 0;
+  if (indicesToDelete.length > 0) {
+    deleted = await deleteChapters(novelId, indicesToDelete);
+  }
+
+  let cleanedTitles = 0;
+  if (stripDuplicateTitles) {
+    await db.transaction("rw", [db.chapters, db.novels], async () => {
+      const chapters = await db.chapters
+        .where("[novelId+index]")
+        .between([novelId, Dexie.minKey], [novelId, Dexie.maxKey])
+        .toArray();
+
+      const now = Date.now();
+      const updatedChapters: Chapter[] = [];
+      for (const ch of chapters) {
+        const cleaned = stripDuplicateChapterTitle(ch.title, ch.paragraphs);
+        if (cleaned.length > 0 && cleaned.length < ch.paragraphs.length) {
+          updatedChapters.push({
+            ...ch,
+            paragraphs: cleaned,
+            wordCount: countWords(cleaned),
+            updatedAt: now,
+          });
+        }
+      }
+
+      if (updatedChapters.length > 0) {
+        await db.chapters.bulkPut(updatedChapters);
+        await db.novels.update(novelId, { updatedAt: now });
+        cleanedTitles = updatedChapters.length;
+      }
+    });
+  }
+
+  return { deleted, cleanedTitles };
+}
+
+export function normalizeAICacheTerm(term: string): string {
+  return term
+    .normalize("NFC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+}
+
+export function makeSummaryCacheKey(novelId: string, chapterIndex: number): string {
+  return `summary::${novelId}::${chapterIndex}`;
+}
+
+export function makeTermCacheKey(novelId: string, term: string): string {
+  return `term::${novelId}::${normalizeAICacheTerm(term)}`;
+}
+
+export async function getAICache(id: string): Promise<AICacheEntry | undefined> {
+  return db.aiCache.get(id);
+}
+
+export async function setAICache(
+  entry: Omit<AICacheEntry, "updatedAt">
+): Promise<AICacheEntry> {
+  const full: AICacheEntry = {
+    ...entry,
+    updatedAt: Date.now(),
+  };
+  await db.aiCache.put(full);
+  return full;
+}
+
+export async function getNovelGlossary(novelId: string): Promise<AICacheEntry[]> {
+  const items = await db.aiCache
+    .where("[novelId+kind]")
+    .equals([novelId, "term"])
+    .toArray();
+  return items.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function deleteAICache(id: string): Promise<void> {
+  await db.aiCache.delete(id);
 }
 
 export async function exportBackup(): Promise<BackupPayload> {

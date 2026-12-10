@@ -17,6 +17,8 @@ export interface ExternalTTSAdapterConfig {
 
 export interface EdgeTTSExtraOptions {
   geminiApiKey?: string;
+  azureSpeechKey?: string;
+  azureSpeechRegion?: string;
   onResponseHeaders?: (headers: Headers) => void;
 }
 
@@ -35,6 +37,12 @@ export class EdgeTTSAdapter implements TTSAdapter {
     };
     if (extra?.geminiApiKey?.trim()) {
       headers["x-gemini-api-key"] = extra.geminiApiKey.trim();
+    }
+    if (extra?.azureSpeechKey?.trim()) {
+      headers["x-azure-speech-key"] = extra.azureSpeechKey.trim();
+    }
+    if (extra?.azureSpeechRegion?.trim()) {
+      headers["x-azure-speech-region"] = extra.azureSpeechRegion.trim();
     }
 
     const response = await fetch("/api/tts", {

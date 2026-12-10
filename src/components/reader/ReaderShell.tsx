@@ -76,8 +76,10 @@ interface ChapterParagraphListProps {
   fontSize: number;
   lineHeight: number;
   paragraphSpacing: number;
+  articleRef: React.RefObject<HTMLElement | null>;
   registerParagraphRef: (idx: number, el: HTMLParagraphElement | null) => void;
   onStartTTSFromParagraph: (idx: number) => void;
+  onDoubleTapParagraph: (idx: number) => void;
 }
 
 const ChapterParagraphList = React.memo(function ChapterParagraphList({
@@ -88,9 +90,134 @@ const ChapterParagraphList = React.memo(function ChapterParagraphList({
   fontSize,
   lineHeight,
   paragraphSpacing,
+  articleRef,
   registerParagraphRef,
   onStartTTSFromParagraph,
+  onDoubleTapParagraph,
 }: ChapterParagraphListProps) {
+  const lastTapRef = useRef<{
+    idx: number;
+    time: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const hadSelectionBeforeClickRef = useRef<boolean>(false);
+  const isDblClickMouseDownRef = useRef<boolean>(false);
+  const dblClickResetTimerRef = useRef<number | null>(null);
+  const lastDoubleTapTriggerRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (dblClickResetTimerRef.current !== null) {
+        window.clearTimeout(dblClickResetTimerRef.current);
+      }
+    };
+  }, []);
+
+  const resolveParagraphIndex = useCallback(
+    (target: EventTarget | null): number | null => {
+      const el = target as HTMLElement | null;
+      if (!el) return null;
+      if (el.closest("button, a, input, select, textarea, [role='button']")) {
+        return null;
+      }
+      const paraEl = el.closest("[data-paragraph-index]") as HTMLElement | null;
+      if (!paraEl) return null;
+      const idxAttr = paraEl.getAttribute("data-paragraph-index");
+      if (idxAttr === null) return null;
+      const idx = Number(idxAttr);
+      return Number.isFinite(idx) ? idx : null;
+    },
+    []
+  );
+
+  const triggerDoubleTap = useCallback(
+    (idx: number) => {
+      const now = Date.now();
+      if (now - lastDoubleTapTriggerRef.current < 450) return;
+      lastDoubleTapTriggerRef.current = now;
+      onDoubleTapParagraph(idx);
+    },
+    [onDoubleTapParagraph]
+  );
+
+  const handleMouseDown = useCallback((e: React.MouseEvent<HTMLElement>) => {
+    if (e.detail === 1) {
+      hadSelectionBeforeClickRef.current = Boolean(
+        window.getSelection()?.toString().trim()
+      );
+      isDblClickMouseDownRef.current = false;
+    } else if (e.detail === 2) {
+      isDblClickMouseDownRef.current = true;
+      if (dblClickResetTimerRef.current !== null) {
+        window.clearTimeout(dblClickResetTimerRef.current);
+      }
+      dblClickResetTimerRef.current = window.setTimeout(() => {
+        isDblClickMouseDownRef.current = false;
+        dblClickResetTimerRef.current = null;
+      }, 350);
+    }
+  }, []);
+
+  const handleDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      const idx = resolveParagraphIndex(e.target);
+      if (idx === null) return;
+
+      const selText = window.getSelection()?.toString().trim() ?? "";
+      if (selText.length > 0) {
+        // Desktop browsers auto-select a single word during mousedown(detail=2)
+        // before dblclick fires. Only clear & start TTS if no selection existed before!
+        if (isDblClickMouseDownRef.current && !hadSelectionBeforeClickRef.current) {
+          window.getSelection()?.removeAllRanges();
+        } else {
+          return;
+        }
+      }
+      isDblClickMouseDownRef.current = false;
+      triggerDoubleTap(idx);
+    },
+    [resolveParagraphIndex, triggerDoubleTap]
+  );
+
+  const handleTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      if (e.changedTouches.length !== 1) {
+        lastTapRef.current = null;
+        return;
+      }
+      if (window.getSelection()?.toString().trim()) {
+        lastTapRef.current = null;
+        return;
+      }
+      const idx = resolveParagraphIndex(e.target);
+      if (idx === null) {
+        lastTapRef.current = null;
+        return;
+      }
+      const touch = e.changedTouches[0];
+      const now = Date.now();
+      const prev = lastTapRef.current;
+      if (
+        prev &&
+        prev.idx === idx &&
+        now - prev.time <= 320 &&
+        Math.hypot(touch.clientX - prev.x, touch.clientY - prev.y) <= 28
+      ) {
+        lastTapRef.current = null;
+        triggerDoubleTap(idx);
+      } else {
+        lastTapRef.current = {
+          idx,
+          time: now,
+          x: touch.clientX,
+          y: touch.clientY,
+        };
+      }
+    },
+    [resolveParagraphIndex, triggerDoubleTap]
+  );
+
   const handleListenButtonClick = useCallback(
     (e: React.MouseEvent<HTMLButtonElement>) => {
       const idxAttr = e.currentTarget.getAttribute("data-listen-index");
@@ -103,6 +230,10 @@ const ChapterParagraphList = React.memo(function ChapterParagraphList({
 
   return (
     <article
+      ref={articleRef}
+      onMouseDown={handleMouseDown}
+      onDoubleClick={handleDoubleClick}
+      onTouchEnd={handleTouchEnd}
       className={`${fontClassName} select-text`}
       style={{
         fontSize: `${fontSize}px`,
@@ -170,14 +301,24 @@ const SCROLL_KEYS = new Set([
 ]);
 
 const INTERACTIVE_TOUCH_SELECTOR =
-  'button, a, input, select, textarea, [role="button"], header, footer, [data-testid="mini-player"]';
+  'button, a, input, select, textarea, [role="button"], header, footer, [data-testid="mini-player"], [data-testid="selection-popover"]';
+
+interface SelectionPopoverState {
+  text: string;
+  paragraphIndex: number;
+  x: number;
+  y: number;
+  placement: "above" | "below";
+}
 
 const ReaderTTSAutoScroller = React.memo(function ReaderTTSAutoScroller({
   chapterId,
   paragraphRefs,
+  ttsParagraphIndexRef,
 }: {
   chapterId: string;
   paragraphRefs: React.RefObject<Map<number, HTMLParagraphElement>>;
+  ttsParagraphIndexRef: React.RefObject<number>;
 }) {
   const {
     isActive,
@@ -185,8 +326,15 @@ const ReaderTTSAutoScroller = React.memo(function ReaderTTSAutoScroller({
     isLoading,
     activeChapterId,
     activeSentence,
+    currentParagraphIndex,
     autoScroll,
   } = useTTSReaderState();
+
+  // Keep ReaderShell's ref synced to the active TTS paragraph without re-rendering ReaderShell
+  useEffect(() => {
+    ttsParagraphIndexRef.current =
+      activeSentence?.paragraphIndex ?? currentParagraphIndex;
+  }, [activeSentence, currentParagraphIndex, ttsParagraphIndexRef]);
 
   const shouldFollow =
     isActive &&
@@ -646,7 +794,12 @@ export function ReaderShell({
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("display");
   const [bookmarkOpen, setBookmarkOpen] = useState<boolean>(false);
   const [aiOpen, setAiOpen] = useState<boolean>(false);
+  const [aiInitialTerm, setAiInitialTerm] = useState<string>("");
+  const [aiAutoExplainNonce, setAiAutoExplainNonce] = useState<number>(0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [selectionPopover, setSelectionPopover] =
+    useState<SelectionPopoverState | null>(null);
 
   const initialParaIndex =
     initialProgress?.chapterIndex === chapter.index
@@ -667,14 +820,37 @@ export function ReaderShell({
   );
   const [useSmoothedView, setUseSmoothedView] = useState<boolean>(false);
 
+  const articleRef = useRef<HTMLElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const paragraphRefs = useRef<Map<number, HTMLParagraphElement>>(new Map());
   const currentParagraphIndexRef = useRef<number>(initialParaIndex);
+  const ttsParagraphIndexRef = useRef<number>(initialParaIndex);
   const scrollPercentRef = useRef<number>(initialScrollPct);
   const scrollProgressBarRef = useRef<HTMLDivElement | null>(null);
   const scrollPercentTextRef = useRef<HTMLSpanElement | null>(null);
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoredScrollRef = useRef<boolean>(false);
   const isTTSActiveRef = useRef<boolean>(isTTSActive);
+
+  const showToast = useCallback((message: string, durationMs = 1800) => {
+    setToastMessage(message);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     isTTSActiveRef.current = isTTSActive;
@@ -790,6 +966,7 @@ export function ReaderShell({
         typeof fromParagraph === "number"
           ? fromParagraph
           : currentParagraphIndexRef.current;
+      ttsParagraphIndexRef.current = targetPara;
       void playFromParagraph(targetPara);
     },
     [
@@ -800,6 +977,200 @@ export function ReaderShell({
       playFromParagraph,
     ]
   );
+
+  const handleDoubleTapParagraph = useCallback(
+    (idx: number) => {
+      setSelectionPopover(null);
+      handleStartTTS(idx);
+      showToast(`Đang đọc từ đoạn ${idx + 1}`, 1800);
+    },
+    [handleStartTTS, showToast]
+  );
+
+  // Floating Text Selection Action Popover inside <article>
+  useEffect(() => {
+    let rafId: number | null = null;
+    let touchTimerId: number | null = null;
+
+    const toElement = (node: Node | null): HTMLElement | null => {
+      if (!node) return null;
+      return node.nodeType === Node.TEXT_NODE
+        ? node.parentElement
+        : (node as HTMLElement);
+    };
+
+    const syncSelectionPopover = () => {
+      rafId = null;
+      const articleEl = articleRef.current;
+      const sel = window.getSelection();
+      if (!articleEl || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionPopover(null);
+        return;
+      }
+
+      const rawText = sel.toString().replace(/\s+/g, " ").trim();
+      if (rawText.length < 1 || rawText.length > 80) {
+        setSelectionPopover(null);
+        return;
+      }
+
+      const range = sel.getRangeAt(0);
+      const startEl = toElement(range.startContainer);
+      const endEl = toElement(range.endContainer);
+      if (
+        !startEl ||
+        !endEl ||
+        !articleEl.contains(startEl) ||
+        !articleEl.contains(endEl)
+      ) {
+        setSelectionPopover(null);
+        return;
+      }
+
+      const paraEl =
+        (startEl.closest("[data-paragraph-index]") as HTMLElement | null) ??
+        (endEl.closest("[data-paragraph-index]") as HTMLElement | null) ??
+        (startEl.querySelector("[data-paragraph-index]") as HTMLElement | null);
+      if (!paraEl || !articleEl.contains(paraEl)) {
+        setSelectionPopover(null);
+        return;
+      }
+
+      const paragraphIndex = Number(paraEl.getAttribute("data-paragraph-index"));
+      if (!Number.isFinite(paragraphIndex)) {
+        setSelectionPopover(null);
+        return;
+      }
+
+      let rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        const firstRect = range.getClientRects()[0];
+        if (!firstRect) {
+          setSelectionPopover(null);
+          return;
+        }
+        rect = firstRect;
+      }
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const margin = 12;
+      const estimatedWidth = Math.min(
+        popoverRef.current?.offsetWidth || 292,
+        vw - margin * 2
+      );
+      const halfW = estimatedWidth / 2;
+      const rawCenterX = rect.left + rect.width / 2;
+      const clampedX = Math.min(
+        vw - margin - halfW,
+        Math.max(margin + halfW, rawCenterX)
+      );
+
+      const popoverHeight = 46;
+      const gap = 10;
+      const nearTop = rect.top < 112;
+      const placement: "above" | "below" = nearTop ? "below" : "above";
+      const y = nearTop
+        ? Math.min(vh - popoverHeight - 16, Math.max(12, rect.bottom + gap))
+        : Math.max(12, rect.top - popoverHeight - gap);
+
+      setSelectionPopover({
+        text: rawText,
+        paragraphIndex,
+        x: Math.round(clampedX),
+        y: Math.round(y),
+        placement,
+      });
+    };
+
+    const scheduleSync = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      rafId = window.requestAnimationFrame(syncSelectionPopover);
+    };
+
+    const onSelectionChange = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        setSelectionPopover(null);
+        return;
+      }
+      scheduleSync();
+    };
+
+    const onMouseUp = () => {
+      scheduleSync();
+    };
+
+    const onTouchEnd = () => {
+      scheduleSync();
+      if (touchTimerId !== null) {
+        window.clearTimeout(touchTimerId);
+      }
+      // iOS Safari sometimes settles native selection handles slightly after touchend
+      touchTimerId = window.setTimeout(() => {
+        touchTimerId = null;
+        syncSelectionPopover();
+      }, 80);
+    };
+
+    const onScrollClear = () => {
+      setSelectionPopover(null);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && popoverRef.current?.contains(target)) {
+        return;
+      }
+      setSelectionPopover(null);
+    };
+
+    const articleEl = articleRef.current;
+    document.addEventListener("selectionchange", onSelectionChange);
+    articleEl?.addEventListener("mouseup", onMouseUp);
+    articleEl?.addEventListener("touchend", onTouchEnd, { passive: true });
+    window.addEventListener("scroll", onScrollClear, { passive: true });
+    document.addEventListener("pointerdown", onPointerDown);
+
+    return () => {
+      document.removeEventListener("selectionchange", onSelectionChange);
+      articleEl?.removeEventListener("mouseup", onMouseUp);
+      articleEl?.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("scroll", onScrollClear);
+      document.removeEventListener("pointerdown", onPointerDown);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (touchTimerId !== null) {
+        window.clearTimeout(touchTimerId);
+      }
+      setSelectionPopover(null);
+    };
+  }, [chapter.id]);
+
+  // Strictly clamp rendered selection popover inside viewport width (zero overflow on 414px iPhone)
+  useEffect(() => {
+    if (!selectionPopover || !popoverRef.current) return;
+    const el = popoverRef.current;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const margin = 8;
+    let deltaX = 0;
+    if (rect.left < margin) {
+      deltaX = margin - rect.left;
+    } else if (rect.right > vw - margin) {
+      deltaX = vw - margin - rect.right;
+    }
+    if (deltaX !== 0) {
+      el.style.left = `${Math.round(selectionPopover.x + deltaX)}px`;
+    }
+  }, [selectionPopover]);
 
   const handleToggleFullscreen = useCallback(async () => {
     if (typeof document === "undefined") return;
@@ -985,6 +1356,28 @@ export function ReaderShell({
       } else if (e.key === "f" || e.key === "F") {
         e.preventDefault();
         handleToggleFullscreen();
+      } else if (e.key === "s" || e.key === "S") {
+        e.preventDefault();
+        setSettingsOpen((prev) => !prev);
+      } else if (e.key === "j" || e.key === "J") {
+        if (isTTSActiveRef.current) {
+          e.preventDefault();
+          const targetPara = Math.max(0, ttsParagraphIndexRef.current - 1);
+          ttsParagraphIndexRef.current = targetPara;
+          void playFromParagraph(targetPara);
+          showToast(`Đang đọc từ đoạn ${targetPara + 1}`, 1800);
+        }
+      } else if (e.key === "k" || e.key === "K") {
+        if (isTTSActiveRef.current) {
+          e.preventDefault();
+          const maxPara = Math.max(0, displayedParagraphs.length - 1);
+          const targetPara = Math.min(maxPara, ttsParagraphIndexRef.current + 1);
+          ttsParagraphIndexRef.current = targetPara;
+          void playFromParagraph(targetPara);
+          showToast(`Đang đọc từ đoạn ${targetPara + 1}`, 1800);
+        }
+      } else if (e.key === "Escape") {
+        setSelectionPopover(null);
       } else if (e.key === "+" || e.key === "=") {
         e.preventDefault();
         handleUpdateSettings({
@@ -1002,13 +1395,16 @@ export function ReaderShell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     chapter.index,
+    displayedParagraphs.length,
     handleStartTTS,
     handleToggleFullscreen,
     handleUpdateSettings,
     hasNextChapter,
     hasPrevChapter,
     navigateToChapter,
+    playFromParagraph,
     settings.fontSize,
+    showToast,
     togglePlay,
   ]);
 
@@ -1018,7 +1414,11 @@ export function ReaderShell({
     if (selection && selection.length > 0) return;
 
     const target = e.target as HTMLElement;
-    if (target.closest("button, a, input, select, textarea, [role='button']")) {
+    if (
+      target.closest(
+        'button, a, input, select, textarea, [role="button"], [data-testid="selection-popover"]'
+      )
+    ) {
       return;
     }
 
@@ -1108,6 +1508,38 @@ export function ReaderShell({
     setSettingsOpen(true);
   }, []);
 
+  const handleAskAIFromSelection = () => {
+    if (!selectionPopover) return;
+    const selectedText = selectionPopover.text;
+    setSelectionPopover(null);
+    window.getSelection()?.removeAllRanges();
+    setAiInitialTerm(selectedText);
+    setAiAutoExplainNonce((n) => n + 1);
+    setAiOpen(true);
+  };
+
+  const handleBookmarkFromSelection = () => {
+    if (!selectionPopover) return;
+    const { paragraphIndex, text } = selectionPopover;
+    const excerpt = displayedParagraphs[paragraphIndex] ?? text;
+    setSelectionPopover(null);
+    window.getSelection()?.removeAllRanges();
+    void handleAddBookmark(paragraphIndex, excerpt, text)
+      .then(() => {
+        showToast("Đã lưu dấu trang", 1800);
+      })
+      .catch(() => {});
+  };
+
+  const handleListenFromSelection = () => {
+    if (!selectionPopover) return;
+    const { paragraphIndex } = selectionPopover;
+    setSelectionPopover(null);
+    window.getSelection()?.removeAllRanges();
+    handleStartTTS(paragraphIndex);
+    showToast(`Đang đọc từ đoạn ${paragraphIndex + 1}`, 1800);
+  };
+
   return (
     <div
       className="min-h-dvh-safe flex w-full overflow-x-clip"
@@ -1120,6 +1552,7 @@ export function ReaderShell({
       <ReaderTTSAutoScroller
         chapterId={chapter.id}
         paragraphRefs={paragraphRefs}
+        ttsParagraphIndexRef={ttsParagraphIndexRef}
       />
 
       {/* TOC Sidebar / Drawer */}
@@ -1298,8 +1731,10 @@ export function ReaderShell({
             fontSize={settings.fontSize}
             lineHeight={settings.lineHeight}
             paragraphSpacing={settings.paragraphSpacing}
+            articleRef={articleRef}
             registerParagraphRef={registerParagraphRef}
             onStartTTSFromParagraph={handleStartTTS}
+            onDoubleTapParagraph={handleDoubleTapParagraph}
           />
 
           {/* End-of-chapter Prev / Next navigation */}
@@ -1474,7 +1909,77 @@ export function ReaderShell({
         useSmoothedView={useSmoothedView}
         onApplySmoothed={setSmoothedParagraphs}
         onToggleSmoothedView={setUseSmoothedView}
+        initialTerm={aiInitialTerm}
+        autoExplainNonce={aiAutoExplainNonce}
       />
+
+      {/* Text Selection Floating Action Popover */}
+      {selectionPopover && (
+        <div
+          ref={popoverRef}
+          data-testid="selection-popover"
+          role="toolbar"
+          aria-label="Thao tác đoạn văn bản đã chọn"
+          onMouseDown={(e) => e.preventDefault()}
+          className="fixed z-50 flex items-center gap-0.5 rounded-full border p-1 shadow-xl"
+          style={{
+            left: `${selectionPopover.x}px`,
+            top: `${selectionPopover.y}px`,
+            transform: "translateX(-50%)",
+            maxWidth: "calc(100vw - 16px)",
+            backgroundColor: "var(--reader-text)",
+            color: "var(--reader-bg)",
+            borderColor: "color-mix(in srgb, var(--reader-bg) 20%, transparent)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={handleAskAIFromSelection}
+            className="flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 hover:opacity-85"
+            style={{
+              backgroundColor: "var(--reader-accent)",
+              color: "#ffffff",
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span>Hỏi AI</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleBookmarkFromSelection}
+            className="flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 hover:opacity-80"
+          >
+            <BookmarkIcon className="h-3.5 w-3.5 shrink-0" />
+            <span>Đánh dấu</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleListenFromSelection}
+            className="flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 hover:opacity-80"
+          >
+            <Play className="h-3.5 w-3.5 shrink-0" />
+            <span>Nghe từ đây</span>
+          </button>
+        </div>
+      )}
+
+      {/* Subtle Floating Toast */}
+      {toastMessage && (
+        <div
+          data-testid="reader-toast"
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed left-1/2 top-20 z-50 max-w-[calc(100vw-24px)] -translate-x-1/2 truncate rounded-full px-4 py-2 text-xs font-semibold shadow-lg"
+          style={{
+            backgroundColor: "var(--reader-text)",
+            color: "var(--reader-bg)",
+          }}
+        >
+          {toastMessage}
+        </div>
+      )}
 
     </div>
   );
