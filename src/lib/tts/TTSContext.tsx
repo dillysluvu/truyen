@@ -253,6 +253,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const isPlayingRef = useRef(false);
   const isLoadingRef = useRef(false);
   const isActiveRef = useRef(false);
+  const wantsPlaybackRef = useRef(false);
   const isFallbackRef = useRef(false);
   const settingsLoadedRef = useRef(false);
   const lastPrewarmedNextChapterKeyRef = useRef<string | null>(null);
@@ -281,9 +282,6 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     activeNovelRef.current = activeNovel;
     activeChapterRef.current = activeChapter;
     sleepTimerRef.current = sleepTimer;
-    isPlayingRef.current = isPlaying;
-    isLoadingRef.current = isLoading;
-    isActiveRef.current = isActive;
     isFallbackRef.current = isFallbackMode;
   }, [
     sentences,
@@ -292,11 +290,20 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     activeNovel,
     activeChapter,
     sleepTimer,
-    isPlaying,
-    isLoading,
-    isActive,
     isFallbackMode,
   ]);
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    isLoadingRef.current = isLoading;
+  }, [isLoading]);
+
+  useEffect(() => {
+    isActiveRef.current = isActive;
+  }, [isActive]);
 
   const currentParagraphIndex = useMemo(() => {
     const s = sentences[currentSentenceIndex];
@@ -442,6 +449,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     cancelPendingVoiceSwitch();
     ambientAudio.stop();
     audioEngine.stop();
+    wantsPlaybackRef.current = false;
     isPlayingRef.current = false;
     isLoadingRef.current = false;
     isActiveRef.current = false;
@@ -482,6 +490,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     cancelPendingVoiceSwitch();
     ambientAudio.pause();
     audioEngine.pause();
+    wantsPlaybackRef.current = false;
     isPlayingRef.current = false;
     isLoadingRef.current = false;
     setIsPlaying(false);
@@ -506,6 +515,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         ambientAudio.setMasterFactor(1);
         audioEngine.pause();
         audioEngine.setVolumeFactor(1);
+        wantsPlaybackRef.current = false;
         isPlayingRef.current = false;
         isLoadingRef.current = false;
         setIsPlaying(false);
@@ -598,6 +608,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const handleChapterFinished = useCallback(async () => {
     if (shouldStopOnChapterEnd(sleepTimerRef.current)) {
       audioEngine.pause();
+      wantsPlaybackRef.current = false;
       isPlayingRef.current = false;
       isLoadingRef.current = false;
       setIsPlaying(false);
@@ -616,6 +627,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       currentNovel
     ) {
       const targetIndex = currentChapter.index + 1;
+      wantsPlaybackRef.current = true;
       isLoadingRef.current = true;
       setIsLoading(true);
       try {
@@ -650,6 +662,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     }
 
     audioEngine.pause();
+    wantsPlaybackRef.current = false;
     isPlayingRef.current = false;
     isLoadingRef.current = false;
     setIsPlaying(false);
@@ -678,6 +691,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       const sentence = list[idx];
       sentenceIndexRef.current = idx;
       setCurrentSentenceIndex(idx);
+      wantsPlaybackRef.current = true;
       isActiveRef.current = true;
       setIsActive(true);
       const hasReady =
@@ -715,10 +729,16 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           }
         },
         onEnded: () => {
-          // If a smooth voice switch is currently fetching, let the handoff take over seamlessly
+          // If a smooth voice/chapter switch is currently fetching, let the handoff take over seamlessly
           if (switchAbortRef.current) return;
           const nextIdx = sentenceIndexRef.current + 1;
           void playSentenceAtIndexRef.current(nextIdx);
+        },
+        onAutoplayBlocked: () => {
+          isLoadingRef.current = false;
+          isPlayingRef.current = false;
+          setIsLoading(false);
+          setIsPlaying(false);
         },
         onFallbackActivated: (notice) => {
           setIsFallbackMode(true);
@@ -732,7 +752,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           setServerFallback(fallbackTag);
         },
         onError: (msg) => {
+          if (switchAbortRef.current) return;
           setError(msg);
+          wantsPlaybackRef.current = false;
           isLoadingRef.current = false;
           isPlayingRef.current = false;
           setIsLoading(false);
@@ -807,6 +829,169 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     [playSentenceAtIndex]
   );
 
+  const seamlessHandoffChapterSentence = useCallback(
+    async (nextSentences: TTSSentence[], targetIdx: number) => {
+      const targetSentence = nextSentences[targetIdx];
+      if (!targetSentence) {
+        audioEngine.pause();
+        wantsPlaybackRef.current = false;
+        isPlayingRef.current = false;
+        isLoadingRef.current = false;
+        setIsPlaying(false);
+        setIsLoading(false);
+        return;
+      }
+
+      const currentSettings = settingsRef.current;
+      wantsPlaybackRef.current = true;
+      isActiveRef.current = true;
+      setIsActive(true);
+      setError(null);
+
+      if (
+        isFallbackRef.current ||
+        currentSettings.provider === "web-speech"
+      ) {
+        await playSentenceAtIndexRef.current(targetIdx);
+        return;
+      }
+
+      const wasAudible = audioEngine.isAudioPlaying();
+      const hasReady = audioEngine.hasReadyAudio(targetSentence, currentSettings);
+
+      // If audio is not currently audible (e.g. still loading old chapter), abort stale fetch
+      // without ever calling audio.pause() on active playback.
+      if (!wasAudible) {
+        audioEngine.abortPendingFetchWithoutPause();
+        if (!hasReady) {
+          isLoadingRef.current = true;
+          setIsLoading(true);
+        }
+      }
+
+      const token = ++switchTokenRef.current;
+      if (switchAbortRef.current) {
+        switchAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      switchAbortRef.current = controller;
+
+      if (wasAudible && !hasReady) {
+        setIsSwitchingVoice(true);
+      }
+
+      try {
+        const prepared = await audioEngine.prepareSentence(
+          targetSentence,
+          currentSettings,
+          controller.signal
+        );
+
+        if (
+          token !== switchTokenRef.current ||
+          controller.signal.aborted ||
+          !wantsPlaybackRef.current
+        ) {
+          return;
+        }
+
+        if (settingsRef.current.keepAwake) {
+          void audioEngine.setKeepAwake(true);
+        }
+
+        const isPro = isGeminiVoice(currentSettings.voiceId);
+        if (!isFallbackRef.current && !isPro) {
+          audioEngine.prefetchUpcoming(nextSentences, targetIdx, currentSettings);
+          prewarmNextChapterIfNeeded(targetIdx, nextSentences.length);
+        }
+
+        await audioEngine.handoffPreparedSentence({
+          sentence: targetSentence,
+          settings: currentSettings,
+          prepared,
+          signal: controller.signal,
+          fadeOutMs: wasAudible ? 100 : 0,
+          onPlaying: () => {
+            if (switchAbortRef.current === controller) {
+              switchAbortRef.current = null;
+            }
+            if (token === switchTokenRef.current) {
+              setIsSwitchingVoice(false);
+            }
+            isLoadingRef.current = false;
+            isPlayingRef.current = true;
+            setIsLoading(false);
+            setIsPlaying(true);
+            if (!isFallbackRef.current && isPro) {
+              audioEngine.prefetchUpcoming(nextSentences, targetIdx, currentSettings);
+            }
+          },
+          onEnded: () => {
+            if (switchAbortRef.current) return;
+            const nextIdx = sentenceIndexRef.current + 1;
+            void playSentenceAtIndexRef.current(nextIdx);
+          },
+          onAutoplayBlocked: () => {
+            if (token === switchTokenRef.current) {
+              setIsSwitchingVoice(false);
+            }
+            isLoadingRef.current = false;
+            isPlayingRef.current = false;
+            setIsLoading(false);
+            setIsPlaying(false);
+          },
+          onFallbackActivated: (notice) => {
+            setIsFallbackMode(true);
+            isFallbackRef.current = true;
+            setFallbackNotice(notice);
+          },
+          onProFallback: (fellBack) => {
+            setIsProFallback(fellBack);
+          },
+          onServerFallback: (fallbackTag) => {
+            setServerFallback(fallbackTag);
+          },
+          onError: (msg) => {
+            if (switchAbortRef.current && switchAbortRef.current !== controller) {
+              return;
+            }
+            setError(msg);
+            wantsPlaybackRef.current = false;
+            isLoadingRef.current = false;
+            isPlayingRef.current = false;
+            setIsLoading(false);
+            setIsPlaying(false);
+          },
+        });
+      } catch (err) {
+        if (
+          token !== switchTokenRef.current ||
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        if (switchAbortRef.current === controller) {
+          switchAbortRef.current = null;
+        }
+        if (token === switchTokenRef.current) {
+          setIsSwitchingVoice(false);
+        }
+        if (wantsPlaybackRef.current) {
+          await playSentenceAtIndexRef.current(targetIdx);
+        }
+      } finally {
+        if (switchAbortRef.current === controller) {
+          switchAbortRef.current = null;
+        }
+        if (token === switchTokenRef.current) {
+          setIsSwitchingVoice(false);
+        }
+      }
+    },
+    [prewarmNextChapterIfNeeded]
+  );
+
   const syncChapterOnNavigate = useCallback(
     (
       novel: Novel,
@@ -820,8 +1005,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Strict guard: if auto-advance or Media Session already switched TTS to
-      // this exact chapter before ReaderShell mounted, do NOT restart chunk 0.
+      // Strict guard: if auto-advance, Media Session, or returning from Library/Studio
+      // already has TTS on this exact chapter, do NOT restart chunk 0.
       if (
         activeNovelRef.current?.id === novel.id &&
         activeChapterRef.current?.id === chapter.id
@@ -829,7 +1014,12 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const shouldContinuePlaying = isPlayingRef.current || isLoadingRef.current;
+      const shouldContinuePlaying =
+        wantsPlaybackRef.current ||
+        isPlayingRef.current ||
+        isLoadingRef.current ||
+        Boolean(switchAbortRef.current) ||
+        audioEngine.isAudioPlaying();
 
       cancelPendingVoiceSwitch();
       const nextSentences = loadChapterState(novel, chapter);
@@ -838,6 +1028,11 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           ? findChunkIndexForParagraph(nextSentences, startParagraphIndex)
           : 0;
       const targetSentence = nextSentences[targetIdx];
+
+      if (targetIdx > 0) {
+        sentenceIndexRef.current = targetIdx;
+        setCurrentSentenceIndex(targetIdx);
+      }
 
       audioEngine.clearPendingPrefetches(
         targetSentence
@@ -853,13 +1048,12 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           scrollPercent: 0,
           lastReadAt: Date.now(),
         }).catch(() => {});
-        void playFromParagraph(startParagraphIndex);
-      } else if (targetIdx > 0) {
-        sentenceIndexRef.current = targetIdx;
-        setCurrentSentenceIndex(targetIdx);
+        // Seamless background handoff: keep <audio> alive & playing while fetching the new
+        // chapter's first chunk, avoiding pause->async-gap->NotAllowedError on chapter switch.
+        void seamlessHandoffChapterSentence(nextSentences, targetIdx);
       }
     },
-    [cancelPendingVoiceSwitch, loadChapterState, playFromParagraph]
+    [cancelPendingVoiceSwitch, loadChapterState, seamlessHandoffChapterSentence]
   );
 
   const togglePlay = useCallback(async () => {
@@ -904,8 +1098,12 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       if (targetIndex < 1) return;
 
       audioEngine.unlockAudioSession();
-      isLoadingRef.current = true;
-      setIsLoading(true);
+      wantsPlaybackRef.current = true;
+      const wasAudible = audioEngine.isAudioPlaying();
+      if (!wasAudible) {
+        isLoadingRef.current = true;
+        setIsLoading(true);
+      }
       try {
         let nextChap: Chapter | null | undefined = requester
           ? await requester(targetIndex)
@@ -931,7 +1129,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           scrollPercent: 0,
           lastReadAt: Date.now(),
         }).catch(() => {});
-        await playSentenceAtIndex(0);
+        await seamlessHandoffChapterSentence(nextSentences, 0);
       } catch (err) {
         setError(
           err instanceof Error ? err.message : "Không thể chuyển chương."
@@ -940,7 +1138,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         setIsLoading(false);
       }
     },
-    [loadChapterState, playSentenceAtIndex]
+    [loadChapterState, seamlessHandoffChapterSentence]
   );
 
   const nextChapter = useCallback(() => switchChapter(1), [switchChapter]);
@@ -1168,6 +1366,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
             signal: controller.signal,
             fadeOutMs: 100,
             onPlaying: () => {
+              if (switchAbortRef.current === controller) {
+                switchAbortRef.current = null;
+              }
               if (token === switchTokenRef.current) {
                 setIsSwitchingVoice(false);
               }
@@ -1185,6 +1386,15 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
               const nextIdx = sentenceIndexRef.current + 1;
               void playSentenceAtIndexRef.current(nextIdx);
             },
+            onAutoplayBlocked: () => {
+              if (token === switchTokenRef.current) {
+                setIsSwitchingVoice(false);
+              }
+              isLoadingRef.current = false;
+              isPlayingRef.current = false;
+              setIsLoading(false);
+              setIsPlaying(false);
+            },
             onFallbackActivated: (notice) => {
               setIsFallbackMode(true);
               isFallbackRef.current = true;
@@ -1197,7 +1407,11 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
               setServerFallback(fallbackTag);
             },
             onError: (msg) => {
+              if (switchAbortRef.current && switchAbortRef.current !== controller) {
+                return;
+              }
               setError(msg);
+              wantsPlaybackRef.current = false;
               isLoadingRef.current = false;
               isPlayingRef.current = false;
               setIsLoading(false);
@@ -1470,6 +1684,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
       await audioEngine.playPreview(sampleText, previewSettings, () => {
         cancelPendingVoiceSwitch();
+        wantsPlaybackRef.current = false;
         isPlayingRef.current = false;
         isLoadingRef.current = false;
         setIsPlaying(false);

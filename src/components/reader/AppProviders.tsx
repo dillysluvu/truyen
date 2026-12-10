@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { TTSProvider } from "@/lib/tts/TTSContext";
+import { GlobalMiniPlayer } from "@/components/audio/GlobalMiniPlayer";
 import { getSettings } from "@/lib/db/database";
 import { DEFAULT_READER_SETTINGS, type ReaderSettings } from "@/types/novel";
 
@@ -80,6 +81,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
     <TTSProvider>
       {children}
+      <GlobalMiniPlayer />
       <BlueLightOverlay percent={blueLightFilter} />
     </TTSProvider>
   );

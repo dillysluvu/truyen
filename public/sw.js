@@ -1,4 +1,4 @@
-const CACHE_NAME = "truyen-am-shell-v1";
+const CACHE_NAME = "truyen-am-shell-v2";
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",
@@ -23,7 +23,11 @@ self.addEventListener("activate", (event) => {
       .keys()
       .then((keys) =>
         Promise.all(
-          keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+          keys
+            .filter(
+              (key) => key !== CACHE_NAME && !key.startsWith("truyen-am-tts-")
+            )
+            .map((key) => caches.delete(key))
         )
       )
       .then(() => self.clients.claim())

@@ -60,6 +60,13 @@ function isClientSideRateVoiceId(voiceId: string): boolean {
   return engine === "gemini" || engine === "tiktok";
 }
 
+function isNotAllowedError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === "NotAllowedError") ||
+    (err instanceof Error && err.name === "NotAllowedError")
+  );
+}
+
 export interface MediaSessionMetadataInput {
   title: string;
   artist: string;
@@ -120,6 +127,7 @@ export class AudioEngine {
   private previewCache = new Map<string, CachedPreviewEntry>();
   private targetVolumeFactor = 1;
   private stopSpeechFn: (() => void) | null = null;
+  private pendingAutoplayRetryCleanup: (() => void) | null = null;
   private wakeLockSentinel: WakeLockSentinel | null = null;
   private keepAwakeEnabled = false;
   private isPlayingState = false;
@@ -163,6 +171,79 @@ export class AudioEngine {
     return this.audioEl;
   }
 
+  isAudioPlaying(): boolean {
+    return Boolean(this.audioEl && !this.audioEl.paused && !this.audioEl.ended);
+  }
+
+  private clearPendingAutoplayRetry(): void {
+    if (this.pendingAutoplayRetryCleanup) {
+      this.pendingAutoplayRetryCleanup();
+      this.pendingAutoplayRetryCleanup = null;
+    }
+  }
+
+  private scheduleAutoplayRetry(
+    audio: HTMLAudioElement,
+    controller: AbortController,
+    settings: TTSSettings,
+    clientSideRate: boolean,
+    onPlaying?: () => void
+  ): void {
+    this.clearPendingAutoplayRetry();
+    if (typeof window === "undefined") return;
+
+    const cleanup = () => {
+      window.removeEventListener("pointerdown", retryHandler, true);
+      window.removeEventListener("keydown", retryHandler, true);
+      if (this.pendingAutoplayRetryCleanup === cleanup) {
+        this.pendingAutoplayRetryCleanup = null;
+      }
+    };
+
+    const retryHandler = () => {
+      cleanup();
+      if (controller.signal.aborted || this.currentAbort !== controller) {
+        return;
+      }
+      this.applyPlaybackRate(settings.voiceId, settings.rate, clientSideRate);
+      const p = audio.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          if (controller.signal.aborted || this.currentAbort !== controller) {
+            return;
+          }
+          this.applyPlaybackRate(settings.voiceId, settings.rate, clientSideRate);
+          this.isUnlocked = true;
+          this.isPlayingState = true;
+          this.setPlaybackState("playing");
+          onPlaying?.();
+        }).catch(() => {
+          // Will require explicit Play button tap if still blocked
+        });
+      }
+    };
+
+    window.addEventListener("pointerdown", retryHandler, true);
+    window.addEventListener("keydown", retryHandler, true);
+    this.pendingAutoplayRetryCleanup = cleanup;
+  }
+
+  abortPendingFetchWithoutPause(): void {
+    this.clearPendingAutoplayRetry();
+    if (this.currentAbort) {
+      this.currentAbort.abort();
+      this.currentAbort = null;
+    }
+    if (this.previewAbort) {
+      this.previewAbort.abort();
+      this.previewAbort = null;
+    }
+    if (this.stopSpeechFn) {
+      this.stopSpeechFn();
+      this.stopSpeechFn = null;
+    }
+  }
+
   private ensureVisibilityListener(): void {
     if (
       this.visibilityListenerBound ||
@@ -188,7 +269,14 @@ export class AudioEngine {
    */
   unlockAudioSession(): void {
     const audio = this.audioEl;
-    if (!audio || this.isUnlocked) return;
+    if (!audio) return;
+
+    // Never disrupt an actively playing <audio> element
+    if (!audio.paused && !audio.ended) {
+      this.isUnlocked = true;
+      return;
+    }
+    if (this.isUnlocked) return;
 
     try {
       if (!audio.src || audio.src === window.location.href) {
@@ -821,6 +909,7 @@ export class AudioEngine {
     fadeOutMs?: number;
     onPlaying?: () => void;
     onEnded: () => void;
+    onAutoplayBlocked?: () => void;
     onFallbackActivated: (notice: string) => void;
     onProFallback?: (fellBack: boolean) => void;
     onServerFallback?: (fallback: string | null) => void;
@@ -834,6 +923,7 @@ export class AudioEngine {
       fadeOutMs = 100,
       onPlaying,
       onEnded,
+      onAutoplayBlocked,
       onFallbackActivated,
       onProFallback,
       onServerFallback,
@@ -858,6 +948,7 @@ export class AudioEngine {
     }
 
     // Cancel any previous playback controller without disrupting audio element readiness
+    this.clearPendingAutoplayRetry();
     if (this.currentAbort) {
       this.currentAbort.abort();
       this.currentAbort = null;
@@ -921,6 +1012,20 @@ export class AudioEngine {
         signal?.aborted ||
         (err instanceof DOMException && err.name === "AbortError")
       ) {
+        return;
+      }
+      if (isNotAllowedError(err)) {
+        this.isUnlocked = false;
+        this.isPlayingState = false;
+        this.setPlaybackState("paused");
+        this.scheduleAutoplayRetry(
+          audio,
+          controller,
+          settings,
+          prepared.clientSideRate,
+          onPlaying
+        );
+        onAutoplayBlocked?.();
         return;
       }
       const reason = err instanceof Error ? err.message : "Lỗi kết nối TTS";
@@ -1081,6 +1186,7 @@ export class AudioEngine {
     forceFallback?: boolean;
     onPlaying?: () => void;
     onEnded: () => void;
+    onAutoplayBlocked?: () => void;
     onFallbackActivated: (notice: string) => void;
     onProFallback?: (fellBack: boolean) => void;
     onServerFallback?: (fallback: string | null) => void;
@@ -1092,6 +1198,7 @@ export class AudioEngine {
       forceFallback = false,
       onPlaying,
       onEnded,
+      onAutoplayBlocked,
       onFallbackActivated,
       onProFallback,
       onServerFallback,
@@ -1278,6 +1385,22 @@ export class AudioEngine {
       ) {
         return;
       }
+      if (isNotAllowedError(err)) {
+        this.isUnlocked = false;
+        this.isPlayingState = false;
+        this.setPlaybackState("paused");
+        const clientSideRate =
+          this.activeClientSideRate ?? isClientSideRateVoiceId(settings.voiceId);
+        this.scheduleAutoplayRetry(
+          audio,
+          controller,
+          settings,
+          clientSideRate,
+          onPlaying
+        );
+        onAutoplayBlocked?.();
+        return;
+      }
       const reason = err instanceof Error ? err.message : "Lỗi kết nối TTS";
       onFallbackActivated(
         `Giọng Neural tạm gián đoạn (${reason}). Đã chuyển sang giọng đọc trình duyệt; trên iOS nên bật giữ sáng màn hình.`
@@ -1304,6 +1427,7 @@ export class AudioEngine {
   }
 
   pause(): void {
+    this.clearPendingAutoplayRetry();
     this.isPlayingState = false;
     if (this.currentAbort) {
       this.currentAbort.abort();
@@ -1326,6 +1450,7 @@ export class AudioEngine {
   }
 
   cancelCurrentPlayback(): void {
+    this.clearPendingAutoplayRetry();
     if (this.currentAbort) {
       this.currentAbort.abort();
       this.currentAbort = null;
