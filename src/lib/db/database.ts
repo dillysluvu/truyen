@@ -33,6 +33,26 @@ export class TruyenAmDB extends Dexie {
 
 export const db = new TruyenAmDB();
 
+const SEED_FLAG_KEY = "truyenam:seeded-v1";
+
+function hasSeededPreviously(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(SEED_FLAG_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markSeededFlag(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SEED_FLAG_KEY, "1");
+  } catch {
+    // ignore private browsing quota errors
+  }
+}
+
 // Singleton promise lock to guarantee idempotency under React Strict Mode
 let seedPromise: Promise<void> | null = null;
 
@@ -44,7 +64,9 @@ export async function ensureSeeded(): Promise<void> {
   seedPromise = (async () => {
     try {
       const existingCount = await db.novels.count();
-      if (existingCount === 0) {
+      if (existingCount > 0) {
+        markSeededFlag();
+      } else if (!hasSeededPreviously()) {
         await db.transaction("rw", db.novels, db.chapters, db.settings, async () => {
           const countInsideTx = await db.novels.count();
           if (countInsideTx === 0) {
@@ -61,6 +83,7 @@ export async function ensureSeeded(): Promise<void> {
             });
           }
         });
+        markSeededFlag();
       }
     } catch (error) {
       // Reset lock on transient error so future calls can retry
@@ -70,6 +93,25 @@ export async function ensureSeeded(): Promise<void> {
   })();
 
   return seedPromise;
+}
+
+export async function restoreSeedNovels(): Promise<number> {
+  let restored = 0;
+  await db.transaction("rw", db.novels, db.chapters, async () => {
+    for (const seedNovel of SEED_NOVELS) {
+      const exists = await db.novels.get(seedNovel.id);
+      if (!exists) {
+        await db.novels.put({ ...seedNovel, updatedAt: Date.now() });
+        const seedChapters = SEED_CHAPTERS.filter((ch) => ch.novelId === seedNovel.id);
+        if (seedChapters.length > 0) {
+          await db.chapters.bulkPut(seedChapters);
+        }
+        restored += 1;
+      }
+    }
+  });
+  markSeededFlag();
+  return restored;
 }
 
 export async function getAllNovels(): Promise<Novel[]> {
@@ -281,6 +323,7 @@ export async function appendChaptersToNovel(
 }
 
 export async function deleteNovel(novelId: string): Promise<void> {
+  markSeededFlag();
   await db.transaction(
     "rw",
     db.novels,
@@ -294,6 +337,147 @@ export async function deleteNovel(novelId: string): Promise<void> {
       await db.bookmarks.where("novelId").equals(novelId).delete();
     }
   );
+}
+
+export async function deleteNovels(novelIds: string[]): Promise<number> {
+  const uniqueIds = Array.from(new Set(novelIds)).filter(Boolean);
+  if (uniqueIds.length === 0) return 0;
+
+  markSeededFlag();
+  await db.transaction(
+    "rw",
+    db.novels,
+    db.chapters,
+    db.progress,
+    db.bookmarks,
+    async () => {
+      for (const novelId of uniqueIds) {
+        await db.novels.delete(novelId);
+        await db.chapters.where("novelId").equals(novelId).delete();
+        await db.progress.delete(novelId);
+        await db.bookmarks.where("novelId").equals(novelId).delete();
+      }
+    }
+  );
+
+  return uniqueIds.length;
+}
+
+export async function updateNovelMetadata(
+  novelId: string,
+  updates: Partial<
+    Pick<
+      Novel,
+      "title" | "author" | "genres" | "description" | "coverUrl" | "coverAccent" | "status"
+    >
+  >
+): Promise<Novel> {
+  const existing = await db.novels.get(novelId);
+  if (!existing) {
+    throw new Error(`Không tìm thấy truyện với mã "${novelId}".`);
+  }
+
+  const updated: Novel = {
+    ...existing,
+    ...updates,
+    updatedAt: Date.now(),
+  };
+
+  await db.novels.put(updated);
+  return updated;
+}
+
+export async function deleteChapters(
+  novelId: string,
+  chapterIndices: number[]
+): Promise<number> {
+  const toRemove = new Set(chapterIndices);
+  if (toRemove.size === 0) return 0;
+
+  return db.transaction(
+    "rw",
+    db.novels,
+    db.chapters,
+    db.progress,
+    db.bookmarks,
+    async () => {
+      const novel = await db.novels.get(novelId);
+      if (!novel) {
+        throw new Error(`Không tìm thấy truyện với mã "${novelId}".`);
+      }
+
+      const existing = await db.chapters
+        .where("[novelId+index]")
+        .between([novelId, Dexie.minKey], [novelId, Dexie.maxKey])
+        .toArray();
+
+      const remaining = existing.filter((ch) => !toRemove.has(ch.index));
+      const removedCount = existing.length - remaining.length;
+      if (removedCount === 0) return 0;
+
+      const now = Date.now();
+      const indexMap = new Map<number, number>();
+      const reindexed: Chapter[] = remaining.map((ch, idx) => {
+        const newIndex = idx + 1;
+        indexMap.set(ch.index, newIndex);
+        return {
+          ...ch,
+          id: `${novelId}::${newIndex}`,
+          index: newIndex,
+          updatedAt: now,
+        };
+      });
+
+      await db.chapters.where("novelId").equals(novelId).delete();
+      if (reindexed.length > 0) {
+        await db.chapters.bulkPut(reindexed);
+      }
+
+      await db.novels.update(novelId, {
+        chapterCount: reindexed.length,
+        updatedAt: now,
+      });
+
+      // Keep progress pointing to a valid chapter
+      const prog = await db.progress.get(novelId);
+      if (prog) {
+        if (reindexed.length === 0) {
+          await db.progress.delete(novelId);
+        } else {
+          const mapped = indexMap.get(prog.chapterIndex);
+          const nextChapterIndex =
+            mapped ?? Math.min(prog.chapterIndex, reindexed.length);
+          if (nextChapterIndex !== prog.chapterIndex) {
+            await db.progress.update(novelId, {
+              chapterIndex: Math.max(1, nextChapterIndex),
+              paragraphIndex: 0,
+              scrollPercent: 0,
+            });
+          }
+        }
+      }
+
+      // Clean up bookmarks belonging to deleted chapters and remap surviving ones
+      const bms = await db.bookmarks.where("novelId").equals(novelId).toArray();
+      for (const bm of bms) {
+        const mapped = indexMap.get(bm.chapterIndex);
+        if (!mapped) {
+          await db.bookmarks.delete(bm.id);
+        } else if (mapped !== bm.chapterIndex) {
+          await db.bookmarks.update(bm.id, { chapterIndex: mapped });
+        }
+      }
+
+      return removedCount;
+    }
+  );
+}
+
+export async function deleteChapter(
+  novelId: string,
+  chapterIndex: number
+): Promise<number> {
+  return deleteChapters(novelId, [chapterIndex]);
 }
 
 export async function exportBackup(): Promise<BackupPayload> {

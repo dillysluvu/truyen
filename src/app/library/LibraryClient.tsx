@@ -3,26 +3,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   BookOpen,
+  BookPlus,
+  CheckCircle2,
+  Circle,
   Download,
   Headphones,
   Library,
+  MoreHorizontal,
   Palette,
   Play,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
+import AddNovelModal from "@/components/library/AddNovelModal";
+import ManageNovelModal from "@/components/library/ManageNovelModal";
+import { SEED_NOVELS } from "@/data/seedNovels";
 import {
-  deleteNovel,
+  deleteNovels,
   ensureSeeded,
   exportBackup,
   getAllNovels,
   getRecentProgress,
   getSettings,
   importBackup,
+  restoreSeedNovels,
   saveSettings,
 } from "@/lib/db/database";
 import {
@@ -49,11 +59,26 @@ export default function LibraryClient() {
   const [toast, setToast] = useState<string | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Add & Manage modals
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [addModalMode, setAddModalMode] = useState<"new" | "append">("new");
+  const [addModalTargetId, setAddModalTargetId] = useState<string | undefined>(
+    undefined
+  );
+  const [addModalKey, setAddModalKey] = useState(0);
+  const [managingNovel, setManagingNovel] = useState<Novel | null>(null);
+
+  // Multi-select batch delete mode
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
+  const [deletingBatch, setDeletingBatch] = useState(false);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3400);
   }, []);
 
   const loadLibrary = useCallback(async () => {
@@ -79,7 +104,29 @@ export default function LibraryClient() {
   }, []);
 
   useEffect(() => {
-    void loadLibrary();
+    let cancelled = false;
+    void (async () => {
+      try {
+        await ensureSeeded();
+        const [allNovels, recent, currentSettings] = await Promise.all([
+          getAllNovels(),
+          getRecentProgress(4),
+          getSettings(),
+        ]);
+        if (cancelled) return;
+        setNovels(allNovels);
+        setRecentItems(recent);
+        setSettings(currentSettings);
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute(
+            "data-reader-theme",
+            currentSettings.theme
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
 
     const handleSettingsUpdate = (e: Event) => {
       const custom = e as CustomEvent<ReaderSettings>;
@@ -94,12 +141,13 @@ export default function LibraryClient() {
 
     window.addEventListener("truyenam:settings-updated", handleSettingsUpdate);
     return () => {
+      cancelled = true;
       window.removeEventListener(
         "truyenam:settings-updated",
         handleSettingsUpdate
       );
     };
-  }, [loadLibrary]);
+  }, []);
 
   const allGenres = useMemo(() => {
     const genreSet = new Set<string>();
@@ -109,6 +157,11 @@ export default function LibraryClient() {
       }
     }
     return ["Tất cả", ...Array.from(genreSet)];
+  }, [novels]);
+
+  const missingSeedCount = useMemo(() => {
+    const existingIds = new Set(novels.map((n) => n.id));
+    return SEED_NOVELS.filter((s) => !existingIds.has(s.id)).length;
   }, [novels]);
 
   const filteredNovels = useMemo(() => {
@@ -125,6 +178,13 @@ export default function LibraryClient() {
       );
     });
   }, [novels, searchQuery, selectedGenre]);
+
+  const openAddModal = (mode: "new" | "append" = "new", targetId?: string) => {
+    setAddModalMode(mode);
+    setAddModalTargetId(targetId);
+    setAddModalKey((k) => k + 1);
+    setAddModalOpen(true);
+  };
 
   const handleThemeChange = async (themeId: ReaderThemeId) => {
     const updated = await saveSettings({ theme: themeId });
@@ -175,12 +235,53 @@ export default function LibraryClient() {
     }
   };
 
-  const handleDeleteNovel = async (novel: Novel) => {
-    if (novel.isSeeded) return;
-    await deleteNovel(novel.id);
+  const handleRestoreSeeds = async () => {
+    const restored = await restoreSeedNovels();
     await loadLibrary();
-    showToast(`Đã xóa "${novel.title}".`);
+    if (restored > 0) {
+      showToast(`Đã khôi phục ${restored} bộ truyện mẫu.`);
+    } else {
+      showToast("Tất cả bộ truyện mẫu đã có trong tủ.");
+    }
   };
+
+  const toggleSelectNovel = (novelId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(novelId)) {
+        next.delete(novelId);
+      } else {
+        next.add(novelId);
+      }
+      return next;
+    });
+  };
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds(new Set());
+    setBatchConfirmOpen(false);
+  };
+
+  const handleConfirmBatchDelete = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+
+    setDeletingBatch(true);
+    try {
+      const removed = await deleteNovels(ids);
+      await loadLibrary();
+      exitSelectMode();
+      showToast(`Đã xóa ${removed} bộ truyện khỏi thiết bị.`);
+    } finally {
+      setDeletingBatch(false);
+    }
+  };
+
+  const selectedNovelsList = useMemo(
+    () => novels.filter((n) => selectedIds.has(n.id)),
+    [novels, selectedIds]
+  );
 
   const progressMap = useMemo(() => {
     const map = new Map<string, ReadingProgress>();
@@ -211,15 +312,16 @@ export default function LibraryClient() {
       <header
         className="sticky top-0 z-30 border-b backdrop-blur-md"
         style={{
-          backgroundColor: "color-mix(in srgb, var(--reader-bg, #16171A) 88%, transparent)",
+          backgroundColor:
+            "color-mix(in srgb, var(--reader-bg, #16171A) 88%, transparent)",
           borderColor: "var(--reader-border, #2E313B)",
           paddingTop: "env(safe-area-inset-top)",
         }}
       >
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <Link href="/" className="flex items-center gap-2.5">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:gap-3 sm:px-6">
+          <Link href="/" className="flex min-w-0 items-center gap-2.5">
             <div
-              className="flex h-9 w-9 items-center justify-center rounded-xl shadow-sm"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl shadow-sm"
               style={{
                 backgroundColor: "var(--reader-accent, #D99B52)",
                 color: "#FFFFFF",
@@ -227,12 +329,12 @@ export default function LibraryClient() {
             >
               <Headphones className="h-5 w-5" />
             </div>
-            <div>
-              <h1 className="text-lg font-bold leading-tight tracking-tight">
+            <div className="min-w-0">
+              <h1 className="truncate text-lg font-bold leading-tight tracking-tight">
                 Truyện Âm
               </h1>
               <p
-                className="text-xs leading-none"
+                className="truncate text-xs leading-none"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
                 Đọc & Nghe Offline
@@ -240,13 +342,24 @@ export default function LibraryClient() {
             </div>
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* Quick Add Novel CTA */}
+            <button
+              type="button"
+              onClick={() => openAddModal("new")}
+              className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-white shadow-sm transition-transform active:scale-95"
+              style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+            >
+              <BookPlus className="h-4 w-4" />
+              <span>Thêm truyện</span>
+            </button>
+
             {/* Quick Backup / Restore */}
             <button
               type="button"
               onClick={handleExportBackup}
               title="Xuất sao lưu JSON"
-              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 sm:inline-flex"
+              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 md:inline-flex"
               style={{
                 backgroundColor: "var(--reader-surface, #1F2127)",
                 borderColor: "var(--reader-border, #2E313B)",
@@ -259,7 +372,7 @@ export default function LibraryClient() {
               type="button"
               onClick={() => restoreInputRef.current?.click()}
               title="Khôi phục từ file JSON"
-              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 sm:inline-flex"
+              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 md:inline-flex"
               style={{
                 backgroundColor: "var(--reader-surface, #1F2127)",
                 borderColor: "var(--reader-border, #2E313B)",
@@ -275,14 +388,14 @@ export default function LibraryClient() {
                 type="button"
                 onClick={() => setShowThemeMenu((v) => !v)}
                 aria-label="Đổi màu nền bảo vệ mắt"
-                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85"
+                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium transition-opacity hover:opacity-85 sm:px-3"
                 style={{
                   backgroundColor: "var(--reader-surface, #1F2127)",
                   borderColor: "var(--reader-border, #2E313B)",
                 }}
               >
                 <Palette className="h-4 w-4" />
-                <span className="hidden sm:inline">
+                <span className="hidden lg:inline">
                   {settings ? READER_THEMES[settings.theme].label : "Giao diện"}
                 </span>
               </button>
@@ -349,10 +462,16 @@ export default function LibraryClient() {
             {/* Studio Link */}
             <Link
               href="/studio"
-              className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-transform active:scale-95"
-              style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-85 sm:inline-flex"
+              style={{
+                backgroundColor: "var(--reader-surface, #1F2127)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
             >
-              <Sparkles className="h-4 w-4" />
+              <Sparkles
+                className="h-4 w-4"
+                style={{ color: "var(--reader-accent, #D99B52)" }}
+              />
               <span>AI Studio</span>
             </Link>
           </div>
@@ -362,10 +481,14 @@ export default function LibraryClient() {
       {/* Main Content */}
       <main
         className="mx-auto max-w-7xl px-4 py-6 sm:px-6"
-        style={{ paddingBottom: "calc(5.5rem + env(safe-area-inset-bottom))" }}
+        style={{
+          paddingBottom: selectMode
+            ? "calc(9.5rem + env(safe-area-inset-bottom))"
+            : "calc(5.5rem + env(safe-area-inset-bottom))",
+        }}
       >
         {/* Continue Reading Section */}
-        {recentItems.length > 0 && (
+        {recentItems.length > 0 && !selectMode && (
           <section className="mb-8">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-base font-bold sm:text-lg">
@@ -384,7 +507,9 @@ export default function LibraryClient() {
                   Math.max(
                     5,
                     Math.round(
-                      ((progress.chapterIndex - 1 + progress.scrollPercent / 100) /
+                      ((progress.chapterIndex -
+                        1 +
+                        progress.scrollPercent / 100) /
                         Math.max(1, novel.chapterCount)) *
                         100
                     )
@@ -401,6 +526,7 @@ export default function LibraryClient() {
                       borderColor: "var(--reader-border, #2E313B)",
                     }}
                   >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={novel.coverUrl}
                       alt={novel.title}
@@ -448,16 +574,59 @@ export default function LibraryClient() {
           </section>
         )}
 
-        {/* Search & Genre Filter Bar */}
+        {/* Search, Actions & Genre Filter Bar */}
         <section className="mb-6 space-y-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="flex items-center gap-2 text-base font-bold sm:text-lg">
-              <Library
-                className="h-5 w-5"
-                style={{ color: "var(--reader-accent, #D99B52)" }}
-              />
-              <span>Tủ truyện ({filteredNovels.length})</span>
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="flex items-center gap-2 text-base font-bold sm:text-lg">
+                <Library
+                  className="h-5 w-5"
+                  style={{ color: "var(--reader-accent, #D99B52)" }}
+                />
+                <span>Tủ truyện ({filteredNovels.length})</span>
+              </h2>
+
+              {novels.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectMode) {
+                      exitSelectMode();
+                    } else {
+                      setSelectMode(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors"
+                  style={{
+                    backgroundColor: selectMode
+                      ? "color-mix(in srgb, #EF4444 16%, transparent)"
+                      : "var(--reader-surface, #1F2127)",
+                    borderColor: selectMode
+                      ? "#EF4444"
+                      : "var(--reader-border, #2E313B)",
+                    color: selectMode ? "#F87171" : "inherit",
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{selectMode ? "Xong" : "Chọn xóa"}</span>
+                </button>
+              )}
+
+              {missingSeedCount > 0 && !selectMode && (
+                <button
+                  type="button"
+                  onClick={() => void handleRestoreSeeds()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-opacity hover:opacity-85"
+                  style={{
+                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Khôi phục {missingSeedCount} truyện mẫu</span>
+                </button>
+              )}
+            </div>
 
             {/* Search Input (>= 16px / text-base to prevent iOS Safari auto-zoom) */}
             <div className="relative w-full sm:max-w-xs">
@@ -481,30 +650,32 @@ export default function LibraryClient() {
           </div>
 
           {/* Genre Filter Chips */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {allGenres.map((genre) => {
-              const active = selectedGenre === genre;
-              return (
-                <button
-                  key={genre}
-                  type="button"
-                  onClick={() => setSelectedGenre(genre)}
-                  className="shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--reader-accent, #D99B52)"
-                      : "var(--reader-surface, #1F2127)",
-                    borderColor: active
-                      ? "var(--reader-accent, #D99B52)"
-                      : "var(--reader-border, #2E313B)",
-                    color: active ? "#FFFFFF" : "var(--reader-text, #C4C8D0)",
-                  }}
-                >
-                  {genre}
-                </button>
-              );
-            })}
-          </div>
+          {allGenres.length > 1 && (
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {allGenres.map((genre) => {
+                const active = selectedGenre === genre;
+                return (
+                  <button
+                    key={genre}
+                    type="button"
+                    onClick={() => setSelectedGenre(genre)}
+                    className="shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--reader-accent, #D99B52)"
+                        : "var(--reader-surface, #1F2127)",
+                      borderColor: active
+                        ? "var(--reader-accent, #D99B52)"
+                        : "var(--reader-border, #2E313B)",
+                      color: active ? "#FFFFFF" : "var(--reader-text, #C4C8D0)",
+                    }}
+                  >
+                    {genre}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Novels Grid */}
@@ -530,16 +701,32 @@ export default function LibraryClient() {
             }}
           >
             <p className="text-sm font-medium">
-              Không tìm thấy bộ truyện nào phù hợp.
+              {novels.length === 0
+                ? "Tủ truyện hiện đang trống."
+                : "Không tìm thấy bộ truyện nào phù hợp."}
             </p>
-            <Link
-              href="/studio"
-              className="mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
-              style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
-            >
-              <Sparkles className="h-4 w-4" />
-              <span>Nhập truyện mới từ EPUB / TXT</span>
-            </Link>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => openAddModal("new")}
+                className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
+                style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+              >
+                <BookPlus className="h-4 w-4" />
+                <span>Thêm truyện mới (EPUB / TXT / Dán chữ)</span>
+              </button>
+              {missingSeedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleRestoreSeeds()}
+                  className="inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold"
+                  style={{ borderColor: "var(--reader-border, #2E313B)" }}
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span>Khôi phục 3 truyện mẫu</span>
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
@@ -548,6 +735,63 @@ export default function LibraryClient() {
               const targetHref = prog
                 ? `/read/${novel.id}/${prog.chapterIndex}`
                 : `/read/${novel.id}`;
+              const isSelected = selectedIds.has(novel.id);
+
+              const cardBody = (
+                <>
+                  <div className="relative aspect-[5/7] w-full overflow-hidden">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={novel.coverUrl}
+                      alt={novel.title}
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-2.5 pt-8">
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-white/90">
+                        <span className="rounded-md bg-black/50 px-1.5 py-0.5 backdrop-blur-sm">
+                          {novel.chapterCount} chương
+                        </span>
+                        {prog && (
+                          <span
+                            className="rounded-md px-1.5 py-0.5 font-semibold text-white"
+                            style={{
+                              backgroundColor: "var(--reader-accent, #D99B52)",
+                            }}
+                          >
+                            Ch.{prog.chapterIndex}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-3">
+                    <h3 className="line-clamp-1 text-sm font-bold sm:text-base">
+                      {novel.title}
+                    </h3>
+                    <p
+                      className="mt-0.5 line-clamp-1 text-xs"
+                      style={{ color: "var(--reader-muted, #848B98)" }}
+                    >
+                      {novel.author}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {novel.genres.slice(0, 2).map((g) => (
+                        <span
+                          key={g}
+                          className="rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
+                          style={{
+                            borderColor: "var(--reader-border, #2E313B)",
+                            color: "var(--reader-muted, #848B98)",
+                          }}
+                        >
+                          {g}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              );
 
               return (
                 <article
@@ -555,70 +799,56 @@ export default function LibraryClient() {
                   className="group relative flex flex-col overflow-hidden rounded-2xl border transition-transform duration-150 hover:-translate-y-1"
                   style={{
                     backgroundColor: "var(--reader-surface, #1F2127)",
-                    borderColor: "var(--reader-border, #2E313B)",
+                    borderColor: isSelected
+                      ? "#EF4444"
+                      : "var(--reader-border, #2E313B)",
+                    boxShadow: isSelected
+                      ? "0 0 0 2px rgba(239,68,68,0.45)"
+                      : undefined,
                   }}
                 >
-                  <Link href={targetHref} className="block flex-1">
-                    <div className="relative aspect-[5/7] w-full overflow-hidden">
-                      <img
-                        src={novel.coverUrl}
-                        alt={novel.title}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                      />
-                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-2.5 pt-8">
-                        <div className="flex items-center justify-between gap-1 text-[11px] text-white/90">
-                          <span className="rounded-md bg-black/50 px-1.5 py-0.5 backdrop-blur-sm">
-                            {novel.chapterCount} chương
-                          </span>
-                          {prog && (
-                            <span
-                              className="rounded-md px-1.5 py-0.5 font-semibold text-white"
-                              style={{
-                                backgroundColor: "var(--reader-accent, #D99B52)",
-                              }}
-                            >
-                              Ch.{prog.chapterIndex}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="p-3">
-                      <h3 className="line-clamp-1 text-sm font-bold sm:text-base">
-                        {novel.title}
-                      </h3>
-                      <p
-                        className="mt-0.5 line-clamp-1 text-xs"
-                        style={{ color: "var(--reader-muted, #848B98)" }}
-                      >
-                        {novel.author}
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {novel.genres.slice(0, 2).map((g) => (
-                          <span
-                            key={g}
-                            className="rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
-                            style={{
-                              borderColor: "var(--reader-border, #2E313B)",
-                              color: "var(--reader-muted, #848B98)",
-                            }}
-                          >
-                            {g}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </Link>
-
-                  {!novel.isSeeded && (
+                  {selectMode ? (
                     <button
                       type="button"
-                      onClick={() => void handleDeleteNovel(novel)}
-                      title="Xóa truyện này"
-                      className="absolute right-2 top-2 rounded-lg bg-black/60 p-1.5 text-white/80 opacity-0 backdrop-blur-sm transition-opacity hover:text-red-400 group-hover:opacity-100"
+                      onClick={() => toggleSelectNovel(novel.id)}
+                      className="block flex-1 text-left"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      {cardBody}
+                    </button>
+                  ) : (
+                    <Link href={targetHref} className="block flex-1">
+                      {cardBody}
+                    </Link>
+                  )}
+
+                  {/* Top-Right Action: Selection indicator OR always-tappable Manage button */}
+                  {selectMode ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectNovel(novel.id)}
+                      aria-label={`Chọn ${novel.title}`}
+                      className="absolute right-2 top-2 rounded-full bg-black/70 p-1.5 backdrop-blur-sm"
+                      style={{ color: isSelected ? "#F87171" : "#FFFFFF" }}
+                    >
+                      {isSelected ? (
+                        <CheckCircle2 className="h-5 w-5" />
+                      ) : (
+                        <Circle className="h-5 w-5 opacity-80" />
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setManagingNovel(novel);
+                      }}
+                      aria-label={`Quản lý ${novel.title}`}
+                      title="Quản lý chương, sửa bìa hoặc xóa truyện"
+                      className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-xl bg-black/60 text-white/95 backdrop-blur-sm transition-colors hover:bg-black/80 active:scale-95"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
                     </button>
                   )}
                 </article>
@@ -628,43 +858,214 @@ export default function LibraryClient() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Bar */}
-      <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t backdrop-blur-md sm:hidden"
-        style={{
-          backgroundColor: "color-mix(in srgb, var(--reader-surface, #1F2127) 92%, transparent)",
-          borderColor: "var(--reader-border, #2E313B)",
-          paddingBottom: "env(safe-area-inset-bottom)",
-        }}
-      >
-        <div className="grid grid-cols-3 py-1.5">
-          <Link
-            href="/"
-            className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-semibold"
-            style={{ color: "var(--reader-accent, #D99B52)" }}
-          >
-            <Library className="h-5 w-5" />
-            <span>Tủ truyện</span>
-          </Link>
-          <Link
-            href="/studio"
-            className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium"
-            style={{ color: "var(--reader-text, #C4C8D0)" }}
-          >
-            <Sparkles className="h-5 w-5" />
-            <span>AI Studio</span>
-          </Link>
-          <button
-            type="button"
-            onClick={() => void handleExportBackup()}
-            className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium"
-            style={{ color: "var(--reader-text, #C4C8D0)" }}
-          >
-            <Download className="h-5 w-5" />
-            <span>Sao lưu</span>
-          </button>
+      {/* Batch Delete Floating Action Bar */}
+      {selectMode && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-40 border-t px-4 py-3 backdrop-blur-md"
+          style={{
+            backgroundColor:
+              "color-mix(in srgb, var(--reader-surface, #1F2127) 96%, transparent)",
+            borderColor: "var(--reader-border, #2E313B)",
+            paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
+          }}
+        >
+          <div className="mx-auto flex max-w-4xl items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedIds.size === filteredNovels.length) {
+                    setSelectedIds(new Set());
+                  } else {
+                    setSelectedIds(new Set(filteredNovels.map((n) => n.id)));
+                  }
+                }}
+                className="rounded-xl border px-3 py-2 text-xs font-semibold"
+                style={{ borderColor: "var(--reader-border, #2E313B)" }}
+              >
+                {selectedIds.size === filteredNovels.length &&
+                filteredNovels.length > 0
+                  ? "Bỏ chọn hết"
+                  : `Chọn hết (${filteredNovels.length})`}
+              </button>
+              <span className="text-xs font-medium">
+                Đã chọn <strong>{selectedIds.size}</strong>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={exitSelectMode}
+                className="rounded-xl border px-3 py-2 text-xs font-semibold"
+                style={{ borderColor: "var(--reader-border, #2E313B)" }}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={selectedIds.size === 0}
+                onClick={() => setBatchConfirmOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Xóa ({selectedIds.size})</span>
+              </button>
+            </div>
+          </div>
         </div>
-      </nav>
+      )}
+
+      {/* Mobile Bottom Navigation Bar */}
+      {!selectMode && (
+        <nav
+          className="fixed inset-x-0 bottom-0 z-30 border-t backdrop-blur-md sm:hidden"
+          style={{
+            backgroundColor:
+              "color-mix(in srgb, var(--reader-surface, #1F2127) 92%, transparent)",
+            borderColor: "var(--reader-border, #2E313B)",
+            paddingBottom: "env(safe-area-inset-bottom)",
+          }}
+        >
+          <div className="grid grid-cols-4 py-1.5">
+            <Link
+              href="/"
+              className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-semibold"
+              style={{ color: "var(--reader-accent, #D99B52)" }}
+            >
+              <Library className="h-5 w-5" />
+              <span>Tủ truyện</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => openAddModal("new")}
+              className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium"
+              style={{ color: "var(--reader-text, #C4C8D0)" }}
+            >
+              <BookPlus className="h-5 w-5" />
+              <span>Thêm</span>
+            </button>
+            <Link
+              href="/studio"
+              className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium"
+              style={{ color: "var(--reader-text, #C4C8D0)" }}
+            >
+              <Sparkles className="h-5 w-5" />
+              <span>AI Studio</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => void handleExportBackup()}
+              className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium"
+              style={{ color: "var(--reader-text, #C4C8D0)" }}
+            >
+              <Download className="h-5 w-5" />
+              <span>Sao lưu</span>
+            </button>
+          </div>
+        </nav>
+      )}
+
+      {/* Batch Delete Confirmation Modal */}
+      {batchConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          onClick={() => setBatchConfirmOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận xóa nhiều truyện"
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border p-5 shadow-2xl"
+            style={{
+              backgroundColor: "var(--reader-surface, #1F2127)",
+              borderColor: "var(--reader-border, #2E313B)",
+              color: "var(--reader-text, #C4C8D0)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+              <div>
+                <h3 className="text-base font-bold">
+                  Xóa {selectedNovelsList.length} bộ truyện đã chọn?
+                </h3>
+                <p
+                  className="mt-1 text-xs leading-relaxed"
+                  style={{ color: "var(--reader-muted, #848B98)" }}
+                >
+                  Toàn bộ chương, tiến độ đọc và dấu trang của các bộ truyện sau sẽ bị xóa khỏi thiết bị:
+                </p>
+              </div>
+            </div>
+
+            <ul
+              className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-xl border p-3 text-xs"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              {selectedNovelsList.map((n) => (
+                <li key={n.id} className="flex items-center justify-between gap-2">
+                  <span className="truncate font-semibold">{n.title}</span>
+                  <span
+                    className="shrink-0"
+                    style={{ color: "var(--reader-muted, #848B98)" }}
+                  >
+                    {n.chapterCount} chương
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setBatchConfirmOpen(false)}
+                className="flex-1 rounded-xl border px-4 py-2.5 text-sm font-semibold"
+                style={{ borderColor: "var(--reader-border, #2E313B)" }}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deletingBatch}
+                onClick={() => void handleConfirmBatchDelete()}
+                className="flex-1 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {deletingBatch ? "Đang xóa..." : "Xác nhận xóa"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Novel / Chapters Modal */}
+      <AddNovelModal
+        key={addModalKey}
+        open={addModalOpen}
+        novels={novels}
+        initialMode={addModalMode}
+        initialTargetNovelId={addModalTargetId}
+        geminiApiKey={settings?.geminiApiKey}
+        onClose={() => setAddModalOpen(false)}
+        onSuccess={async (msg) => {
+          await loadLibrary();
+          showToast(msg);
+        }}
+      />
+
+      {/* Manage Single Novel Modal (Edit Info / Manage & Delete Chapters / Delete Novel) */}
+      <ManageNovelModal
+        novel={managingNovel}
+        onClose={() => setManagingNovel(null)}
+        onRequestAddChapters={(novelId) => openAddModal("append", novelId)}
+        onChanged={async (msg) => {
+          await loadLibrary();
+          showToast(msg);
+        }}
+      />
 
       {/* Toast Notification */}
       {toast && (
