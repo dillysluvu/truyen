@@ -112,7 +112,31 @@ function findChunkIndexForParagraph(
   return nextIdx >= 0 ? nextIdx : 0;
 }
 
-const TTSContext = createContext<TTSContextValue | null>(null);
+export type TTSCoreContextValue = Omit<TTSContextValue, "sleepTimer">;
+
+export interface TTSReaderStateValue {
+  isActive: boolean;
+  activeChapterId: string | null;
+  currentSentenceIndex: number;
+  sentenceCount: number;
+  currentParagraphIndex: number;
+  autoScroll: boolean;
+  loadChapterForTTS: TTSContextValue["loadChapterForTTS"];
+  playFromParagraph: TTSContextValue["playFromParagraph"];
+  togglePlay: TTSContextValue["togglePlay"];
+}
+
+export interface TTSReaderControlsValue {
+  isActive: boolean;
+  loadChapterForTTS: TTSContextValue["loadChapterForTTS"];
+  playFromParagraph: TTSContextValue["playFromParagraph"];
+  togglePlay: TTSContextValue["togglePlay"];
+}
+
+const TTSCoreContext = createContext<TTSCoreContextValue | null>(null);
+const TTSSleepTimerContext = createContext<SleepTimerState | null>(null);
+const TTSReaderStateContext = createContext<TTSReaderStateValue | null>(null);
+const TTSReaderControlsContext = createContext<TTSReaderControlsValue | null>(null);
 
 export function TTSProvider({ children }: { children: React.ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -349,7 +373,12 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       sentenceIndexRef.current = idx;
       setCurrentSentenceIndex(idx);
       setIsActive(true);
-      setIsLoading(true);
+      const hasReady =
+        !isFallbackRef.current &&
+        audioEngine.hasReadyAudio(sentence, settingsRef.current);
+      if (!hasReady) {
+        setIsLoading(true);
+      }
       setError(null);
 
       if (settingsRef.current.keepAwake) {
@@ -518,10 +547,14 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         void nextChapter();
       },
       onPrevParagraph: () => {
-        void jumpToParagraph(Math.max(0, currentParagraphIndex - 1));
+        const curPara =
+          sentencesRef.current[sentenceIndexRef.current]?.paragraphIndex ?? 0;
+        void jumpToParagraph(Math.max(0, curPara - 1));
       },
       onNextParagraph: () => {
-        void jumpToParagraph(currentParagraphIndex + 1);
+        const curPara =
+          sentencesRef.current[sentenceIndexRef.current]?.paragraphIndex ?? 0;
+        void jumpToParagraph(curPara + 1);
       },
     });
   }, [
@@ -530,18 +563,34 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     prevChapter,
     nextChapter,
     jumpToParagraph,
-    currentParagraphIndex,
   ]);
 
   const updateSettings = useCallback(
     async (partial: Partial<TTSSettings>) => {
-      const prevVoiceId = settingsRef.current.voiceId;
+      const prev = settingsRef.current;
+      const prevVoiceId = prev.voiceId;
       const prevPara =
         sentencesRef.current[sentenceIndexRef.current]?.paragraphIndex ?? 0;
-      const merged: TTSSettings = { ...settingsRef.current, ...partial };
+      const merged: TTSSettings = { ...prev, ...partial };
       settingsRef.current = merged;
       setSettings(merged);
-      audioEngine.clearPrefetchCache();
+
+      const isGeminiAfter = isGeminiVoice(merged.voiceId);
+      const synthesisChanged =
+        (partial.provider !== undefined && partial.provider !== prev.provider) ||
+        (partial.voiceId !== undefined && partial.voiceId !== prev.voiceId) ||
+        (partial.narrationStyle !== undefined &&
+          partial.narrationStyle !== prev.narrationStyle) ||
+        (!isGeminiAfter &&
+          ((partial.rate !== undefined && partial.rate !== prev.rate) ||
+            (partial.pitch !== undefined && partial.pitch !== prev.pitch)));
+
+      if (synthesisChanged) {
+        audioEngine.clearPrefetchCache();
+      } else if (isGeminiAfter && partial.rate !== undefined && partial.rate !== prev.rate) {
+        // Gemini adjusts playbackRate client-side on <audio>: instant 0ms update with no refetch
+        audioEngine.applyPlaybackRate(merged.voiceId, merged.rate);
+      }
 
       if (partial.keepAwake !== undefined) {
         void audioEngine.setKeepAwake(partial.keepAwake);
@@ -557,10 +606,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         setFallbackNotice(null);
       }
 
-      // Re-chunk active chapter if switching between Pro and Standard tier
+      // Re-chunk active chapter if switching between Gemini and Edge voice chunk sizes
       if (
         activeChapterRef.current &&
-        isGeminiVoice(prevVoiceId) !== isGeminiVoice(merged.voiceId)
+        isGeminiVoice(prevVoiceId) !== isGeminiAfter
       ) {
         const rechunked = buildChunksForChapter(
           activeChapterRef.current,
@@ -579,8 +628,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         // Ignore DB persistence errors
       }
 
-      // If currently playing, re-synthesize current chunk with new voice/speed/pitch
-      if (isPlayingRef.current) {
+      // Only re-synthesize current chunk when audio output parameters changed
+      if (synthesisChanged && isPlayingRef.current) {
         await playSentenceAtIndex(sentenceIndexRef.current);
       }
     },
@@ -642,7 +691,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const value = useMemo<TTSContextValue>(
+  const coreValue = useMemo<TTSCoreContextValue>(
     () => ({
       isPlaying,
       isLoading,
@@ -657,7 +706,6 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       currentSentenceIndex,
       currentParagraphIndex,
       settings,
-      sleepTimer,
       isExpanded,
       loadChapterForTTS,
       playFromParagraph,
@@ -690,7 +738,6 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       currentSentenceIndex,
       currentParagraphIndex,
       settings,
-      sleepTimer,
       isExpanded,
       loadChapterForTTS,
       playFromParagraph,
@@ -710,25 +757,99 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  const activeChapterId = activeChapter?.id ?? null;
+  const sentenceCount = sentences.length;
+  const autoScroll = settings.autoScroll;
+
+  const readerStateValue = useMemo<TTSReaderStateValue>(
+    () => ({
+      isActive,
+      activeChapterId,
+      currentSentenceIndex,
+      sentenceCount,
+      currentParagraphIndex,
+      autoScroll,
+      loadChapterForTTS,
+      playFromParagraph,
+      togglePlay,
+    }),
+    [
+      isActive,
+      activeChapterId,
+      currentSentenceIndex,
+      sentenceCount,
+      currentParagraphIndex,
+      autoScroll,
+      loadChapterForTTS,
+      playFromParagraph,
+      togglePlay,
+    ]
+  );
+
+  const readerControlsValue = useMemo<TTSReaderControlsValue>(
+    () => ({
+      isActive,
+      loadChapterForTTS,
+      playFromParagraph,
+      togglePlay,
+    }),
+    [isActive, loadChapterForTTS, playFromParagraph, togglePlay]
+  );
+
   return (
-    <TTSContext.Provider value={value}>
-      {/* Single persistent <audio> element for iOS WebKit background playback */}
-      <audio
-        ref={audioRef}
-        playsInline
-        preload="auto"
-        className="hidden"
-        aria-hidden="true"
-      />
-      {children}
-    </TTSContext.Provider>
+    <TTSCoreContext.Provider value={coreValue}>
+      <TTSReaderStateContext.Provider value={readerStateValue}>
+        <TTSReaderControlsContext.Provider value={readerControlsValue}>
+          <TTSSleepTimerContext.Provider value={sleepTimer}>
+            {/* Single persistent <audio> element for iOS WebKit background playback */}
+            <audio
+              ref={audioRef}
+              playsInline
+              preload="auto"
+              className="hidden"
+              aria-hidden="true"
+            />
+            {children}
+          </TTSSleepTimerContext.Provider>
+        </TTSReaderControlsContext.Provider>
+      </TTSReaderStateContext.Provider>
+    </TTSCoreContext.Provider>
   );
 }
 
 export function useTTS(): TTSContextValue {
-  const ctx = useContext(TTSContext);
-  if (!ctx) {
+  const core = useContext(TTSCoreContext);
+  const sleepTimer = useContext(TTSSleepTimerContext);
+  if (!core || !sleepTimer) {
     throw new Error("useTTS phải được sử dụng bên trong <TTSProvider>.");
+  }
+  return useMemo(() => ({ ...core, sleepTimer }), [core, sleepTimer]);
+}
+
+export function useTTSSleepTimer(): SleepTimerState {
+  const sleepTimer = useContext(TTSSleepTimerContext);
+  if (!sleepTimer) {
+    throw new Error("useTTSSleepTimer phải được sử dụng bên trong <TTSProvider>.");
+  }
+  return sleepTimer;
+}
+
+export function useTTSReaderState(): TTSReaderStateValue {
+  const ctx = useContext(TTSReaderStateContext);
+  if (!ctx) {
+    throw new Error(
+      "useTTSReaderState phải được sử dụng bên trong <TTSProvider>."
+    );
+  }
+  return ctx;
+}
+
+export function useTTSReaderControls(): TTSReaderControlsValue {
+  const ctx = useContext(TTSReaderControlsContext);
+  if (!ctx) {
+    throw new Error(
+      "useTTSReaderControls phải được sử dụng bên trong <TTSProvider>."
+    );
   }
   return ctx;
 }

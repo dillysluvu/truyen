@@ -22,6 +22,7 @@ const SILENT_MP3_DATA_URL =
 const DEFAULT_FALLBACK_ICON = "/icons/icon-512.png";
 const EDGE_PREFETCH_AHEAD_COUNT = 2;
 const GEMINI_PREFETCH_AHEAD_COUNT = 1;
+const BLOB_LRU_MAX_ENTRIES = 12;
 
 function isGeminiVoiceId(voiceId: string): boolean {
   return (
@@ -45,22 +46,30 @@ export interface MediaSessionHandlers {
   onNextParagraph?: () => void;
 }
 
+interface CachedAudioEntry {
+  url: string;
+  fellBackFromPro: boolean;
+}
+
 interface PrefetchEntry {
   url: string;
   fellBackFromPro: boolean;
-  promise: Promise<{ url: string; fellBackFromPro: boolean }>;
+  promise: Promise<CachedAudioEntry>;
   controller: AbortController;
 }
 
 /**
  * Singleton-style engine managing the single persistent <audio playsInline>
- * element, blob prefetching, URL revocation, Media Session API, and Wake Lock.
+ * element, LRU blob caching, prefetching, URL revocation, Media Session API, and Wake Lock.
  */
 export class AudioEngine {
   private audioEl: HTMLAudioElement | null = null;
   private isUnlocked = false;
   private prefetchCache = new Map<string, PrefetchEntry>();
+  private blobLruCache = new Map<string, CachedAudioEntry>();
   private activeObjectUrl: string | null = null;
+  private activeCacheKey: string | null = null;
+  private activeFellBackFromPro = false;
   private currentAbort: AbortController | null = null;
   private stopSpeechFn: (() => void) | null = null;
   private wakeLockSentinel: WakeLockSentinel | null = null;
@@ -197,6 +206,79 @@ export class AudioEngine {
     return { url: URL.createObjectURL(blob), fellBackFromPro };
   }
 
+  private getCachedBlob(key: string): CachedAudioEntry | undefined {
+    const entry = this.blobLruCache.get(key);
+    if (!entry) return undefined;
+    // Refresh recency (MRU)
+    this.blobLruCache.delete(key);
+    this.blobLruCache.set(key, entry);
+    return entry;
+  }
+
+  private putCachedBlob(key: string, entry: CachedAudioEntry): void {
+    const existing = this.blobLruCache.get(key);
+    if (existing) {
+      this.blobLruCache.delete(key);
+      if (existing.url !== entry.url && existing.url !== this.activeObjectUrl) {
+        try {
+          URL.revokeObjectURL(existing.url);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    this.blobLruCache.set(key, entry);
+
+    // Evict oldest non-active entries beyond LRU capacity
+    if (this.blobLruCache.size > BLOB_LRU_MAX_ENTRIES) {
+      for (const [oldKey, oldEntry] of this.blobLruCache) {
+        if (this.blobLruCache.size <= BLOB_LRU_MAX_ENTRIES) break;
+        if (oldKey === key || oldEntry.url === this.activeObjectUrl) continue;
+        this.blobLruCache.delete(oldKey);
+        try {
+          URL.revokeObjectURL(oldEntry.url);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  private isUrlInLru(url: string): boolean {
+    for (const entry of this.blobLruCache.values()) {
+      if (entry.url === url) return true;
+    }
+    return false;
+  }
+
+  private clearBlobLruCache(preserveActiveUrl = false): void {
+    for (const [key, entry] of this.blobLruCache) {
+      if (preserveActiveUrl && entry.url === this.activeObjectUrl) {
+        continue;
+      }
+      this.blobLruCache.delete(key);
+      if (entry.url !== this.activeObjectUrl) {
+        try {
+          URL.revokeObjectURL(entry.url);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  /**
+   * Synchronous check whether the given sentence already has a ready Blob URL
+   * in memory (LRU cache or resolved prefetch), allowing instant handoff with
+   * zero loading-spinner flicker.
+   */
+  hasReadyAudio(sentence: TTSSentence, settings: TTSSettings): boolean {
+    const key = this.buildCacheKey(sentence, settings);
+    if (this.blobLruCache.has(key)) return true;
+    const prefetched = this.prefetchCache.get(key);
+    return Boolean(prefetched && prefetched.url);
+  }
+
   /**
    * Prefetches the next 1-2 sentences into Blob ObjectURLs to prevent gaps
    * and keep iOS background playback alive between sentences.
@@ -223,7 +305,7 @@ export class AudioEngine {
       const sentence = sentences[i];
       if (!sentence) continue;
       const key = this.buildCacheKey(sentence, settings);
-      if (this.prefetchCache.has(key)) continue;
+      if (this.blobLruCache.has(key) || this.prefetchCache.has(key)) continue;
 
       const controller = new AbortController();
       const entry: PrefetchEntry = {
@@ -235,8 +317,18 @@ export class AudioEngine {
           settings,
           controller.signal
         ).then((res) => {
+          this.prefetchCache.delete(key);
+          if (controller.signal.aborted) {
+            try {
+              URL.revokeObjectURL(res.url);
+            } catch {
+              // ignore
+            }
+            return res;
+          }
           entry.url = res.url;
           entry.fellBackFromPro = res.fellBackFromPro;
+          this.putCachedBlob(key, res);
           return res;
         }),
       };
@@ -257,7 +349,7 @@ export class AudioEngine {
       } catch {
         // ignore
       }
-      if (entry.url) {
+      if (entry.url && !this.isUrlInLru(entry.url) && entry.url !== this.activeObjectUrl) {
         try {
           URL.revokeObjectURL(entry.url);
         } catch {
@@ -266,10 +358,16 @@ export class AudioEngine {
       }
     }
     this.prefetchCache.clear();
+    this.clearBlobLruCache(true);
+    this.activeCacheKey = null;
   }
 
   private revokePreviousUrl(nextUrl?: string): void {
-    if (this.activeObjectUrl && this.activeObjectUrl !== nextUrl) {
+    if (
+      this.activeObjectUrl &&
+      this.activeObjectUrl !== nextUrl &&
+      !this.isUrlInLru(this.activeObjectUrl)
+    ) {
       try {
         URL.revokeObjectURL(this.activeObjectUrl);
       } catch {
@@ -304,11 +402,69 @@ export class AudioEngine {
       onError,
     } = params;
 
-    this.cancelCurrentPlayback();
-    this.isPlayingState = true;
-
     const isOffline =
       typeof navigator !== "undefined" && navigator.onLine === false;
+
+    const audio = this.audioEl;
+    const key = this.buildCacheKey(sentence, settings);
+
+    // Fast path: resume the exact paused sentence in-place without refetching or re-decoding
+    if (
+      audio &&
+      !forceFallback &&
+      !isOffline &&
+      settings.provider !== "web-speech" &&
+      this.activeCacheKey === key &&
+      this.activeObjectUrl &&
+      audio.src === this.activeObjectUrl &&
+      audio.paused &&
+      !audio.ended &&
+      audio.readyState >= 2 &&
+      audio.currentTime > 0 &&
+      (!Number.isFinite(audio.duration) || audio.currentTime < audio.duration - 0.05)
+    ) {
+      if (this.currentAbort) {
+        this.currentAbort.abort();
+      }
+      const resumeController = new AbortController();
+      this.currentAbort = resumeController;
+      this.isPlayingState = true;
+
+      audio.onended = () => {
+        if (resumeController.signal.aborted) return;
+        onEnded();
+      };
+      audio.onerror = () => {
+        if (resumeController.signal.aborted) return;
+        onFallbackActivated(
+          "Không thể phát luồng MP3, chuyển sang giọng đọc dự phòng của trình duyệt."
+        );
+        this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
+      };
+
+      try {
+        onProFallback?.(this.activeFellBackFromPro);
+        this.applyPlaybackRate(settings.voiceId, settings.rate);
+        await audio.play();
+        if (resumeController.signal.aborted) return;
+        this.applyPlaybackRate(settings.voiceId, settings.rate);
+        this.isUnlocked = true;
+        this.setPlaybackState("playing");
+        onPlaying?.();
+        return;
+      } catch (err) {
+        if (
+          resumeController.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        // Fall through to full play path if in-place resume fails
+      }
+    }
+
+    this.cancelCurrentPlayback();
+    this.isPlayingState = true;
 
     if (forceFallback || isOffline || settings.provider === "web-speech") {
       const notice = isOffline
@@ -319,7 +475,6 @@ export class AudioEngine {
       return;
     }
 
-    const audio = this.audioEl;
     if (!audio) {
       onError("Không tìm thấy phần tử phát âm thanh.");
       return;
@@ -329,30 +484,46 @@ export class AudioEngine {
     this.currentAbort = controller;
 
     try {
-      const key = this.buildCacheKey(sentence, settings);
-      let fetched: { url: string; fellBackFromPro: boolean };
+      let fetched: CachedAudioEntry;
 
-      const cached = this.prefetchCache.get(key);
-      if (cached) {
-        this.prefetchCache.delete(key);
-        fetched = await cached.promise;
+      const lruHit = this.getCachedBlob(key);
+      if (lruHit) {
+        fetched = lruHit;
       } else {
-        fetched = await this.fetchSentenceObjectUrl(
-          sentence,
-          settings,
-          controller.signal
-        );
+        const inflight = this.prefetchCache.get(key);
+        if (inflight) {
+          fetched = await inflight.promise;
+          if (!inflight.controller.signal.aborted && fetched.url) {
+            this.putCachedBlob(key, fetched);
+          }
+        } else {
+          fetched = await this.fetchSentenceObjectUrl(
+            sentence,
+            settings,
+            controller.signal
+          );
+          if (!controller.signal.aborted) {
+            this.putCachedBlob(key, fetched);
+          } else {
+            try {
+              URL.revokeObjectURL(fetched.url);
+            } catch {
+              // ignore
+            }
+            return;
+          }
+        }
       }
 
-      const objectUrl = fetched.url;
-
       if (controller.signal.aborted) {
-        URL.revokeObjectURL(objectUrl);
         return;
       }
 
+      const objectUrl = fetched.url;
       onProFallback?.(fetched.fellBackFromPro);
       this.revokePreviousUrl(objectUrl);
+      this.activeCacheKey = key;
+      this.activeFellBackFromPro = fetched.fellBackFromPro;
 
       audio.onended = () => {
         if (controller.signal.aborted) return;
@@ -366,14 +537,27 @@ export class AudioEngine {
         this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
       };
 
-      audio.src = objectUrl;
+      // Clean, jank-free handoff: reuse decoded buffer if replaying the same URL
+      if (audio.src === objectUrl) {
+        audio.currentTime = 0;
+      } else {
+        audio.src = objectUrl;
+      }
       this.applyPlaybackRate(settings.voiceId, settings.rate);
       await audio.play();
+      if (controller.signal.aborted) return;
+      // Re-apply after play() in case browser reset playbackRate during src transition
+      this.applyPlaybackRate(settings.voiceId, settings.rate);
       this.isUnlocked = true;
       this.setPlaybackState("playing");
       onPlaying?.();
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
       const reason = err instanceof Error ? err.message : "Lỗi kết nối TTS";
       onFallbackActivated(
         `Giọng Neural tạm gián đoạn (${reason}). Đã chuyển sang giọng đọc trình duyệt; trên iOS nên bật giữ sáng màn hình.`
@@ -448,6 +632,8 @@ export class AudioEngine {
     this.isPlayingState = false;
     this.cancelCurrentPlayback();
     this.clearPrefetchCache();
+    this.activeCacheKey = null;
+    this.clearBlobLruCache(false);
     this.revokePreviousUrl(undefined);
     this.setVolumeFactor(1);
     this.setPlaybackState("none");

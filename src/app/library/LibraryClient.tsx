@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -164,8 +164,10 @@ export default function LibraryClient() {
     return SEED_NOVELS.filter((s) => !existingIds.has(s.id)).length;
   }, [novels]);
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const filteredNovels = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return novels.filter((novel) => {
       const matchesGenre =
         selectedGenre === "Tất cả" || novel.genres.includes(selectedGenre);
@@ -177,7 +179,7 @@ export default function LibraryClient() {
         novel.genres.some((g) => g.toLowerCase().includes(q))
       );
     });
-  }, [novels, searchQuery, selectedGenre]);
+  }, [novels, deferredSearchQuery, selectedGenre]);
 
   const openAddModal = (mode: "new" | "append" = "new", targetId?: string) => {
     setAddModalMode(mode);
@@ -293,7 +295,7 @@ export default function LibraryClient() {
 
   return (
     <div
-      className="min-h-[100dvh] w-full overflow-x-hidden transition-colors duration-200"
+      className="min-h-[100dvh] w-full overflow-x-hidden"
       style={{
         backgroundColor: "var(--reader-bg, #16171A)",
         color: "var(--reader-text, #C4C8D0)",
@@ -308,12 +310,11 @@ export default function LibraryClient() {
         onChange={handleRestoreBackup}
       />
 
-      {/* Sticky Top Header */}
+      {/* Sticky Top Header (Crisp opaque surface — zero backdrop-blur scroll stall) */}
       <header
-        className="sticky top-0 z-30 border-b backdrop-blur-md"
+        className="sticky top-0 z-30 border-b"
         style={{
-          backgroundColor:
-            "color-mix(in srgb, var(--reader-bg, #16171A) 88%, transparent)",
+          backgroundColor: "var(--reader-bg, #16171A)",
           borderColor: "var(--reader-border, #2E313B)",
           paddingTop: "env(safe-area-inset-top)",
         }}
@@ -530,6 +531,8 @@ export default function LibraryClient() {
                     <img
                       src={novel.coverUrl}
                       alt={novel.title}
+                      loading="lazy"
+                      decoding="async"
                       className="h-20 w-14 shrink-0 rounded-lg object-cover shadow-sm"
                     />
                     <div className="min-w-0 flex-1">
@@ -543,7 +546,7 @@ export default function LibraryClient() {
                         Chương {progress.chapterIndex} / {novel.chapterCount}
                       </p>
 
-                      {/* Progress Bar */}
+                      {/* Progress Bar (GPU-only scaleX transform) */}
                       <div
                         className="mt-2 h-1.5 w-full overflow-hidden rounded-full"
                         style={{
@@ -551,9 +554,9 @@ export default function LibraryClient() {
                         }}
                       >
                         <div
-                          className="h-full rounded-full transition-all"
+                          className="gpu-progress-fill h-full w-full rounded-full"
                           style={{
-                            width: `${percent}%`,
+                            transform: `scaleX(${percent / 100})`,
                             backgroundColor: "var(--reader-accent, #D99B52)",
                           }}
                         />
@@ -744,11 +747,13 @@ export default function LibraryClient() {
                     <img
                       src={novel.coverUrl}
                       alt={novel.title}
-                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
                     />
                     <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-2.5 pt-8">
                       <div className="flex items-center justify-between gap-1 text-[11px] text-white/90">
-                        <span className="rounded-md bg-black/50 px-1.5 py-0.5 backdrop-blur-sm">
+                        <span className="rounded-md bg-black/75 px-1.5 py-0.5">
                           {novel.chapterCount} chương
                         </span>
                         {prog && (
@@ -796,7 +801,7 @@ export default function LibraryClient() {
               return (
                 <article
                   key={novel.id}
-                  className="group relative flex flex-col overflow-hidden rounded-2xl border transition-transform duration-150 hover:-translate-y-1"
+                  className="cv-novel-card group relative flex flex-col overflow-hidden rounded-2xl border transition-transform duration-150 hover:-translate-y-1"
                   style={{
                     backgroundColor: "var(--reader-surface, #1F2127)",
                     borderColor: isSelected
@@ -827,7 +832,7 @@ export default function LibraryClient() {
                       type="button"
                       onClick={() => toggleSelectNovel(novel.id)}
                       aria-label={`Chọn ${novel.title}`}
-                      className="absolute right-2 top-2 rounded-full bg-black/70 p-1.5 backdrop-blur-sm"
+                      className="absolute right-2 top-2 rounded-full bg-black/75 p-1.5"
                       style={{ color: isSelected ? "#F87171" : "#FFFFFF" }}
                     >
                       {isSelected ? (
@@ -846,7 +851,7 @@ export default function LibraryClient() {
                       }}
                       aria-label={`Quản lý ${novel.title}`}
                       title="Quản lý chương, sửa bìa hoặc xóa truyện"
-                      className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-xl bg-black/60 text-white/95 backdrop-blur-sm transition-colors hover:bg-black/80 active:scale-95"
+                      className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-xl bg-black/75 text-white/95 transition-transform hover:bg-black/90 active:scale-95"
                     >
                       <MoreHorizontal className="h-4 w-4" />
                     </button>
@@ -861,10 +866,9 @@ export default function LibraryClient() {
       {/* Batch Delete Floating Action Bar */}
       {selectMode && (
         <div
-          className="fixed inset-x-0 bottom-0 z-40 border-t px-4 py-3 backdrop-blur-md"
+          className="fixed inset-x-0 bottom-0 z-40 border-t px-4 py-3"
           style={{
-            backgroundColor:
-              "color-mix(in srgb, var(--reader-surface, #1F2127) 96%, transparent)",
+            backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
             paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
           }}
@@ -919,10 +923,9 @@ export default function LibraryClient() {
       {/* Mobile Bottom Navigation Bar */}
       {!selectMode && (
         <nav
-          className="fixed inset-x-0 bottom-0 z-30 border-t backdrop-blur-md sm:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 border-t sm:hidden"
           style={{
-            backgroundColor:
-              "color-mix(in srgb, var(--reader-surface, #1F2127) 92%, transparent)",
+            backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
             paddingBottom: "env(safe-area-inset-bottom)",
           }}
@@ -969,7 +972,7 @@ export default function LibraryClient() {
       {/* Batch Delete Confirmation Modal */}
       {batchConfirmOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
           onClick={() => setBatchConfirmOpen(false)}
           role="dialog"
           aria-modal="true"

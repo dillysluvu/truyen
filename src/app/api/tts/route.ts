@@ -77,11 +77,14 @@ function normalizeVoice(raw: unknown): TTSVoiceOption {
 }
 
 const NARRATION_STYLE_PROMPTS: Record<NarrationStyleId, string> = {
-  natural: "",
-  wuxia: "heroic, poised, dramatic wuxia and xianxia storytelling tone",
-  bedtime: "soft, slow, gentle, soothing late-night bedtime reading tone",
+  natural:
+    "balanced brisk audiobook rhythm (~245 WPM), crisp short comma pauses (~0.3s), clean sentence breaks (~0.7s), natural paragraph breath (~1.0s), subtle conversational inflection inside quotes",
+  wuxia:
+    "poised heroic wuxia and xianxia storytelling tone, confident measured emphasis on martial arts and Sino-Vietnamese terms, crisp pacing without melodrama",
+  bedtime:
+    "soft gentle soothing late-night bedtime reading tone, slightly slower relaxed cadence, mellow low-energy warmth",
   dramatic:
-    "expressive, cinematic, vivid emotional inflection for dialogue and action",
+    "expressive vivid emotional modulation for dialogue and tense action scenes, clear vocal contrast while staying natural and grounded",
 };
 
 function normalizeNarrationStyle(raw: unknown): NarrationStyleId {
@@ -482,7 +485,7 @@ async function handleTTSRequest(
           apiKey
         );
         return buildAudioResponse(req, wav, "audio/wav", {
-          "X-TTS-Engine": "gemini-pro",
+          "X-TTS-Engine": "gemini",
           "X-TTS-Model": model,
         });
       } catch {

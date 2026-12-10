@@ -1,14 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { Moon, Sparkles, Volume2 } from "lucide-react";
+import { Moon } from "lucide-react";
 import {
   VIETNAMESE_NEURAL_VOICES,
   type NarrationStyleId,
 } from "@/types/novel";
 import { useTTS } from "@/lib/tts/TTSContext";
 
-const PRESET_SPEEDS = [0.85, 1.0, 1.25, 1.5, 2.0];
+const PRESET_SPEEDS = [0.9, 1.0, 1.1, 1.25, 1.5];
 const PRESET_TIMERS = [15, 30, 45, 60];
 
 interface ReadingStylePreset {
@@ -23,29 +23,29 @@ const READING_STYLE_PRESETS: ReadingStylePreset[] = [
   {
     id: "natural",
     label: "Tự nhiên",
-    subtitle: "Nhịp đọc cân bằng",
-    rate: 1.0,
+    subtitle: "Nhịp đọc chuẩn ~245 từ/phút",
+    rate: 1.1,
     pitch: -2,
   },
   {
     id: "wuxia",
     label: "Tiên hiệp · Hào sảng",
     subtitle: "Khí thế, dứt khoát",
-    rate: 1.05,
+    rate: 1.1,
     pitch: -4,
   },
   {
     id: "bedtime",
     label: "Đêm khuya dễ ngủ",
     subtitle: "Êm dịu, chậm rãi",
-    rate: 0.9,
+    rate: 1.0,
     pitch: -4,
   },
   {
     id: "dramatic",
     label: "Truyền cảm · Kịch tính",
     subtitle: "Giàu biểu cảm",
-    rate: 1.0,
+    rate: 1.1,
     pitch: 0,
   },
 ];
@@ -76,35 +76,14 @@ export function AudioSettingsPanel() {
   const selectedVoice =
     VIETNAMESE_NEURAL_VOICES.find((v) => v.id === settings.voiceId) ??
     VIETNAMESE_NEURAL_VOICES[0];
-  const isProSelected = selectedVoice.tier === "pro";
+  const isGeminiSelected = selectedVoice.engine === "gemini";
   const pitchSupported = selectedVoice.engine !== "gemini";
 
-  const [tierTab, setTierTab] = useState<"pro" | "standard">(
-    isProSelected ? "pro" : "standard"
-  );
   const [customMinutes, setCustomMinutes] = useState("20");
   const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
   const [genderFilter, setGenderFilter] = useState<"all" | "female" | "male">(
     "all"
   );
-
-  // Sync tierTab if settings migrated externally
-  const activeTierTab = selectedVoice.tier === tierTab ? tierTab : selectedVoice.tier;
-
-  const handleSelectTier = (tier: "pro" | "standard") => {
-    setTierTab(tier);
-    if (selectedVoice.tier !== tier) {
-      const firstInTier = VIETNAMESE_NEURAL_VOICES.find((v) => v.tier === tier);
-      if (firstInTier) {
-        void updateSettings({
-          voiceId: firstInTier.id,
-          provider: "edge-tts",
-          rate: firstInTier.recommendedRate,
-          pitch: firstInTier.recommendedPitch,
-        });
-      }
-    }
-  };
 
   const handlePreview = async (voiceId: string) => {
     setPreviewingVoiceId(voiceId);
@@ -124,89 +103,18 @@ export function AudioSettingsPanel() {
   };
 
   const filteredVoices = VIETNAMESE_NEURAL_VOICES.filter(
-    (v) =>
-      v.tier === activeTierTab &&
-      (genderFilter === "all" || v.gender === genderFilter)
+    (v) => genderFilter === "all" || v.gender === genderFilter
   );
 
   const activeStyle = settings.narrationStyle ?? "natural";
 
   return (
     <div className="space-y-5">
-      {/* 1. Tier Selector (Giọng Pro vs Giọng Thường — inspired by lohi2.com) */}
-      <div className="space-y-2">
-        <label className="text-xs font-semibold uppercase tracking-wide opacity-80">
-          Chế độ giọng đọc
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            data-testid="voice-pro"
-            onClick={() => handleSelectTier("pro")}
-            className="rounded-xl border px-3 py-2.5 text-left transition-colors"
-            style={{
-              backgroundColor:
-                activeTierTab === "pro"
-                  ? "color-mix(in srgb, var(--reader-accent, #D99B52) 15%, var(--reader-bg, #16171A))"
-                  : "var(--reader-bg, #16171A)",
-              borderColor:
-                activeTierTab === "pro"
-                  ? "var(--reader-accent, #D99B52)"
-                  : "var(--reader-border, #2E313B)",
-            }}
-          >
-            <div className="flex items-center gap-1.5 text-sm font-semibold">
-              <Sparkles
-                className="h-3.5 w-3.5"
-                style={{ color: "var(--reader-accent, #D99B52)" }}
-              />
-              <span>Giọng Pro</span>
-            </div>
-            <p
-              className="mt-0.5 text-[11px]"
-              style={{ color: "var(--reader-muted, #9CA3AF)" }}
-            >
-              6 giọng Việt AI tự nhiên
-            </p>
-          </button>
-
-          <button
-            type="button"
-            data-testid="voice-free"
-            onClick={() => handleSelectTier("standard")}
-            className="rounded-xl border px-3 py-2.5 text-left transition-colors"
-            style={{
-              backgroundColor:
-                activeTierTab === "standard"
-                  ? "color-mix(in srgb, var(--reader-accent, #D99B52) 15%, var(--reader-bg, #16171A))"
-                  : "var(--reader-bg, #16171A)",
-              borderColor:
-                activeTierTab === "standard"
-                  ? "var(--reader-accent, #D99B52)"
-                  : "var(--reader-border, #2E313B)",
-            }}
-          >
-            <div className="flex items-center gap-1.5 text-sm font-semibold">
-              <Volume2 className="h-3.5 w-3.5 opacity-80" />
-              <span>Giọng Thường</span>
-            </div>
-            <p
-              className="mt-0.5 text-[11px]"
-              style={{ color: "var(--reader-muted, #9CA3AF)" }}
-            >
-              Edge Neural · Nhanh tức thì
-            </p>
-          </button>
-        </div>
-      </div>
-
-      {/* 2. Voice List */}
+      {/* 1. Unified Vietnamese Voice List */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <label className="text-xs font-semibold uppercase tracking-wide opacity-80">
-            {activeTierTab === "pro"
-              ? "Chọn giọng Pro tiếng Việt"
-              : "Chọn giọng Tiêu chuẩn"}
+            Giọng đọc tiếng Việt
           </label>
           <div className="flex gap-1">
             {(
@@ -239,13 +147,14 @@ export function AudioSettingsPanel() {
           </div>
         </div>
 
-        <div className="grid max-h-60 grid-cols-1 gap-2 overflow-y-auto overscroll-contain pr-0.5">
+        <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto overscroll-contain pr-0.5">
           {filteredVoices.map((voice) => {
             const selected = settings.voiceId === voice.id;
             return (
               <div
                 key={voice.id}
-                className="flex items-center justify-between gap-2 rounded-xl border p-2.5 transition-colors"
+                data-voice-id={voice.id}
+                className="flex items-center justify-between gap-2 rounded-xl border p-2.5"
                 style={{
                   backgroundColor: selected
                     ? "var(--reader-bg, #16171A)"
@@ -309,14 +218,14 @@ export function AudioSettingsPanel() {
         </div>
       </div>
 
-      {/* 3. Storytelling Style Presets */}
+      {/* 2. Storytelling Style Presets */}
       <div className="space-y-2">
         <label className="text-xs font-semibold uppercase tracking-wide opacity-80">
           Phong cách kể chuyện
         </label>
         <div className="grid grid-cols-2 gap-1.5">
           {READING_STYLE_PRESETS.map((preset) => {
-            const active = isProSelected
+            const active = isGeminiSelected
               ? activeStyle === preset.id
               : Math.abs(settings.rate - preset.rate) < 0.01 &&
                 settings.pitch === preset.pitch;
@@ -331,7 +240,7 @@ export function AudioSettingsPanel() {
                     ...(pitchSupported ? { pitch: preset.pitch } : {}),
                   });
                 }}
-                className="rounded-xl border px-2.5 py-2 text-left text-xs font-semibold transition-colors"
+                className="rounded-xl border px-2.5 py-2 text-left text-xs font-semibold"
                 style={{
                   backgroundColor: active
                     ? "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)"
@@ -346,7 +255,7 @@ export function AudioSettingsPanel() {
                   className="mt-0.5 text-[10px] font-normal"
                   style={{ color: "var(--reader-muted, #9CA3AF)" }}
                 >
-                  {isProSelected
+                  {isGeminiSelected
                     ? preset.subtitle
                     : `${preset.rate}x · ${preset.pitch >= 0 ? `+${preset.pitch}` : preset.pitch}Hz`}
                 </div>
@@ -356,7 +265,7 @@ export function AudioSettingsPanel() {
         </div>
       </div>
 
-      {/* 4. Speed & Pitch Controls */}
+      {/* 3. Speed & Pitch Controls */}
       <div className="space-y-4">
         <div>
           <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
@@ -378,7 +287,7 @@ export function AudioSettingsPanel() {
                   onClick={() => {
                     void updateSettings({ rate: spd });
                   }}
-                  className="rounded-lg border py-1.5 text-xs font-semibold transition"
+                  className="rounded-lg border py-1.5 text-xs font-semibold"
                   style={{
                     backgroundColor: active
                       ? "color-mix(in srgb, var(--reader-accent, #D99B52) 16%, transparent)"

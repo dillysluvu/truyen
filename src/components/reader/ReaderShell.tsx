@@ -23,7 +23,10 @@ import {
   saveProgress,
   saveSettings,
 } from "@/lib/db/database";
-import { useTTS } from "@/lib/tts/TTSContext";
+import {
+  useTTSReaderControls,
+  useTTSReaderState,
+} from "@/lib/tts/TTSContext";
 import {
   PLAYER_ROW_HEIGHT_PX,
   ReaderPlayerRow,
@@ -62,6 +65,177 @@ const FONT_CLASS_MAP: Record<ReaderFontId, string> = {
   "be-vietnam-pro": "font-reader-be-vietnam",
 };
 
+interface ChapterParagraphListProps {
+  chapterId: string;
+  paragraphs: string[];
+  bookmarkedParagraphSet: Set<number>;
+  fontClassName: string;
+  fontSize: number;
+  lineHeight: number;
+  paragraphSpacing: number;
+  registerParagraphRef: (idx: number, el: HTMLParagraphElement | null) => void;
+  onStartTTSFromParagraph: (idx: number) => void;
+}
+
+const ChapterParagraphList = React.memo(function ChapterParagraphList({
+  chapterId,
+  paragraphs,
+  bookmarkedParagraphSet,
+  fontClassName,
+  fontSize,
+  lineHeight,
+  paragraphSpacing,
+  registerParagraphRef,
+  onStartTTSFromParagraph,
+}: ChapterParagraphListProps) {
+  const handleListenButtonClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      const idxAttr = e.currentTarget.getAttribute("data-listen-index");
+      if (idxAttr !== null) {
+        onStartTTSFromParagraph(Number(idxAttr));
+      }
+    },
+    [onStartTTSFromParagraph]
+  );
+
+  return (
+    <article
+      className={`${fontClassName} select-text`}
+      style={{
+        fontSize: `${fontSize}px`,
+        lineHeight,
+      }}
+    >
+      {paragraphs.map((paragraph, idx) => {
+        const isBookmarked = bookmarkedParagraphSet.has(idx);
+
+        return (
+          <div
+            key={`${chapterId}-p-${idx}`}
+            className="cv-paragraph group relative"
+            style={{ marginBottom: `${paragraphSpacing}em` }}
+          >
+            <p
+              ref={(el) => registerParagraphRef(idx, el)}
+              data-paragraph-index={idx}
+              className="rounded-xl px-2 py-0.5"
+              style={{
+                backgroundColor: "transparent",
+                borderLeft: isBookmarked
+                  ? "3px solid var(--reader-accent)"
+                  : "3px solid transparent",
+              }}
+            >
+              {paragraph}
+            </p>
+
+            {/* Quick TTS listen-from-paragraph button on hover/focus */}
+            <button
+              type="button"
+              data-listen-index={idx}
+              onClick={handleListenButtonClick}
+              aria-label={`Nghe từ đoạn ${idx + 1}`}
+              title="Nghe từ đoạn này"
+              className="absolute -right-1 top-1 hidden h-7 w-7 items-center justify-center rounded-lg opacity-0 shadow-sm transition-opacity group-hover:flex group-hover:opacity-80 hover:!opacity-100 sm:flex"
+              style={{
+                backgroundColor: "var(--reader-surface)",
+                color: "var(--reader-accent)",
+              }}
+            >
+              <Volume2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        );
+      })}
+    </article>
+  );
+});
+
+const ReaderTTSAutoScroller = React.memo(function ReaderTTSAutoScroller({
+  chapterId,
+  paragraphRefs,
+}: {
+  chapterId: string;
+  paragraphRefs: React.RefObject<Map<number, HTMLParagraphElement>>;
+}) {
+  const { isActive, activeChapterId, autoScroll, currentParagraphIndex } =
+    useTTSReaderState();
+
+  useEffect(() => {
+    if (!isActive || activeChapterId !== chapterId || !autoScroll) return;
+    const activeEl = paragraphRefs.current.get(currentParagraphIndex);
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [
+    isActive,
+    activeChapterId,
+    chapterId,
+    autoScroll,
+    currentParagraphIndex,
+    paragraphRefs,
+  ]);
+
+  return null;
+});
+
+const ReaderProgressBar = React.memo(function ReaderProgressBar({
+  scrollProgressBarRef,
+  scrollPercentRef,
+  initialScrollPercent,
+}: {
+  scrollProgressBarRef: React.RefObject<HTMLDivElement | null>;
+  scrollPercentRef: React.RefObject<number>;
+  initialScrollPercent: number;
+}) {
+  const { isActive, currentSentenceIndex, sentenceCount } = useTTSReaderState();
+
+  useEffect(() => {
+    if (!isActive && scrollProgressBarRef.current) {
+      const ratio = Math.min(1, Math.max(0, scrollPercentRef.current / 100));
+      scrollProgressBarRef.current.style.transform = `scaleX(${ratio})`;
+    }
+  }, [isActive, scrollProgressBarRef, scrollPercentRef]);
+
+  if (isActive) {
+    const ratio =
+      sentenceCount > 0
+        ? Math.min(1, Math.max(0, (currentSentenceIndex + 1) / sentenceCount))
+        : 0;
+    return (
+      <div
+        className="h-[2px] w-full overflow-hidden"
+        style={{ backgroundColor: "var(--reader-border)" }}
+      >
+        <div
+          className="gpu-progress-fill h-full w-full transition-transform duration-200"
+          style={{
+            transform: `scaleX(${ratio})`,
+            backgroundColor: "var(--reader-accent)",
+          }}
+        />
+      </div>
+    );
+  }
+
+  const initialRatio = Math.min(1, Math.max(0, initialScrollPercent / 100));
+  return (
+    <div
+      className="h-[2px] w-full overflow-hidden"
+      style={{ backgroundColor: "var(--reader-border)" }}
+    >
+      <div
+        ref={scrollProgressBarRef}
+        className="gpu-progress-fill h-full w-full"
+        style={{
+          transform: `scaleX(${initialRatio})`,
+          backgroundColor: "var(--reader-accent)",
+        }}
+      />
+    </div>
+  );
+});
+
 export function ReaderShell({
   novel,
   chapter,
@@ -72,7 +246,12 @@ export function ReaderShell({
   initialSettings,
 }: ReaderShellProps) {
   const router = useRouter();
-  const tts = useTTS();
+  const {
+    isActive: isTTSActive,
+    loadChapterForTTS,
+    playFromParagraph,
+    togglePlay,
+  } = useTTSReaderControls();
 
   const [settings, setSettings] = useState<ReaderSettings>(initialSettings);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>(initialBookmarks);
@@ -84,16 +263,18 @@ export function ReaderShell({
   const [aiOpen, setAiOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  const [currentParagraphIndex, setCurrentParagraphIndex] = useState<number>(
+  const initialParaIndex =
     initialProgress?.chapterIndex === chapter.index
       ? initialProgress.paragraphIndex
-      : 0
-  );
-  const [scrollPercent, setScrollPercent] = useState<number>(
+      : 0;
+  const initialScrollPct =
     initialProgress?.chapterIndex === chapter.index
       ? initialProgress.scrollPercent
-      : 0
-  );
+      : 0;
+
+  // Snapshot for BookmarkDrawer (only updated when drawer opens to avoid re-renders on scroll)
+  const [bookmarkParaIndex, setBookmarkParaIndex] =
+    useState<number>(initialParaIndex);
 
   // AI smoothed convert view state
   const [smoothedParagraphs, setSmoothedParagraphs] = useState<string[] | null>(
@@ -102,8 +283,25 @@ export function ReaderShell({
   const [useSmoothedView, setUseSmoothedView] = useState<boolean>(false);
 
   const paragraphRefs = useRef<Map<number, HTMLParagraphElement>>(new Map());
+  const currentParagraphIndexRef = useRef<number>(initialParaIndex);
+  const scrollPercentRef = useRef<number>(initialScrollPct);
+  const scrollProgressBarRef = useRef<HTMLDivElement | null>(null);
+  const scrollPercentTextRef = useRef<HTMLSpanElement | null>(null);
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoredScrollRef = useRef<boolean>(false);
+  const isTTSActiveRef = useRef<boolean>(isTTSActive);
+
+  useEffect(() => {
+    isTTSActiveRef.current = isTTSActive;
+  }, [isTTSActive]);
+
+  const registerParagraphRef = useCallback(
+    (idx: number, el: HTMLParagraphElement | null) => {
+      if (el) paragraphRefs.current.set(idx, el);
+      else paragraphRefs.current.delete(idx);
+    },
+    []
+  );
 
   const hasPrevChapter = chapter.index > 1;
   const hasNextChapter = chapter.index < chapters.length;
@@ -163,21 +361,23 @@ export function ReaderShell({
 
   const handleStartTTS = useCallback(
     (fromParagraph?: number) => {
-      tts.loadChapterForTTS(
+      loadChapterForTTS(
         novel,
         chapter,
         handleRequestChapterChangeForTTS
       );
       const targetPara =
-        typeof fromParagraph === "number" ? fromParagraph : currentParagraphIndex;
-      tts.playFromParagraph(targetPara);
+        typeof fromParagraph === "number"
+          ? fromParagraph
+          : currentParagraphIndexRef.current;
+      void playFromParagraph(targetPara);
     },
     [
       chapter,
-      currentParagraphIndex,
       handleRequestChapterChangeForTTS,
+      loadChapterForTTS,
       novel,
-      tts,
+      playFromParagraph,
     ]
   );
 
@@ -222,78 +422,112 @@ export function ReaderShell({
     }
   }, [chapter.index, initialProgress]);
 
-  // IntersectionObserver for paragraph-level progress auto-save
+  // IntersectionObserver for paragraph-level progress + passive rAF scroll progress bar (zero React re-renders on scroll)
   useEffect(() => {
-    const elements = Array.from(paragraphRefs.current.values());
-    if (elements.length === 0) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .map((entry) =>
-            Number(entry.target.getAttribute("data-paragraph-index") ?? "0")
-          )
-          .sort((a, b) => a - b);
-
-        if (visible.length === 0) return;
-        const topPara = visible[0];
-        setCurrentParagraphIndex(topPara);
-
-        const docHeight =
-          document.documentElement.scrollHeight - window.innerHeight;
-        const pct =
-          docHeight > 0
-            ? Math.min(100, Math.max(0, Math.round((window.scrollY / docHeight) * 100)))
-            : 100;
-        setScrollPercent(pct);
-
-        if (progressTimerRef.current) {
-          clearTimeout(progressTimerRef.current);
-        }
-        progressTimerRef.current = setTimeout(() => {
-          saveProgress({
-            novelId: novel.id,
-            chapterIndex: chapter.index,
-            paragraphIndex: topPara,
-            scrollPercent: pct,
-            lastReadAt: Date.now(),
-          }).catch(() => {});
-        }, 400);
-      },
-      {
-        rootMargin: "-15% 0px -65% 0px",
-        threshold: 0.05,
+    const scheduleProgressSave = () => {
+      if (progressTimerRef.current) {
+        clearTimeout(progressTimerRef.current);
       }
-    );
+      progressTimerRef.current = setTimeout(() => {
+        saveProgress({
+          novelId: novel.id,
+          chapterIndex: chapter.index,
+          paragraphIndex: currentParagraphIndexRef.current,
+          scrollPercent: scrollPercentRef.current,
+          lastReadAt: Date.now(),
+        }).catch(() => {});
+      }, 500);
+    };
 
-    for (const el of elements) {
-      observer.observe(el);
+    const elements = Array.from(paragraphRefs.current.values());
+    const visibleSet = new Set<number>();
+
+    const observer =
+      elements.length > 0
+        ? new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                const idx = Number(
+                  entry.target.getAttribute("data-paragraph-index") ?? "0"
+                );
+                if (entry.isIntersecting) {
+                  visibleSet.add(idx);
+                } else {
+                  visibleSet.delete(idx);
+                }
+              }
+
+              if (visibleSet.size === 0) return;
+              let topPara = Infinity;
+              for (const idx of visibleSet) {
+                if (idx < topPara) topPara = idx;
+              }
+              if (
+                topPara === Infinity ||
+                topPara === currentParagraphIndexRef.current
+              ) {
+                return;
+              }
+
+              currentParagraphIndexRef.current = topPara;
+              scheduleProgressSave();
+            },
+            {
+              rootMargin: "-15% 0px -65% 0px",
+              threshold: 0.05,
+            }
+          )
+        : null;
+
+    if (observer) {
+      for (const el of elements) {
+        observer.observe(el);
+      }
     }
 
+    let rafId: number | null = null;
+    const syncScrollVisuals = () => {
+      rafId = null;
+      const docHeight =
+        document.documentElement.scrollHeight - window.innerHeight;
+      const ratio =
+        docHeight > 0
+          ? Math.min(1, Math.max(0, window.scrollY / docHeight))
+          : 1;
+      const pct = Math.round(ratio * 100);
+
+      if (scrollProgressBarRef.current) {
+        scrollProgressBarRef.current.style.transform = `scaleX(${ratio})`;
+      }
+
+      if (pct !== scrollPercentRef.current) {
+        scrollPercentRef.current = pct;
+        if (scrollPercentTextRef.current) {
+          scrollPercentTextRef.current.textContent = `${pct}%`;
+        }
+        scheduleProgressSave();
+      }
+    };
+
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(syncScrollVisuals);
+      }
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
       if (progressTimerRef.current) {
         clearTimeout(progressTimerRef.current);
       }
     };
   }, [chapter.index, displayedParagraphs.length, novel.id]);
-
-  // Auto-scroll to active TTS paragraph when autoScroll is enabled
-  const isTTSActiveOnThisChapter =
-    tts.isActive && tts.activeChapter?.id === chapter.id;
-
-  useEffect(() => {
-    if (!isTTSActiveOnThisChapter || !tts.settings.autoScroll) return;
-    const activeEl = paragraphRefs.current.get(tts.currentParagraphIndex);
-    if (activeEl) {
-      activeEl.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }, [
-    isTTSActiveOnThisChapter,
-    tts.settings.autoScroll,
-    tts.currentParagraphIndex,
-  ]);
 
   // Desktop keyboard shortcuts
   useEffect(() => {
@@ -323,10 +557,10 @@ export function ReaderShell({
         }
       } else if (e.code === "Space") {
         e.preventDefault();
-        if (tts.isActive) {
-          tts.togglePlay();
+        if (isTTSActiveRef.current) {
+          void togglePlay();
         } else {
-          handleStartTTS(currentParagraphIndex);
+          handleStartTTS(currentParagraphIndexRef.current);
         }
       } else if (e.key === "f" || e.key === "F") {
         e.preventDefault();
@@ -348,7 +582,6 @@ export function ReaderShell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     chapter.index,
-    currentParagraphIndex,
     handleStartTTS,
     handleToggleFullscreen,
     handleUpdateSettings,
@@ -356,7 +589,7 @@ export function ReaderShell({
     hasPrevChapter,
     navigateToChapter,
     settings.fontSize,
-    tts,
+    togglePlay,
   ]);
 
   // One-handed iPhone UX: tap middle 40% zone to toggle toolbars
@@ -431,11 +664,26 @@ export function ReaderShell({
 
   const extraBottomPadding = `calc(${PLAYER_ROW_HEIGHT_PX}px + env(safe-area-inset-bottom) + 48px)`;
 
-  const ttsProgressPct =
-    tts.sentences.length > 0
-      ? Math.round(((tts.currentSentenceIndex + 1) / tts.sentences.length) * 100)
-      : 0;
-  const barProgressPct = tts.isActive ? ttsProgressPct : scrollPercent;
+  const handleCloseToc = useCallback(() => {
+    setTocOpen(false);
+    if (settings.sidebarPinned) {
+      void handleUpdateSettings({ sidebarPinned: false });
+    }
+  }, [handleUpdateSettings, settings.sidebarPinned]);
+
+  const handleToggleTocPin = useCallback(() => {
+    void handleUpdateSettings({ sidebarPinned: !settings.sidebarPinned });
+  }, [handleUpdateSettings, settings.sidebarPinned]);
+
+  const handleOpenBookmark = useCallback(() => {
+    setBookmarkParaIndex(currentParagraphIndexRef.current);
+    setBookmarkOpen(true);
+  }, []);
+
+  const handleOpenAudioSettings = useCallback(() => {
+    setSettingsTab("audio");
+    setSettingsOpen(true);
+  }, []);
 
   return (
     <div
@@ -445,19 +693,18 @@ export function ReaderShell({
         color: "var(--reader-text)",
       }}
     >
+      {/* Isolated TTS auto-scroll listener (does not re-render ReaderShell) */}
+      <ReaderTTSAutoScroller
+        chapterId={chapter.id}
+        paragraphRefs={paragraphRefs}
+      />
+
       {/* TOC Sidebar / Drawer */}
       <TocDrawer
         open={tocOpen}
         pinned={settings.sidebarPinned}
-        onClose={() => {
-          setTocOpen(false);
-          if (settings.sidebarPinned) {
-            handleUpdateSettings({ sidebarPinned: false });
-          }
-        }}
-        onTogglePin={() =>
-          handleUpdateSettings({ sidebarPinned: !settings.sidebarPinned })
-        }
+        onClose={handleCloseToc}
+        onTogglePin={handleToggleTocPin}
         chapters={chapters}
         currentChapterIndex={chapter.index}
         novelTitle={novel.title}
@@ -466,15 +713,15 @@ export function ReaderShell({
 
       {/* Main Reading Column */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        {/* Top Bar (Minimalist header inspired by lohi2.com) */}
+        {/* Top Bar (Crisp opaque surface — zero full-width backdrop-blur GPU stall) */}
         <header
-          className={`gpu-transition safe-top fixed left-0 right-0 top-0 z-30 border-b backdrop-blur-md ${
+          className={`gpu-transition safe-top fixed left-0 right-0 top-0 z-30 border-b ${
             toolbarsVisible
               ? "translate-y-0 opacity-100"
               : "-translate-y-full opacity-0 pointer-events-none"
           } ${settings.sidebarPinned && tocOpen ? "lg:left-80" : ""}`}
           style={{
-            backgroundColor: "color-mix(in srgb, var(--reader-surface) 90%, transparent)",
+            backgroundColor: "var(--reader-surface)",
             borderColor: "var(--reader-border)",
           }}
         >
@@ -524,10 +771,10 @@ export function ReaderShell({
 
               <button
                 type="button"
-                onClick={() => setBookmarkOpen(true)}
+                onClick={handleOpenBookmark}
                 aria-label="Dấu trang"
                 title="Dấu trang"
-                className="flex h-9 w-9 items-center justify-center rounded-full transition hover:opacity-80"
+                className="flex h-9 w-9 items-center justify-center rounded-full transition-opacity hover:opacity-80"
                 style={{ backgroundColor: "var(--reader-bg)" }}
               >
                 <BookmarkIcon className="h-4 w-4" />
@@ -589,7 +836,8 @@ export function ReaderShell({
               </span>
               <span aria-hidden="true">·</span>
               <span className="normal-case tracking-normal">
-                {chapter.wordCount.toLocaleString("vi-VN")} chữ · {scrollPercent}%
+                {chapter.wordCount.toLocaleString("vi-VN")} chữ ·{" "}
+                <span ref={scrollPercentTextRef}>{initialScrollPct}%</span>
               </span>
             </div>
             <h1
@@ -618,58 +866,18 @@ export function ReaderShell({
             )}
           </div>
 
-          {/* Paragraphs (No TTS chunk highlight — clean reading canvas) */}
-          <article
-            className={`${FONT_CLASS_MAP[settings.fontFamily]} select-text`}
-            style={{
-              fontSize: `${settings.fontSize}px`,
-              lineHeight: settings.lineHeight,
-            }}
-          >
-            {displayedParagraphs.map((paragraph, idx) => {
-              const isBookmarked = bookmarkedParagraphSet.has(idx);
-
-              return (
-                <div
-                  key={`${chapter.id}-p-${idx}`}
-                  className="group relative"
-                  style={{ marginBottom: `${settings.paragraphSpacing}em` }}
-                >
-                  <p
-                    ref={(el) => {
-                      if (el) paragraphRefs.current.set(idx, el);
-                      else paragraphRefs.current.delete(idx);
-                    }}
-                    data-paragraph-index={idx}
-                    className="rounded-xl px-2 py-0.5 transition-colors duration-200"
-                    style={{
-                      backgroundColor: "transparent",
-                      borderLeft: isBookmarked
-                        ? "3px solid var(--reader-accent)"
-                        : "3px solid transparent",
-                    }}
-                  >
-                    {paragraph}
-                  </p>
-
-                  {/* Quick TTS listen-from-paragraph button on hover/focus */}
-                  <button
-                    type="button"
-                    onClick={() => handleStartTTS(idx)}
-                    aria-label={`Nghe từ đoạn ${idx + 1}`}
-                    title="Nghe từ đoạn này"
-                    className="absolute -right-1 top-1 hidden h-7 w-7 items-center justify-center rounded-lg opacity-0 shadow-sm transition group-hover:flex group-hover:opacity-80 hover:!opacity-100 sm:flex"
-                    style={{
-                      backgroundColor: "var(--reader-surface)",
-                      color: "var(--reader-accent)",
-                    }}
-                  >
-                    <Volume2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              );
-            })}
-          </article>
+          {/* Memoized Paragraphs (Zero re-renders on scroll / TTS / sleepTimer) */}
+          <ChapterParagraphList
+            chapterId={chapter.id}
+            paragraphs={displayedParagraphs}
+            bookmarkedParagraphSet={bookmarkedParagraphSet}
+            fontClassName={FONT_CLASS_MAP[settings.fontFamily]}
+            fontSize={settings.fontSize}
+            lineHeight={settings.lineHeight}
+            paragraphSpacing={settings.paragraphSpacing}
+            registerParagraphRef={registerParagraphRef}
+            onStartTTSFromParagraph={handleStartTTS}
+          />
 
           {/* End-of-chapter Prev / Next navigation */}
           <nav
@@ -704,41 +912,28 @@ export function ReaderShell({
           </nav>
         </main>
 
-        {/* Single Unified Bottom Control + Audio Bar (inspired by lohi2.com) */}
+        {/* Single Unified Bottom Control + Audio Bar (Crisp opaque surface — zero backdrop-blur stall) */}
         <footer
-          data-testid={tts.isActive ? "mini-player" : "reader-bottom-bar"}
-          className={`gpu-transition safe-bottom-bar fixed bottom-0 left-0 right-0 z-30 border-t backdrop-blur-xl ${
-            toolbarsVisible || tts.isActive
+          data-testid={isTTSActive ? "mini-player" : "reader-bottom-bar"}
+          className={`gpu-transition safe-bottom-bar fixed bottom-0 left-0 right-0 z-30 border-t ${
+            toolbarsVisible || isTTSActive
               ? "translate-y-0 opacity-100"
               : "translate-y-full opacity-0 pointer-events-none"
           } ${settings.sidebarPinned && tocOpen ? "lg:left-80" : ""}`}
           style={{
-            backgroundColor:
-              "color-mix(in srgb, var(--reader-surface) 92%, transparent)",
+            backgroundColor: "var(--reader-surface)",
             borderColor: "var(--reader-border)",
           }}
         >
-          {/* Thin top progress line */}
-          <div
-            className="h-[2px] w-full overflow-hidden"
-            style={{ backgroundColor: "var(--reader-border)" }}
-          >
-            <div
-              className="h-full transition-[width] duration-300"
-              style={{
-                width: `${barProgressPct}%`,
-                backgroundColor: "var(--reader-accent)",
-              }}
-            />
-          </div>
+          {/* Thin top progress line (GPU-only scaleX transform) */}
+          <ReaderProgressBar
+            scrollProgressBarRef={scrollProgressBarRef}
+            scrollPercentRef={scrollPercentRef}
+            initialScrollPercent={initialScrollPct}
+          />
 
-          {tts.isActive ? (
-            <ReaderPlayerRow
-              onOpenAudioSettings={() => {
-                setSettingsTab("audio");
-                setSettingsOpen(true);
-              }}
-            />
+          {isTTSActive ? (
+            <ReaderPlayerRow onOpenAudioSettings={handleOpenAudioSettings} />
           ) : (
             <div
               className="mx-auto grid max-w-[680px] grid-cols-5 items-center px-2"
@@ -774,7 +969,7 @@ export function ReaderShell({
                 <button
                   type="button"
                   data-testid="tts-play-trigger"
-                  onClick={() => handleStartTTS(currentParagraphIndex)}
+                  onClick={() => handleStartTTS()}
                   aria-label="Nghe đọc truyện"
                   title="Nghe truyện (Phím Space)"
                   className="flex h-12 w-12 -translate-y-2 items-center justify-center rounded-full shadow-lg transition active:scale-95"
@@ -836,8 +1031,8 @@ export function ReaderShell({
         onClose={() => setBookmarkOpen(false)}
         bookmarks={bookmarks}
         currentChapterTitle={chapter.title}
-        currentParagraphIndex={currentParagraphIndex}
-        currentParagraphText={displayedParagraphs[currentParagraphIndex] ?? ""}
+        currentParagraphIndex={bookmarkParaIndex}
+        currentParagraphText={displayedParagraphs[bookmarkParaIndex] ?? ""}
         onAddBookmark={handleAddBookmark}
         onDeleteBookmark={handleDeleteBookmark}
         onUpdateBookmarkNote={handleUpdateBookmarkNote}

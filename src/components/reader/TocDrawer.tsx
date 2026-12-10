@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { X, Pin, PinOff, Search, BookOpen } from "lucide-react";
 import type { Chapter } from "@/types/novel";
 
@@ -15,7 +15,7 @@ interface TocDrawerProps {
   onSelectChapter: (chapterIndex: number) => void;
 }
 
-export function TocDrawer({
+export const TocDrawer = React.memo(function TocDrawer({
   open,
   pinned,
   onClose,
@@ -26,17 +26,18 @@ export function TocDrawer({
   onSelectChapter,
 }: TocDrawerProps) {
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const activeItemRef = useRef<HTMLButtonElement | null>(null);
 
   const filteredChapters = useMemo(() => {
-    const trimmed = query.trim().toLowerCase();
+    const trimmed = deferredQuery.trim().toLowerCase();
     if (!trimmed) return chapters;
     return chapters.filter(
       (ch) =>
         ch.title.toLowerCase().includes(trimmed) ||
         String(ch.index).includes(trimmed)
     );
-  }, [chapters, query]);
+  }, [chapters, deferredQuery]);
 
   useEffect(() => {
     if (open && activeItemRef.current) {
@@ -71,7 +72,7 @@ export function TocDrawer({
           <button
             type="button"
             onClick={onTogglePin}
-            className="hidden h-9 w-9 items-center justify-center rounded-xl transition hover:opacity-80 lg:flex"
+            className="hidden h-9 w-9 items-center justify-center rounded-xl transition-opacity hover:opacity-80 lg:flex"
             style={{ backgroundColor: "var(--reader-bg)" }}
             title={pinned ? "Bỏ ghim mục lục" : "Ghim mục lục cạnh trái"}
             aria-label={pinned ? "Bỏ ghim mục lục" : "Ghim mục lục cạnh trái"}
@@ -86,7 +87,7 @@ export function TocDrawer({
             type="button"
             onClick={onClose}
             aria-label="Đóng mục lục"
-            className="flex h-9 w-9 items-center justify-center rounded-xl transition hover:opacity-80"
+            className="flex h-9 w-9 items-center justify-center rounded-xl transition-opacity hover:opacity-80"
             style={{ backgroundColor: "var(--reader-bg)" }}
           >
             <X className="h-4 w-4" />
@@ -133,7 +134,7 @@ export function TocDrawer({
                     onSelectChapter(ch.index);
                     if (!pinned) onClose();
                   }}
-                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition"
+                  className="cv-toc-item flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left"
                   style={{
                     backgroundColor: isCurrent
                       ? "var(--reader-highlight-bg)"
@@ -186,7 +187,7 @@ export function TocDrawer({
       aria-label="Mục lục chương"
     >
       <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+        className="fixed inset-0 bg-black/60"
         onClick={onClose}
       />
       <aside className="gpu-transition relative z-10 h-dvh-safe w-[84vw] max-w-sm shadow-2xl">
@@ -194,4 +195,4 @@ export function TocDrawer({
       </aside>
     </div>
   );
-}
+});

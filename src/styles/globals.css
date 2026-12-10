@@ -77,7 +77,6 @@ body {
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
 }
 
 /* Global iOS Safari anti-zoom rule on form controls */
@@ -130,8 +129,30 @@ textarea {
 .gpu-transition {
   will-change: transform, opacity;
   transition-property: transform, opacity;
-  transition-duration: 240ms;
+  transition-duration: 220ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Content-visibility skipping for off-screen paragraphs, TOC rows, and cards */
+.cv-paragraph {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.cv-toc-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
+.cv-novel-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+/* GPU-only progress bar transform */
+.gpu-progress-fill {
+  transform-origin: left center;
+  will-change: transform;
 }
 
 /* Vietnamese font family utilities */
