@@ -1,7 +1,19 @@
 "use client";
 
+import { MarkdownText } from "@/components/common/MarkdownText";
 import React, { useState } from "react";
-import { X, Sparkles, BookText, Wand2, Search, Loader2, Eye, EyeOff } from "lucide-react";
+import {
+  X,
+  Sparkles,
+  BookText,
+  Wand2,
+  Search,
+  Loader2,
+  Eye,
+  EyeOff,
+  Copy,
+  Check,
+} from "lucide-react";
 import type { AIActionType, AIRequestPayload, AIResponsePayload, Chapter } from "@/types/novel";
 
 interface AIAssistDrawerProps {
@@ -34,8 +46,20 @@ export function AIAssistDrawer({
   const [resultText, setResultText] = useState<string>("");
   const [resultHeading, setResultHeading] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   if (!open) return null;
+
+  const handleCopyResult = async () => {
+    if (!resultText) return;
+    try {
+      await navigator.clipboard.writeText(resultText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard permission issues
+    }
+  };
 
   const callAI = async (payload: AIRequestPayload): Promise<AIResponsePayload> => {
     const headers: Record<string, string> = {
@@ -293,21 +317,45 @@ export function AIAssistDrawer({
           {/* Result */}
           {resultText && (
             <div
-              className="space-y-2 rounded-2xl border p-4"
+              className="space-y-3 overflow-x-hidden rounded-2xl border p-4"
               style={{
                 backgroundColor: "var(--reader-bg)",
                 borderColor: "var(--reader-border)",
               }}
             >
               <div
-                className="text-xs font-bold uppercase tracking-wide"
-                style={{ color: "var(--reader-accent)" }}
+                className="flex items-center justify-between gap-2 border-b pb-2.5"
+                style={{ borderColor: "var(--reader-border)" }}
               >
-                {resultHeading}
+                <div
+                  className="text-xs font-bold uppercase tracking-wide"
+                  style={{ color: "var(--reader-accent)" }}
+                >
+                  {resultHeading}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyResult()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition hover:opacity-80"
+                  style={{
+                    borderColor: "var(--reader-border)",
+                    color: copied ? "var(--reader-accent)" : "var(--reader-muted)",
+                  }}
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3 w-3" />
+                      <span>Đã chép</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      <span>Sao chép</span>
+                    </>
+                  )}
+                </button>
               </div>
-              <div className="whitespace-pre-line text-sm leading-relaxed">
-                {resultText}
-              </div>
+              <MarkdownText text={resultText} />
             </div>
           )}
         </div>

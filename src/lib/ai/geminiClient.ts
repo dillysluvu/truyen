@@ -29,7 +29,7 @@ function buildPrompt(payload: AIRequestPayload): string {
       return [
         "Bạn là trợ lý đọc truyện tiếng Việt.",
         `${novelContext}${chapterContext}`,
-        "Hãy tóm tắt nội dung chương này thành 3 đến 5 gạch đầu dòng súc tích, giữ đúng tên nhân vật và tình tiết quan trọng, văn phong tự nhiên:",
+        "Hãy tóm tắt nội dung chương này thành 3 đến 5 gạch đầu dòng `- ` súc tích, giữ đúng tên nhân vật và tình tiết quan trọng, văn phong tự nhiên. Có thể dùng `**in đậm**` cho tên nhân vật hoặc sự kiện chính; không dùng thẻ HTML hay ký tự trang trí thừa:",
         payload.content.slice(0, 12000),
       ].join("\n\n");
 
@@ -37,7 +37,7 @@ function buildPrompt(payload: AIRequestPayload): string {
       return [
         "Bạn là chuyên gia giải thích thuật ngữ tiên hiệp, huyền huyễn, kiếm hiệp và kỳ ảo Trung-Việt.",
         `${novelContext}${chapterContext}`,
-        `Hãy giải thích ngắn gọn, dễ hiểu (3-5 câu tiếng Việt) về thuật ngữ / cảnh giới / nhân vật / điển tích sau trong ngữ cảnh đoạn truyện bên dưới: "${payload.term ?? ""}"`,
+        `Hãy giải thích ngắn gọn, dễ hiểu (3-5 câu tiếng Việt hoặc 2-4 gạch đầu dòng \`- \` rõ ý) về thuật ngữ / cảnh giới / nhân vật / điển tích sau trong ngữ cảnh đoạn truyện bên dưới: "${payload.term ?? ""}". Chỉ dùng Markdown chuẩn sạch sẽ (không dùng thẻ HTML).`,
         "Ngữ cảnh trích đoạn:",
         payload.content.slice(0, 6000),
       ].join("\n\n");

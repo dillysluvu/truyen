@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { X, RotateCcw, Sun, Moon, Type, SlidersHorizontal } from "lucide-react";
+import { X, RotateCcw, Sun, Moon, Type, SlidersHorizontal, Headphones } from "lucide-react";
+import { AudioSettingsPanel } from "@/components/audio/AudioSettingsPanel";
 import {
   DEFAULT_READER_SETTINGS,
   READER_THEMES,
@@ -10,8 +11,12 @@ import {
   type ReaderThemeId,
 } from "@/types/novel";
 
+export type SettingsTab = "display" | "audio";
+
 interface ReaderSettingsSheetProps {
   open: boolean;
+  tab: SettingsTab;
+  onTabChange: (tab: SettingsTab) => void;
   onClose: () => void;
   settings: ReaderSettings;
   onUpdate: (partial: Partial<ReaderSettings>) => void;
@@ -59,6 +64,8 @@ const THEME_ORDER: ReaderThemeId[] = [
 
 export function ReaderSettingsSheet({
   open,
+  tab,
+  onTabChange,
   onClose,
   settings,
   onUpdate,
@@ -108,9 +115,10 @@ export function ReaderSettingsSheet({
         >
           <div className="flex items-center gap-2 font-semibold">
             <SlidersHorizontal className="h-4 w-4" style={{ color: "var(--reader-accent)" }} />
-            <span>Tùy chỉnh hiển thị</span>
+            <span>Cài đặt</span>
           </div>
           <div className="flex items-center gap-1.5">
+            {tab === "display" && (
             <button
               type="button"
               onClick={handleReset}
@@ -121,6 +129,7 @@ export function ReaderSettingsSheet({
               <RotateCcw className="h-3.5 w-3.5" />
               Mặc định
             </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -133,6 +142,42 @@ export function ReaderSettingsSheet({
           </div>
         </div>
 
+        <div
+          className="sticky top-[61px] z-10 grid grid-cols-2 gap-1 border-b px-4 py-2"
+          style={{
+            backgroundColor: "var(--reader-surface)",
+            borderColor: "var(--reader-border)",
+          }}
+        >
+          {(
+            [
+              { id: "display", label: "Giao diện đọc", Icon: Type },
+              { id: "audio", label: "Giọng đọc & Nghe", Icon: Headphones },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onTabChange(id)}
+              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition"
+              style={{
+                backgroundColor: tab === id ? "var(--reader-accent)" : "transparent",
+                color: tab === id ? "#FFFFFF" : "inherit",
+              }}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {tab === "audio" && (
+          <div className="p-5">
+            <AudioSettingsPanel />
+          </div>
+        )}
+
+        {tab === "display" && (
         <div className="space-y-6 p-5">
           {/* 1. Eye-care Themes */}
           <section className="space-y-2.5">
@@ -360,6 +405,7 @@ export function ReaderSettingsSheet({
             </div>
           </section>
         </div>
+        )}
       </div>
     </div>
   );

@@ -8,10 +8,10 @@ import {
   Bookmark as BookmarkIcon,
   ChevronLeft,
   ChevronRight,
-  Headphones,
   List,
   Maximize2,
   Minimize2,
+  Play,
   SlidersHorizontal,
   Sparkles,
   Volume2,
@@ -25,11 +25,14 @@ import {
 } from "@/lib/db/database";
 import { useTTS } from "@/lib/tts/TTSContext";
 import {
-  AudioPlayerOverlay,
-  MINI_PLAYER_HEIGHT_PX,
-} from "@/components/audio/AudioPlayerOverlay";
+  PLAYER_ROW_HEIGHT_PX,
+  ReaderPlayerRow,
+} from "@/components/audio/ReaderPlayerRow";
 import { dispatchSettingsUpdated } from "@/components/reader/AppProviders";
-import { ReaderSettingsSheet } from "@/components/reader/ReaderSettingsSheet";
+import {
+  ReaderSettingsSheet,
+  type SettingsTab,
+} from "@/components/reader/ReaderSettingsSheet";
 import { TocDrawer } from "@/components/reader/TocDrawer";
 import { BookmarkDrawer } from "@/components/reader/BookmarkDrawer";
 import { AIAssistDrawer } from "@/components/reader/AIAssistDrawer";
@@ -76,6 +79,7 @@ export function ReaderShell({
   const [toolbarsVisible, setToolbarsVisible] = useState<boolean>(true);
   const [tocOpen, setTocOpen] = useState<boolean>(initialSettings.sidebarPinned);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("display");
   const [bookmarkOpen, setBookmarkOpen] = useState<boolean>(false);
   const [aiOpen, setAiOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -280,14 +284,14 @@ export function ReaderShell({
     tts.isActive && tts.activeChapter?.id === chapter.id;
 
   useEffect(() => {
-    if (!isTTSActiveOnThisChapter || !settings.tts.autoScroll) return;
+    if (!isTTSActiveOnThisChapter || !tts.settings.autoScroll) return;
     const activeEl = paragraphRefs.current.get(tts.currentParagraphIndex);
     if (activeEl) {
       activeEl.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [
     isTTSActiveOnThisChapter,
-    settings.tts.autoScroll,
+    tts.settings.autoScroll,
     tts.currentParagraphIndex,
   ]);
 
@@ -425,13 +429,13 @@ export function ReaderShell({
     }
   };
 
-  const activeSentenceText = isTTSActiveOnThisChapter
-    ? tts.sentences[tts.currentSentenceIndex]?.text ?? ""
-    : "";
+  const extraBottomPadding = `calc(${PLAYER_ROW_HEIGHT_PX}px + env(safe-area-inset-bottom) + 48px)`;
 
-  const extraBottomPadding = tts.isActive
-    ? `calc(${MINI_PLAYER_HEIGHT_PX}px + env(safe-area-inset-bottom) + 96px)`
-    : `calc(env(safe-area-inset-bottom) + 84px)`;
+  const ttsProgressPct =
+    tts.sentences.length > 0
+      ? Math.round(((tts.currentSentenceIndex + 1) / tts.sentences.length) * 100)
+      : 0;
+  const barProgressPct = tts.isActive ? ttsProgressPct : scrollPercent;
 
   return (
     <div
@@ -462,7 +466,7 @@ export function ReaderShell({
 
       {/* Main Reading Column */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        {/* Top Bar */}
+        {/* Top Bar (Minimalist header inspired by lohi2.com) */}
         <header
           className={`gpu-transition safe-top fixed left-0 right-0 top-0 z-30 border-b backdrop-blur-md ${
             toolbarsVisible
@@ -474,38 +478,75 @@ export function ReaderShell({
             borderColor: "var(--reader-border)",
           }}
         >
-          <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-2 px-3 sm:px-5">
+          <div className="mx-auto flex h-12 max-w-[680px] items-center justify-between gap-2 px-3">
             <div className="flex min-w-0 items-center gap-2">
               <Link
                 href="/"
                 aria-label="Về thư viện"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition hover:opacity-80"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:opacity-80"
                 style={{ backgroundColor: "var(--reader-bg)" }}
               >
                 <ArrowLeft className="h-4 w-4" />
               </Link>
+              {novel.coverUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={novel.coverUrl}
+                  alt={novel.title}
+                  className="h-8 w-6 shrink-0 rounded-sm object-cover border"
+                  style={{ borderColor: "var(--reader-border)" }}
+                />
+              )}
               <div className="min-w-0">
-                <div className="truncate text-xs font-semibold opacity-70">
+                <div className="truncate text-xs font-semibold leading-tight">
                   {novel.title}
                 </div>
-                <div className="truncate text-sm font-bold">
+                <div
+                  className="truncate text-[11px] leading-tight"
+                  style={{ color: "var(--reader-muted)" }}
+                >
                   {chapter.title}
                 </div>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
-                onClick={() => handleStartTTS(currentParagraphIndex)}
-                className="flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white transition active:scale-95"
-                style={{ backgroundColor: "var(--reader-accent)" }}
-                title="Nghe truyện (Phím Space)"
+                onClick={() => setTocOpen(true)}
+                aria-label="Mục lục"
+                title="Mục lục"
+                className="flex h-9 w-9 items-center justify-center rounded-full transition hover:opacity-80"
+                style={{ backgroundColor: "var(--reader-bg)" }}
               >
-                <Headphones className="h-4 w-4" />
-                <span className="hidden sm:inline">
-                  {isTTSActiveOnThisChapter && tts.isPlaying ? "Đang đọc" : "Nghe"}
-                </span>
+                <List className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setBookmarkOpen(true)}
+                aria-label="Dấu trang"
+                title="Dấu trang"
+                className="flex h-9 w-9 items-center justify-center rounded-full transition hover:opacity-80"
+                style={{ backgroundColor: "var(--reader-bg)" }}
+              >
+                <BookmarkIcon className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAiOpen(true)}
+                aria-label="Trợ lý AI"
+                title="Trợ lý AI Gemini"
+                className="flex h-9 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition hover:opacity-85"
+                style={{
+                  backgroundColor:
+                    "color-mix(in srgb, var(--reader-accent) 16%, transparent)",
+                  color: "var(--reader-accent)",
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">AI</span>
               </button>
 
               <button
@@ -513,7 +554,7 @@ export function ReaderShell({
                 onClick={handleToggleFullscreen}
                 aria-label="Toàn màn hình"
                 title="Toàn màn hình (Phím F)"
-                className="hidden h-10 w-10 items-center justify-center rounded-xl transition hover:opacity-80 sm:flex"
+                className="hidden h-9 w-9 items-center justify-center rounded-full transition hover:opacity-80 sm:flex"
                 style={{ backgroundColor: "var(--reader-bg)" }}
               >
                 {isFullscreen ? (
@@ -537,22 +578,32 @@ export function ReaderShell({
             paddingBottom: extraBottomPadding,
           }}
         >
-          {/* Chapter Title Header */}
-          <div className="mb-8 border-b pb-5 pt-3" style={{ borderColor: "var(--reader-border)" }}>
+          {/* Chapter Title Header (Clean centered book style inspired by lohi2.com) */}
+          <div className="mb-10 pt-4 text-center">
             <div
-              className="mb-1.5 flex items-center justify-between text-xs font-medium"
+              className="mb-2 flex items-center justify-center gap-2 text-[11px] font-medium uppercase tracking-[0.16em]"
               style={{ color: "var(--reader-muted)" }}
             >
               <span>
-                Chương {chapter.index} / {chapters.length}
+                Chương {chapter.index}/{chapters.length}
               </span>
-              <span>{chapter.wordCount.toLocaleString("vi-VN")} chữ · {scrollPercent}%</span>
+              <span aria-hidden="true">·</span>
+              <span className="normal-case tracking-normal">
+                {chapter.wordCount.toLocaleString("vi-VN")} chữ · {scrollPercent}%
+              </span>
             </div>
             <h1
-              className={`text-2xl font-bold leading-snug sm:text-3xl ${FONT_CLASS_MAP[settings.fontFamily]}`}
+              className={`text-2xl font-bold leading-snug sm:text-[28px] ${FONT_CLASS_MAP[settings.fontFamily]}`}
             >
               {chapter.title}
             </h1>
+            <div
+              className="mt-3 text-[11px] opacity-55"
+              style={{ color: "var(--reader-muted)" }}
+              aria-hidden="true"
+            >
+              ✻
+            </div>
             {useSmoothedView && smoothedParagraphs && (
               <div
                 className="mt-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
@@ -567,7 +618,7 @@ export function ReaderShell({
             )}
           </div>
 
-          {/* Paragraphs */}
+          {/* Paragraphs (No TTS chunk highlight — clean reading canvas) */}
           <article
             className={`${FONT_CLASS_MAP[settings.fontFamily]} select-text`}
             style={{
@@ -576,8 +627,6 @@ export function ReaderShell({
             }}
           >
             {displayedParagraphs.map((paragraph, idx) => {
-              const isActiveTTSPara =
-                isTTSActiveOnThisChapter && tts.currentParagraphIndex === idx;
               const isBookmarked = bookmarkedParagraphSet.has(idx);
 
               return (
@@ -592,39 +641,15 @@ export function ReaderShell({
                       else paragraphRefs.current.delete(idx);
                     }}
                     data-paragraph-index={idx}
-                    className="rounded-xl px-2 py-1 transition-colors duration-200"
+                    className="rounded-xl px-2 py-0.5 transition-colors duration-200"
                     style={{
-                      backgroundColor: isActiveTTSPara
-                        ? "var(--reader-highlight-bg)"
-                        : "transparent",
-                      borderLeft: isActiveTTSPara
+                      backgroundColor: "transparent",
+                      borderLeft: isBookmarked
                         ? "3px solid var(--reader-accent)"
-                        : isBookmarked
-                          ? "3px solid var(--reader-muted)"
-                          : "3px solid transparent",
+                        : "3px solid transparent",
                     }}
                   >
-                    {isActiveTTSPara &&
-                    activeSentenceText &&
-                    paragraph.includes(activeSentenceText) ? (
-                      <>
-                        {paragraph.slice(0, paragraph.indexOf(activeSentenceText))}
-                        <mark
-                          className="rounded px-0.5 text-inherit"
-                          style={{
-                            backgroundColor: "var(--reader-highlight-border)",
-                          }}
-                        >
-                          {activeSentenceText}
-                        </mark>
-                        {paragraph.slice(
-                          paragraph.indexOf(activeSentenceText) +
-                            activeSentenceText.length
-                        )}
-                      </>
-                    ) : (
-                      paragraph
-                    )}
+                    {paragraph}
                   </p>
 
                   {/* Quick TTS listen-from-paragraph button on hover/focus */}
@@ -679,92 +704,128 @@ export function ReaderShell({
           </nav>
         </main>
 
-        {/* Bottom Toolbar (Thumb-reach for iPhone 11 Pro Max) */}
+        {/* Single Unified Bottom Control + Audio Bar (inspired by lohi2.com) */}
         <footer
-          className={`gpu-transition fixed left-0 right-0 z-30 border-t backdrop-blur-md ${
-            tts.isActive ? "pb-2" : "safe-bottom-bar"
-          } ${
-            toolbarsVisible
+          data-testid={tts.isActive ? "mini-player" : "reader-bottom-bar"}
+          className={`gpu-transition safe-bottom-bar fixed bottom-0 left-0 right-0 z-30 border-t backdrop-blur-xl ${
+            toolbarsVisible || tts.isActive
               ? "translate-y-0 opacity-100"
               : "translate-y-full opacity-0 pointer-events-none"
           } ${settings.sidebarPinned && tocOpen ? "lg:left-80" : ""}`}
           style={{
-            bottom: tts.isActive
-              ? `calc(${MINI_PLAYER_HEIGHT_PX}px + env(safe-area-inset-bottom))`
-              : "0px",
-            backgroundColor: "color-mix(in srgb, var(--reader-surface) 92%, transparent)",
+            backgroundColor:
+              "color-mix(in srgb, var(--reader-surface) 92%, transparent)",
             borderColor: "var(--reader-border)",
           }}
         >
-          <div className="mx-auto grid max-w-2xl grid-cols-6 items-center gap-1 px-2 pt-2">
-            <button
-              type="button"
-              disabled={!hasPrevChapter}
-              onClick={() => navigateToChapter(chapter.index - 1)}
-              aria-label="Chương trước"
-              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium disabled:opacity-35"
-            >
-              <ChevronLeft className="h-5 w-5" />
-              <span>Trước</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTocOpen(true)}
-              aria-label="Mục lục"
-              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium"
-            >
-              <List className="h-5 w-5" />
-              <span>Mục lục</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setBookmarkOpen(true)}
-              aria-label="Dấu trang"
-              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium"
-            >
-              <BookmarkIcon className="h-5 w-5" />
-              <span>Dấu trang</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setAiOpen(true)}
-              aria-label="Trợ lý AI"
-              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium"
-            >
-              <Sparkles className="h-5 w-5" style={{ color: "var(--reader-accent)" }} />
-              <span>AI</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              aria-label="Cài đặt đọc"
-              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium"
-            >
-              <SlidersHorizontal className="h-5 w-5" />
-              <span>Giao diện</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!hasNextChapter}
-              onClick={() => navigateToChapter(chapter.index + 1)}
-              aria-label="Chương sau"
-              className="flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-medium disabled:opacity-35"
-            >
-              <ChevronRight className="h-5 w-5" />
-              <span>Sau</span>
-            </button>
+          {/* Thin top progress line */}
+          <div
+            className="h-[2px] w-full overflow-hidden"
+            style={{ backgroundColor: "var(--reader-border)" }}
+          >
+            <div
+              className="h-full transition-[width] duration-300"
+              style={{
+                width: `${barProgressPct}%`,
+                backgroundColor: "var(--reader-accent)",
+              }}
+            />
           </div>
+
+          {tts.isActive ? (
+            <ReaderPlayerRow
+              onOpenAudioSettings={() => {
+                setSettingsTab("audio");
+                setSettingsOpen(true);
+              }}
+            />
+          ) : (
+            <div
+              className="mx-auto grid max-w-[680px] grid-cols-5 items-center px-2"
+              style={{ height: `${PLAYER_ROW_HEIGHT_PX}px` }}
+            >
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  disabled={!hasPrevChapter}
+                  onClick={() => navigateToChapter(chapter.index - 1)}
+                  aria-label="Chương trước"
+                  title="Chương trước (←)"
+                  className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-30"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setTocOpen(true)}
+                  aria-label="Mục lục"
+                  title="Mục lục"
+                  className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95"
+                >
+                  <List className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Elevated Center Listen Button (lohi2.com signature) */}
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  data-testid="tts-play-trigger"
+                  onClick={() => handleStartTTS(currentParagraphIndex)}
+                  aria-label="Nghe đọc truyện"
+                  title="Nghe truyện (Phím Space)"
+                  className="flex h-12 w-12 -translate-y-2 items-center justify-center rounded-full shadow-lg transition active:scale-95"
+                  style={{
+                    backgroundColor: "var(--reader-text)",
+                    color: "var(--reader-bg)",
+                    boxShadow:
+                      "0 8px 20px -4px color-mix(in srgb, var(--reader-text) 45%, transparent), 0 0 0 3px var(--reader-surface)",
+                  }}
+                >
+                  <Play className="h-5 w-5 translate-x-0.5" />
+                </button>
+              </div>
+
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsTab("display");
+                    setSettingsOpen(true);
+                  }}
+                  aria-label="Cài đặt"
+                  title="Cài đặt giao diện & giọng đọc"
+                  className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95"
+                >
+                  <SlidersHorizontal className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  disabled={!hasNextChapter}
+                  onClick={() => navigateToChapter(chapter.index + 1)}
+                  aria-label="Chương sau"
+                  title="Chương sau (→)"
+                  className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-30"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+          )}
         </footer>
       </div>
 
       {/* Drawers & Sheets */}
       <ReaderSettingsSheet
         open={settingsOpen}
+        tab={settingsTab}
+        onTabChange={setSettingsTab}
         onClose={() => setSettingsOpen(false)}
         settings={settings}
         onUpdate={handleUpdateSettings}
@@ -784,6 +845,7 @@ export function ReaderShell({
       />
 
       <AIAssistDrawer
+        key={chapter.id}
         open={aiOpen}
         onClose={() => setAiOpen(false)}
         novelTitle={novel.title}
@@ -796,8 +858,6 @@ export function ReaderShell({
         onToggleSmoothedView={setUseSmoothedView}
       />
 
-      {/* Audio Player Overlay (MiniPlayer + FullPlayerSheet) */}
-      <AudioPlayerOverlay />
     </div>
   );
 }

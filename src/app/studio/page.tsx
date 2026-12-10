@@ -19,6 +19,7 @@ import {
   Upload,
   Wand2,
 } from "lucide-react";
+import { MarkdownText } from "@/components/common/MarkdownText";
 import AddNovelModal from "@/components/library/AddNovelModal";
 import ManageNovelModal from "@/components/library/ManageNovelModal";
 import { SEED_NOVELS } from "@/data/seedNovels";
@@ -1201,13 +1202,13 @@ export default function StudioPage() {
 
             {workbenchResult && (
               <div
-                className="mt-3 whitespace-pre-wrap rounded-2xl border p-4 text-sm leading-relaxed"
+                className="mt-3 rounded-2xl border p-4"
                 style={{
                   backgroundColor: "var(--reader-bg, #16171A)",
                   borderColor: "var(--reader-border, #2E313B)",
                 }}
               >
-                {workbenchResult}
+                <MarkdownText text={workbenchResult} />
               </div>
             )}
           </div>

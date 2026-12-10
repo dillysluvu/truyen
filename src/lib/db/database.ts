@@ -3,8 +3,7 @@ import { SEED_CHAPTERS, SEED_NOVELS } from "@/data/seedNovels";
 import {
   DEFAULT_READER_SETTINGS,
   DEFAULT_TTS_SETTINGS,
-  DEFAULT_VOICE_ID,
-  isSupportedVoiceId,
+  resolveSupportedVoiceId,
   type BackupPayload,
   type Bookmark,
   type Chapter,
@@ -208,9 +207,9 @@ export async function getSettings(): Promise<ReaderSettings> {
     ...DEFAULT_TTS_SETTINGS,
     ...(saved.tts ?? {}),
   };
-  // Migrate removed non-Vietnamese voices back to the default Vietnamese voice
-  if (!isSupportedVoiceId(mergedTts.voiceId)) {
-    mergedTts.voiceId = DEFAULT_VOICE_ID;
+  // Migrate removed or legacy voices (e.g. gemini-Kore -> gemini-vi-vn-advisor-4)
+  mergedTts.voiceId = resolveSupportedVoiceId(mergedTts.voiceId);
+  if (mergedTts.provider !== "edge-tts" && mergedTts.provider !== "web-speech") {
     mergedTts.provider = "edge-tts";
   }
 

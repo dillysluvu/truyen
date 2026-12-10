@@ -113,11 +113,14 @@ export interface ReaderSettings {
   updatedAt: number;
 }
 
+export type NarrationStyleId = "natural" | "wuxia" | "bedtime" | "dramatic";
+
 export const DEFAULT_TTS_SETTINGS: TTSSettings = {
   provider: "edge-tts",
   voiceId: "vi-VN-HoaiMyNeural",
   rate: 1.0,
   pitch: -2,
+  narrationStyle: "natural",
   autoAdvanceChapter: true,
   autoScroll: true,
   keepAwake: true,
@@ -221,37 +224,195 @@ export interface TTSVoiceOption {
   /** Thông số đã tinh chỉnh riêng cho giọng này khi đọc truyện chữ */
   recommendedRate: number;
   recommendedPitch: number;
+  /** "edge" = Microsoft Edge Neural (MP3); "gemini" = Gemini TTS (WAV, tốc độ chỉnh phía trình phát) */
+  engine?: "edge" | "gemini";
+  /** Tier hiển thị: "pro" (Gemini 3.8 TTS tiếng Việt tự nhiên) hoặc "standard" (Edge Neural nhanh) */
+  tier: "pro" | "standard";
+  /** Exact Google Extended Voice Library ID when engine === "gemini" */
+  geminiVoice?: string;
+  /** Baseline Vietnamese audiobook speech_metadata.style prompt */
+  defaultStyle?: string;
 }
 
 export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
   {
-    id: "vi-VN-HoaiMyNeural",
-    name: "Hoài My (Nữ)",
+    id: "gemini-vi-vn-csagent-3",
+    name: "Thảo Vy Pro",
     gender: "female",
     locale: "vi-VN",
     provider: "edge-tts",
-    badge: "Tiếng Việt",
-    description: "Giọng nữ miền Bắc, rõ dấu, ấm và truyền cảm; hợp tiên hiệp, ngôn tình, đô thị",
+    badge: "Pro · Việt",
+    description: "Nữ · Êm dịu, truyền cảm, nghe lâu không mỏi; hợp ngôn tình, đời thường",
     recommendedRate: 1.0,
-    recommendedPitch: -2,
+    recommendedPitch: 0,
+    engine: "gemini",
+    tier: "pro",
+    geminiVoice: "vi-vn-csagent-3",
+    defaultStyle:
+      "warm, soothing, resonant Vietnamese female audiobook narrator, natural expressive pacing, clear Vietnamese pronunciation",
   },
   {
-    id: "vi-VN-NamMinhNeural",
-    name: "Nam Minh (Nam)",
+    id: "gemini-vi-vn-advisor-4",
+    name: "Minh Anh Pro",
+    gender: "female",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Pro · Việt",
+    description: "Nữ · Ấm áp, gần gũi, nhịp kể tự nhiên như đọc sách nói",
+    recommendedRate: 1.0,
+    recommendedPitch: 0,
+    engine: "gemini",
+    tier: "pro",
+    geminiVoice: "vi-vn-advisor-4",
+    defaultStyle:
+      "warm, engaging, intimate Vietnamese female audiobook narrator, gentle natural cadence",
+  },
+  {
+    id: "gemini-vi-vn-advisor-6",
+    name: "Ngọc Hân Pro",
+    gender: "female",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Pro · Việt",
+    description: "Nữ · Kể chuyện giàu ngữ điệu, biểu cảm tốt cho cảnh đối thoại",
+    recommendedRate: 1.0,
+    recommendedPitch: 0,
+    engine: "gemini",
+    tier: "pro",
+    geminiVoice: "vi-vn-advisor-6",
+    defaultStyle:
+      "expressive, engaging Vietnamese female storyteller and audiobook narrator, rich natural intonation",
+  },
+  {
+    id: "gemini-vi-vn-assistant-8",
+    name: "Khánh Linh Pro",
+    gender: "female",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Pro · Việt",
+    description: "Nữ · Trẻ trung, sáng rõ, nhịp linh hoạt cho đô thị và xuyên không",
+    recommendedRate: 1.0,
+    recommendedPitch: 0,
+    engine: "gemini",
+    tier: "pro",
+    geminiVoice: "vi-vn-assistant-8",
+    defaultStyle:
+      "youthful, warm, conversational Vietnamese female narrator, lively natural dialogue",
+  },
+  {
+    id: "gemini-vi-vn-advisor-2",
+    name: "Minh Quân Pro",
     gender: "male",
     locale: "vi-VN",
     provider: "edge-tts",
-    badge: "Tiếng Việt",
-    description: "Giọng nam trầm ổn, rành mạch; hợp kiếm hiệp, huyền huyễn, kỳ ảo",
+    badge: "Pro · Việt",
+    description: "Nam · Trầm rõ, chắc giọng, cực hợp tiên hiệp, kiếm hiệp, huyền huyễn",
+    recommendedRate: 1.0,
+    recommendedPitch: 0,
+    engine: "gemini",
+    tier: "pro",
+    geminiVoice: "vi-vn-advisor-2",
+    defaultStyle:
+      "confident, clear, resonant Vietnamese male audiobook narrator for wuxia and xianxia novels, immersive natural pacing",
+  },
+  {
+    id: "gemini-vi-vn-assistant-5",
+    name: "Hoàng Nam Pro",
+    gender: "male",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Pro · Việt",
+    description: "Nam · Truyền cảm, chững chạc, kể chuyện mượt mà dễ nhập tâm",
+    recommendedRate: 1.0,
+    recommendedPitch: 0,
+    engine: "gemini",
+    tier: "pro",
+    geminiVoice: "vi-vn-assistant-5",
+    defaultStyle:
+      "warm, engaging, mature Vietnamese male storyteller, smooth natural audiobook narration",
+  },
+  {
+    id: "gemini-vi-vn-training-2",
+    name: "Đức Huy Pro",
+    gender: "male",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Pro · Việt",
+    description: "Nam · Đêm khuya, trầm ấm dịu nhẹ, thư giãn dễ ngủ",
+    recommendedRate: 1.0,
+    recommendedPitch: 0,
+    engine: "gemini",
+    tier: "pro",
+    geminiVoice: "vi-vn-training-2",
+    defaultStyle:
+      "calm, comforting, gentle deep Vietnamese male narrator, unhurried soothing bedtime storytelling",
+  },
+  {
+    id: "gemini-vi-vn-tutor-7",
+    name: "Lão Gia Pro",
+    gender: "male",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Pro · Việt",
+    description: "Nam · Cổ trang, uy nghiêm sâu lắng, hợp truyện lịch sử và kỳ ảo",
+    recommendedRate: 1.0,
+    recommendedPitch: 0,
+    engine: "gemini",
+    tier: "pro",
+    geminiVoice: "vi-vn-tutor-7",
+    defaultStyle:
+      "deep, warm, seasoned Vietnamese male storyteller with cinematic gravitas, measured classic novel narration",
+  },
+  {
+    id: "vi-VN-HoaiMyNeural",
+    name: "Hoài My",
+    gender: "female",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Thường · Nhanh",
+    description: "Nữ · Chuẩn tiếng Việt, phản hồi tức thì, không tốn hạn mức AI",
+    recommendedRate: 1.0,
+    recommendedPitch: -2,
+    engine: "edge",
+    tier: "standard",
+  },
+  {
+    id: "vi-VN-NamMinhNeural",
+    name: "Nam Minh",
+    gender: "male",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Thường · Nhanh",
+    description: "Nam · Chuẩn tiếng Việt trầm ổn, phản hồi tức thì, hợp kiếm hiệp",
     recommendedRate: 1.05,
     recommendedPitch: -4,
+    engine: "edge",
+    tier: "standard",
   },
 ];
 
-export const DEFAULT_VOICE_ID = VIETNAMESE_NEURAL_VOICES[0].id;
+export const DEFAULT_VOICE_ID = "vi-VN-HoaiMyNeural";
+
+export const LEGACY_VOICE_MAP: Record<string, string> = {
+  "gemini-Kore": "gemini-vi-vn-advisor-4",
+  "gemini-Aoede": "gemini-vi-vn-csagent-3",
+  "gemini-Leda": "gemini-vi-vn-assistant-8",
+  "gemini-Charon": "gemini-vi-vn-assistant-5",
+  "gemini-Orus": "gemini-vi-vn-advisor-2",
+  "gemini-Puck": "gemini-vi-vn-training-2",
+};
 
 export function isSupportedVoiceId(id: string | undefined): boolean {
   return !!id && VIETNAMESE_NEURAL_VOICES.some((v) => v.id === id);
+}
+
+export function resolveSupportedVoiceId(id: string | undefined): string {
+  if (!id) return DEFAULT_VOICE_ID;
+  const trimmed = id.trim();
+  if (isSupportedVoiceId(trimmed)) return trimmed;
+  const mapped = LEGACY_VOICE_MAP[trimmed];
+  if (mapped && isSupportedVoiceId(mapped)) return mapped;
+  return DEFAULT_VOICE_ID;
 }
 
 export interface TTSSettings {
@@ -259,6 +420,7 @@ export interface TTSSettings {
   voiceId: string;
   rate: number; // 0.75..2.5
   pitch: number; // -20..+20 (Hz / %)
+  narrationStyle?: NarrationStyleId;
   autoAdvanceChapter: boolean;
   autoScroll: boolean;
   keepAwake: boolean;

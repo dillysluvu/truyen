@@ -1,17 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { normalizeVietnameseForTTS } from "@/lib/tts/textNormalizer";
-import { VIETNAMESE_NEURAL_VOICES } from "@/types/novel";
+import {
+  DEFAULT_VOICE_ID,
+  resolveSupportedVoiceId,
+  VIETNAMESE_NEURAL_VOICES,
+  type NarrationStyleId,
+  type TTSVoiceOption,
+} from "@/types/novel";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-const ALLOWED_VOICES = new Set(VIETNAMESE_NEURAL_VOICES.map((v) => v.id));
+const VOICE_MAP = new Map<string, TTSVoiceOption>(
+  VIETNAMESE_NEURAL_VOICES.map((v) => [v.id, v])
+);
 
 // Nam Minh handles 96kbps reliably; Hoài My uses 48kbps first (more stable on Edge WS)
 const PREFER_96K_VOICES = new Set(["vi-VN-NamMinhNeural"]);
 
-const DEFAULT_VOICE = "vi-VN-HoaiMyNeural";
+const DEFAULT_VOICE = DEFAULT_VOICE_ID;
 const MAX_TEXT_LENGTH = 1500;
 const CACHE_MAX_ENTRIES = 120;
 
@@ -60,11 +69,31 @@ function formatPitchProsody(pitch: number): string {
   return pitch >= 0 ? `+${pitch}Hz` : `${pitch}Hz`;
 }
 
-function normalizeVoice(raw: unknown): string {
-  if (typeof raw === "string" && ALLOWED_VOICES.has(raw.trim())) {
-    return raw.trim();
+function normalizeVoice(raw: unknown): TTSVoiceOption {
+  const resolvedId = resolveSupportedVoiceId(
+    typeof raw === "string" ? raw : undefined
+  );
+  return VOICE_MAP.get(resolvedId) ?? VOICE_MAP.get(DEFAULT_VOICE)!;
+}
+
+const NARRATION_STYLE_PROMPTS: Record<NarrationStyleId, string> = {
+  natural: "",
+  wuxia: "heroic, poised, dramatic wuxia and xianxia storytelling tone",
+  bedtime: "soft, slow, gentle, soothing late-night bedtime reading tone",
+  dramatic:
+    "expressive, cinematic, vivid emotional inflection for dialogue and action",
+};
+
+function normalizeNarrationStyle(raw: unknown): NarrationStyleId {
+  if (
+    raw === "natural" ||
+    raw === "wuxia" ||
+    raw === "bedtime" ||
+    raw === "dramatic"
+  ) {
+    return raw;
   }
-  return DEFAULT_VOICE;
+  return "natural";
 }
 
 async function synthesizeEdgeTTSOnce(
@@ -170,15 +199,180 @@ async function synthesizeEdgeTTS(
     : new Error("Edge TTS synthesis failed after retries");
 }
 
-function buildAudioResponse(req: NextRequest, audioBuffer: Buffer): NextResponse {
+const GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
+const GEMINI_CACHE_MAX_ENTRIES = 48;
+const geminiCache = new Map<string, Buffer>();
+
+function isGeminiVoice(voiceSpec: TTSVoiceOption): boolean {
+  return voiceSpec.engine === "gemini" || voiceSpec.id.startsWith("gemini-");
+}
+
+function pcm16ToWav(pcm: Buffer, sampleRate = 24000): Buffer {
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+function buildGeminiSpeechStyle(
+  voiceSpec: TTSVoiceOption,
+  styleId: NarrationStyleId
+): string {
+  const base =
+    voiceSpec.defaultStyle ??
+    "warm, natural Vietnamese audiobook narrator, clear pronunciation";
+  const extra = NARRATION_STYLE_PROMPTS[styleId];
+  return extra ? `${base}, ${extra}` : base;
+}
+
+async function synthesizeGeminiOnce(
+  text: string,
+  voiceSpec: TTSVoiceOption,
+  styleId: NarrationStyleId,
+  apiKey: string
+): Promise<Buffer> {
+  const voiceName =
+    voiceSpec.geminiVoice ?? voiceSpec.id.replace(/^gemini-/, "");
+  const combinedStyle = buildGeminiSpeechStyle(voiceSpec, styleId);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/interactions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          model: GEMINI_TTS_MODEL,
+          input: [
+            {
+              type: "user_input",
+              content: [
+                {
+                  type: "text",
+                  text,
+                  annotations: [
+                    {
+                      type: "speech_metadata",
+                      style: combinedStyle,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          response_format: { type: "audio" },
+          generation_config: {
+            speech_config: [{ voice: voiceName }],
+          },
+        }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`Gemini TTS HTTP ${res.status}`);
+    }
+
+    const json = (await res.json()) as {
+      output_audio?: { data?: string; mime_type?: string };
+      steps?: Array<{
+        type?: string;
+        content?: Array<{ type?: string; data?: string; mime_type?: string }>;
+      }>;
+    };
+
+    const stepAudio = json.steps
+      ?.find((s) => s.type === "model_output")
+      ?.content?.find((c) => c.type === "audio");
+    const audioData = json.output_audio?.data ?? stepAudio?.data;
+    const mime = (
+      json.output_audio?.mime_type ??
+      stepAudio?.mime_type ??
+      ""
+    ).toLowerCase();
+
+    if (!audioData) {
+      throw new Error("Gemini TTS không trả về âm thanh");
+    }
+
+    const raw = Buffer.from(audioData, "base64");
+    if (mime.includes("wav") || raw.subarray(0, 4).toString() === "RIFF") {
+      return raw;
+    }
+    const rateMatch = /rate=(\d+)/.exec(mime);
+    return pcm16ToWav(raw, rateMatch ? Number(rateMatch[1]) : 24000);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function synthesizeGemini(
+  text: string,
+  voiceSpec: TTSVoiceOption,
+  styleId: NarrationStyleId,
+  apiKey: string
+): Promise<Buffer> {
+  if (!apiKey) {
+    throw new Error("Thiếu GEMINI_API_KEY trên máy chủ");
+  }
+
+  const key = `${voiceSpec.id}|${styleId}|${text}`;
+  const hit = geminiCache.get(key);
+  if (hit) {
+    // Refresh LRU order
+    geminiCache.delete(key);
+    geminiCache.set(key, hit);
+    return hit;
+  }
+
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const buf = await synthesizeGeminiOnce(text, voiceSpec, styleId, apiKey);
+      if (geminiCache.size >= GEMINI_CACHE_MAX_ENTRIES) {
+        const oldest = geminiCache.keys().next().value;
+        if (oldest !== undefined) geminiCache.delete(oldest);
+      }
+      geminiCache.set(key, buf);
+      return buf;
+    } catch (err) {
+      lastError = err;
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Gemini TTS thất bại");
+}
+
+function buildAudioResponse(
+  req: NextRequest,
+  audioBuffer: Buffer,
+  contentType = "audio/mpeg",
+  extraHeaders: Record<string, string> = {}
+): NextResponse {
   const totalLength = audioBuffer.length;
   const rangeHeader = req.headers.get("range");
 
   const baseHeaders: Record<string, string> = {
-    "Content-Type": "audio/mpeg",
+    "Content-Type": contentType,
     "Accept-Ranges": "bytes",
     "Cache-Control": "public, max-age=3600",
     "X-Content-Type-Options": "nosniff",
+    ...extraHeaders,
   };
 
   if (rangeHeader) {
@@ -238,7 +432,13 @@ function buildAudioResponse(req: NextRequest, audioBuffer: Buffer): NextResponse
 
 async function handleTTSRequest(
   req: NextRequest,
-  params: { text: unknown; voice?: unknown; rate?: unknown; pitch?: unknown }
+  params: {
+    text: unknown;
+    voice?: unknown;
+    rate?: unknown;
+    pitch?: unknown;
+    style?: unknown;
+  }
 ): Promise<NextResponse> {
   const rawText = typeof params.text === "string" ? params.text.trim() : "";
   if (!rawText) {
@@ -253,13 +453,44 @@ async function handleTTSRequest(
     normalized.length > MAX_TEXT_LENGTH
       ? normalized.slice(0, MAX_TEXT_LENGTH)
       : normalized;
-  const voice = normalizeVoice(params.voice);
+  const voiceSpec = normalizeVoice(params.voice);
+  const styleId = normalizeNarrationStyle(params.style);
   const rate = clampRate(params.rate);
   const pitch = clampPitch(params.pitch);
+  const apiKey =
+    req.headers.get("x-gemini-api-key")?.trim() ||
+    process.env.GEMINI_API_KEY?.trim() ||
+    "";
 
   try {
-    const audioBuffer = await synthesizeEdgeTTS(text, voice, rate, pitch);
-    return buildAudioResponse(req, audioBuffer);
+    if (isGeminiVoice(voiceSpec)) {
+      try {
+        const wav = await synthesizeGemini(text, voiceSpec, styleId, apiKey);
+        return buildAudioResponse(req, wav, "audio/wav", {
+          "X-TTS-Engine": "gemini-pro",
+        });
+      } catch {
+        // Gemini lỗi/quá hạn mức: tự chuyển sang giọng Edge cùng giới tính để không ngắt mạch nghe
+        const fallbackVoice =
+          voiceSpec.gender === "male"
+            ? "vi-VN-NamMinhNeural"
+            : "vi-VN-HoaiMyNeural";
+        const fallback = await synthesizeEdgeTTS(
+          text,
+          fallbackVoice,
+          rate,
+          pitch
+        );
+        return buildAudioResponse(req, fallback, "audio/mpeg", {
+          "X-TTS-Engine": "edge",
+          "X-TTS-Fallback": "edge-tts",
+        });
+      }
+    }
+    const audioBuffer = await synthesizeEdgeTTS(text, voiceSpec.id, rate, pitch);
+    return buildAudioResponse(req, audioBuffer, "audio/mpeg", {
+      "X-TTS-Engine": "edge",
+    });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Lỗi kết nối máy chủ Edge TTS.";
@@ -280,6 +511,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     voice: searchParams.get("voice"),
     rate: searchParams.get("rate"),
     pitch: searchParams.get("pitch"),
+    style: searchParams.get("style"),
   });
 }
 
@@ -299,5 +531,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     voice: body.voice,
     rate: body.rate,
     pitch: body.pitch,
+    style: body.style,
   });
 }

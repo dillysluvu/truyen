@@ -15,6 +15,11 @@ export interface ExternalTTSAdapterConfig {
   endpoint?: string;
 }
 
+export interface EdgeTTSExtraOptions {
+  geminiApiKey?: string;
+  onResponseHeaders?: (headers: Headers) => void;
+}
+
 export class EdgeTTSAdapter implements TTSAdapter {
   readonly id: TTSProviderId = "edge-tts";
   readonly label = "Microsoft Edge Neural TTS";
@@ -22,18 +27,25 @@ export class EdgeTTSAdapter implements TTSAdapter {
   async synthesizeToBlob(
     text: string,
     settings: TTSSettings,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    extra?: EdgeTTSExtraOptions
   ): Promise<Blob> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (extra?.geminiApiKey?.trim()) {
+      headers["x-gemini-api-key"] = extra.geminiApiKey.trim();
+    }
+
     const response = await fetch("/api/tts", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify({
         text,
         voice: settings.voiceId,
         rate: settings.rate,
         pitch: settings.pitch,
+        style: settings.narrationStyle ?? "natural",
       }),
       signal,
     });
@@ -50,6 +62,8 @@ export class EdgeTTSAdapter implements TTSAdapter {
       }
       throw new Error(detail);
     }
+
+    extra?.onResponseHeaders?.(response.headers);
 
     const blob = await response.blob();
     if (blob.size === 0) {

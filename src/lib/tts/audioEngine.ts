@@ -1,4 +1,8 @@
-import type { TTSSentence, TTSSettings } from "@/types/novel";
+import {
+  VIETNAMESE_NEURAL_VOICES,
+  type TTSSentence,
+  type TTSSettings,
+} from "@/types/novel";
 import {
   edgeTTSAdapter,
   getTTSAdapter,
@@ -36,7 +40,8 @@ export interface MediaSessionHandlers {
 
 interface PrefetchEntry {
   url: string;
-  promise: Promise<string>;
+  fellBackFromPro: boolean;
+  promise: Promise<{ url: string; fellBackFromPro: boolean }>;
   controller: AbortController;
 }
 
@@ -56,6 +61,11 @@ export class AudioEngine {
   private isPlayingState = false;
   private artworkCache = new Map<string, string>();
   private visibilityListenerBound = false;
+  private geminiApiKey = "";
+
+  setGeminiApiKey(key?: string): void {
+    this.geminiApiKey = (key ?? "").trim();
+  }
 
   attachAudioElement(el: HTMLAudioElement | null): void {
     this.audioEl = el;
@@ -119,6 +129,25 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Giọng Gemini không chỉnh tốc độ phía server, nên dùng playbackRate của
+   * thẻ <audio> duy nhất (giữ nguyên cao độ). Giọng Edge đã áp tốc độ ở server.
+   */
+  applyPlaybackRate(voiceId: string, rate: number): void {
+    const audio = this.audioEl;
+    if (!audio) return;
+    const isGemini =
+      VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine === "gemini";
+    const effective = isGemini ? Math.max(0.5, Math.min(2.5, rate)) : 1;
+    try {
+      audio.defaultPlaybackRate = effective;
+      audio.playbackRate = effective;
+      (audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = true;
+    } catch {
+      // ignore unsupported playbackRate
+    }
+  }
+
   setVolumeFactor(factor: number): void {
     const audio = this.audioEl;
     if (!audio) return;
@@ -132,22 +161,34 @@ export class AudioEngine {
   }
 
   private buildCacheKey(sentence: TTSSentence, settings: TTSSettings): string {
-    return `${settings.provider}|${settings.voiceId}|${settings.rate.toFixed(
-      2
-    )}|${settings.pitch}|${sentence.globalIndex}|${sentence.text}`;
+    const isGemini = settings.voiceId.startsWith("gemini-");
+    const tuning = isGemini
+      ? `gem|${settings.narrationStyle ?? "natural"}`
+      : `${settings.rate.toFixed(2)}|${settings.pitch}`;
+    return `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.globalIndex}|${sentence.text}`;
   }
 
   private async fetchSentenceObjectUrl(
     sentence: TTSSentence,
     settings: TTSSettings,
     signal: AbortSignal
-  ): Promise<string> {
-    const adapter =
-      settings.provider === "web-speech"
-        ? edgeTTSAdapter
-        : getTTSAdapter(settings.provider);
-    const blob = await adapter.synthesizeToBlob(sentence.text, settings, signal);
-    return URL.createObjectURL(blob);
+  ): Promise<{ url: string; fellBackFromPro: boolean }> {
+    const useEdge =
+      settings.provider === "web-speech" || settings.provider === "edge-tts";
+    let fellBackFromPro = false;
+    const blob = useEdge
+      ? await edgeTTSAdapter.synthesizeToBlob(sentence.text, settings, signal, {
+          geminiApiKey: this.geminiApiKey,
+          onResponseHeaders: (headers) => {
+            fellBackFromPro = headers.get("x-tts-fallback") === "edge-tts";
+          },
+        })
+      : await getTTSAdapter(settings.provider).synthesizeToBlob(
+          sentence.text,
+          settings,
+          signal
+        );
+    return { url: URL.createObjectURL(blob), fellBackFromPro };
   }
 
   /**
@@ -178,14 +219,16 @@ export class AudioEngine {
       const controller = new AbortController();
       const entry: PrefetchEntry = {
         url: "",
+        fellBackFromPro: false,
         controller,
         promise: this.fetchSentenceObjectUrl(
           sentence,
           settings,
           controller.signal
-        ).then((url) => {
-          entry.url = url;
-          return url;
+        ).then((res) => {
+          entry.url = res.url;
+          entry.fellBackFromPro = res.fellBackFromPro;
+          return res;
         }),
       };
 
@@ -238,6 +281,7 @@ export class AudioEngine {
     onPlaying?: () => void;
     onEnded: () => void;
     onFallbackActivated: (notice: string) => void;
+    onProFallback?: (fellBack: boolean) => void;
     onError: (message: string) => void;
   }): Promise<void> {
     const {
@@ -247,6 +291,7 @@ export class AudioEngine {
       onPlaying,
       onEnded,
       onFallbackActivated,
+      onProFallback,
       onError,
     } = params;
 
@@ -276,25 +321,28 @@ export class AudioEngine {
 
     try {
       const key = this.buildCacheKey(sentence, settings);
-      let objectUrl: string;
+      let fetched: { url: string; fellBackFromPro: boolean };
 
       const cached = this.prefetchCache.get(key);
       if (cached) {
         this.prefetchCache.delete(key);
-        objectUrl = await cached.promise;
+        fetched = await cached.promise;
       } else {
-        objectUrl = await this.fetchSentenceObjectUrl(
+        fetched = await this.fetchSentenceObjectUrl(
           sentence,
           settings,
           controller.signal
         );
       }
 
+      const objectUrl = fetched.url;
+
       if (controller.signal.aborted) {
         URL.revokeObjectURL(objectUrl);
         return;
       }
 
+      onProFallback?.(fetched.fellBackFromPro);
       this.revokePreviousUrl(objectUrl);
 
       audio.onended = () => {
@@ -310,6 +358,7 @@ export class AudioEngine {
       };
 
       audio.src = objectUrl;
+      this.applyPlaybackRate(settings.voiceId, settings.rate);
       await audio.play();
       this.isUnlocked = true;
       this.setPlaybackState("playing");

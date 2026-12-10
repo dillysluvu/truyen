@@ -13,6 +13,7 @@ import {
   DEFAULT_TTS_SETTINGS,
   type Chapter,
   type Novel,
+  type ReaderSettings,
   type SleepTimerState,
   type TTSSentence,
   type TTSSettings,
@@ -42,6 +43,7 @@ export interface TTSContextValue {
   isLoading: boolean;
   isActive: boolean;
   isFallbackMode: boolean;
+  isProFallback: boolean;
   fallbackNotice: string | null;
   error: string | null;
   activeNovel: Novel | null;
@@ -85,6 +87,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(false);
   const [isActive, setIsActive] = useState(false);
   const [isFallbackMode, setIsFallbackMode] = useState(false);
+  const [isProFallback, setIsProFallback] = useState(false);
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -145,20 +148,39 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Load persisted TTS settings from IndexedDB
+  const geminiApiKeyRef = useRef<string>("");
+
+  // Load persisted TTS settings & optional Gemini key from IndexedDB
   useEffect(() => {
     let mounted = true;
     getSettings()
       .then((readerSettings) => {
-        if (!mounted || !readerSettings?.tts) return;
-        setSettings(readerSettings.tts);
-        void audioEngine.setKeepAwake(readerSettings.tts.keepAwake);
+        if (!mounted || !readerSettings) return;
+        geminiApiKeyRef.current = readerSettings.geminiApiKey ?? "";
+        audioEngine.setGeminiApiKey(geminiApiKeyRef.current);
+        if (readerSettings.tts) {
+          setSettings(readerSettings.tts);
+          void audioEngine.setKeepAwake(readerSettings.tts.keepAwake);
+        }
       })
       .catch(() => {
         // Use defaults if DB unavailable
       });
+
+    const onSettingsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<ReaderSettings>).detail;
+      if (!detail) return;
+      geminiApiKeyRef.current = detail.geminiApiKey ?? "";
+      audioEngine.setGeminiApiKey(geminiApiKeyRef.current);
+      if (detail.tts) {
+        setSettings(detail.tts);
+      }
+    };
+
+    window.addEventListener("truyenam:settings-updated", onSettingsUpdated);
     return () => {
       mounted = false;
+      window.removeEventListener("truyenam:settings-updated", onSettingsUpdated);
     };
   }, []);
 
@@ -216,7 +238,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const loadChapterState = useCallback(
     (novel: Novel, chapter: Chapter): TTSSentence[] => {
       const nextSentences = groupSentencesForTTS(
-        splitVietnameseSentences(chapter.paragraphs)
+        splitVietnameseSentences(chapter.paragraphs),
+        280
       );
       setActiveNovel(novel);
       setActiveChapter(chapter);
@@ -320,6 +343,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           setIsFallbackMode(true);
           isFallbackRef.current = true;
           setFallbackNotice(notice);
+        },
+        onProFallback: (fellBack) => {
+          setIsProFallback(fellBack);
         },
         onError: (msg) => {
           setError(msg);
@@ -530,12 +556,14 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         pitch: pitch ?? settingsRef.current.pitch,
       };
       const sampleText =
-        "Xin chào, đây là giọng đọc thử nghiệm trên Truyện Âm.";
+        "Gió đêm thổi nhẹ qua mái hiên, ánh trăng bạc trải dài trên con đường đá cổ kính.";
 
       try {
         const blob = await edgeTTSAdapter.synthesizeToBlob(
           sampleText,
-          previewSettings
+          previewSettings,
+          undefined,
+          { geminiApiKey: geminiApiKeyRef.current }
         );
         const url = URL.createObjectURL(blob);
         const audio = audioEngine.getAudioElement();
@@ -546,6 +574,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
             URL.revokeObjectURL(url);
           };
           audio.src = url;
+          audioEngine.applyPlaybackRate(previewSettings.voiceId, previewSettings.rate);
           await audio.play();
         } else {
           URL.revokeObjectURL(url);
@@ -563,6 +592,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       isLoading,
       isActive,
       isFallbackMode,
+      isProFallback,
       fallbackNotice,
       error,
       activeNovel,
@@ -595,6 +625,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       isLoading,
       isActive,
       isFallbackMode,
+      isProFallback,
       fallbackNotice,
       error,
       activeNovel,

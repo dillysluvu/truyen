@@ -402,12 +402,16 @@ async function checkRouteMetrics(page, vp, route) {
 async function verifyMiniPlayerNonOverlap(page, vp) {
   const label = `${vp.name} /read/muc-than-ky/1 mini-player`;
 
-  // Try clicking the "Nghe" / Listen button to activate TTS mini-player
-  const listenButton = page
-    .locator(
-      'button[aria-label*="Nghe" i], button:has-text("Nghe"), button[data-testid="tts-play-trigger"], button[aria-label*="Audio" i], button[aria-label*="Đọc" i]',
-    )
-    .first();
+  // Prefer explicit bottom-bar Play trigger so mobile viewports don't match hidden desktop hover buttons
+  const preferredTrigger = page.locator('button[data-testid="tts-play-trigger"]').first();
+  const listenButton =
+    (await preferredTrigger.count()) > 0
+      ? preferredTrigger
+      : page
+          .locator(
+            'button[aria-label*="Nghe" i]:visible, button:has-text("Nghe"):visible, button[aria-label*="Audio" i]:visible',
+          )
+          .first();
 
   if ((await listenButton.count()) === 0) {
     recordFail(label, "Could not locate Listen/TTS activation button on reader page");
@@ -518,11 +522,18 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
       ? nextChapterEl.getBoundingClientRect()
       : null;
 
-    // Also verify visible reader bottom toolbar isn't hidden directly underneath MiniPlayer
+    // Also verify visible reader bottom toolbar isn't hidden directly underneath a separate MiniPlayer
+    // (When unified into a single footer bar, footer === miniPlayer or footer.contains(miniPlayer) is expected.)
     const readerFooter = document.querySelector("footer");
     let footerCoveredByMini = false;
     let footerRectSummary = null;
-    if (readerFooter && miniRect) {
+    if (
+      readerFooter &&
+      miniRect &&
+      miniPlayer &&
+      readerFooter !== miniPlayer &&
+      !readerFooter.contains(miniPlayer)
+    ) {
       const fStyle = window.getComputedStyle(readerFooter);
       const fRect = readerFooter.getBoundingClientRect();
       const fVisible =
@@ -542,6 +553,11 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
       }
     }
 
+    const anyParagraphHighlighted = storyParagraphs.some((el) => {
+      const bg = window.getComputedStyle(el).backgroundColor;
+      return bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent";
+    });
+
     return {
       vh,
       miniFound: Boolean(miniRect),
@@ -556,6 +572,7 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
         : null,
       footerCoveredByMini,
       footerRectSummary,
+      anyParagraphHighlighted,
     };
   });
 
@@ -601,6 +618,15 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
     );
   } else {
     recordPass(`${label} reader footer not covered by mini-player`);
+  }
+
+  if (overlapCheck.anyParagraphHighlighted) {
+    recordFail(
+      `${label} no TTS paragraph highlight`,
+      "Expected zero paragraph highlight background while TTS is active",
+    );
+  } else {
+    recordPass(`${label} zero paragraph highlight while TTS is active`);
   }
 }
 
