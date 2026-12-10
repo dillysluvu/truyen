@@ -133,3 +133,35 @@ export function splitVietnameseSentences(paragraphs: string[]): TTSSentence[] {
 
   return results;
 }
+
+/**
+ * Gộp các câu ngắn liền kề (cùng một đoạn) thành cụm ~maxChars ký tự để đọc
+ * liền mạch hơn: ít request hơn, ít khoảng lặng giữa câu, ngữ điệu tự nhiên hơn.
+ * Không gộp qua ranh giới đoạn nên highlight/cuộn theo đoạn vẫn chính xác.
+ */
+export function groupSentencesForTTS(
+  sentences: TTSSentence[],
+  maxChars = 170
+): TTSSentence[] {
+  const grouped: TTSSentence[] = [];
+
+  for (const s of sentences) {
+    const last = grouped[grouped.length - 1];
+    if (
+      last &&
+      last.paragraphIndex === s.paragraphIndex &&
+      last.text.length + 1 + s.text.length <= maxChars
+    ) {
+      last.text = `${last.text} ${s.text}`;
+      continue;
+    }
+    grouped.push({ ...s });
+  }
+
+  const sentenceCounters = new Map<number, number>();
+  return grouped.map((g, idx) => {
+    const sIdx = sentenceCounters.get(g.paragraphIndex) ?? 0;
+    sentenceCounters.set(g.paragraphIndex, sIdx + 1);
+    return { ...g, globalIndex: idx, sentenceIndex: sIdx };
+  });
+}

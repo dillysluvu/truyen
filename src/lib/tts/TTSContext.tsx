@@ -18,7 +18,10 @@ import {
   type TTSSettings,
 } from "@/types/novel";
 import { getSettings, saveSettings } from "@/lib/db/database";
-import { splitVietnameseSentences } from "./sentenceSplitter";
+import {
+  groupSentencesForTTS,
+  splitVietnameseSentences,
+} from "./sentenceSplitter";
 import {
   createInitialSleepTimer,
   shouldStopOnChapterEnd,
@@ -212,7 +215,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
   const loadChapterState = useCallback(
     (novel: Novel, chapter: Chapter): TTSSentence[] => {
-      const nextSentences = splitVietnameseSentences(chapter.paragraphs);
+      const nextSentences = groupSentencesForTTS(
+        splitVietnameseSentences(chapter.paragraphs)
+      );
       setActiveNovel(novel);
       setActiveChapter(chapter);
       setSentences(nextSentences);

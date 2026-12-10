@@ -168,3 +168,28 @@ describe("splitVietnameseSentences", () => {
     expect(reconstructedWords).toEqual(originalWords);
   });
 });
+
+import { groupSentencesForTTS } from "@/lib/tts/sentenceSplitter";
+
+describe("groupSentencesForTTS", () => {
+  it("merges short neighbouring sentences within a paragraph but never across paragraphs", () => {
+    const base = splitVietnameseSentences([
+      "Hắn bước vào. Trời đã tối. Gió thổi mạnh.",
+      "Một đoạn mới bắt đầu ở đây.",
+    ]);
+    const grouped = groupSentencesForTTS(base, 170);
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0].paragraphIndex).toBe(0);
+    expect(grouped[0].text).toContain("Hắn bước vào.");
+    expect(grouped[0].text).toContain("Gió thổi mạnh.");
+    expect(grouped[1].paragraphIndex).toBe(1);
+    expect(grouped.map((g) => g.globalIndex)).toEqual([0, 1]);
+  });
+
+  it("respects the max chunk length", () => {
+    const long = Array.from({ length: 8 }, (_, i) => `Câu số ${i} khá dài để kiểm tra giới hạn.`).join(" ");
+    const grouped = groupSentencesForTTS(splitVietnameseSentences([long]), 100);
+    expect(grouped.length).toBeGreaterThan(1);
+    for (const g of grouped) expect(g.text.length).toBeLessThanOrEqual(100);
+  });
+});

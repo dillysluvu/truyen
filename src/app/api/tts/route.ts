@@ -8,15 +8,8 @@ export const dynamic = "force-dynamic";
 
 const ALLOWED_VOICES = new Set(VIETNAMESE_NEURAL_VOICES.map((v) => v.id));
 
-// Voices that reliably deliver crisp 96kbps 24kHz mono MP3 on Edge TTS;
-// all others use 48kbps directly and any 96kbps transient drop falls back to 48kbps.
-const PREFER_96K_VOICES = new Set([
-  "vi-VN-NamMinhNeural",
-  "en-US-AvaMultilingualNeural",
-  "en-US-EmmaMultilingualNeural",
-  "en-US-BrianMultilingualNeural",
-  "en-AU-WilliamMultilingualNeural",
-]);
+// Nam Minh handles 96kbps reliably; Hoài My uses 48kbps first (more stable on Edge WS)
+const PREFER_96K_VOICES = new Set(["vi-VN-NamMinhNeural"]);
 
 const DEFAULT_VOICE = "vi-VN-HoaiMyNeural";
 const MAX_TEXT_LENGTH = 1500;

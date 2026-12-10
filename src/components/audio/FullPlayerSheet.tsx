@@ -30,16 +30,10 @@ interface ReadingStylePreset {
 }
 
 const READING_STYLE_PRESETS: ReadingStylePreset[] = [
-  { id: "warm-story", label: "Kể chuyện êm", rate: 1.0, pitch: -2 },
+  { id: "natural", label: "Tự nhiên (khuyên dùng)", rate: 1.0, pitch: -2 },
   { id: "sleep-calm", label: "Đêm khuya dễ ngủ", rate: 0.9, pitch: -4 },
-  {
-    id: "epic-male",
-    label: "Tiên hiệp hào sảng",
-    rate: 1.05,
-    pitch: -4,
-    voiceId: "vi-VN-NamMinhNeural",
-  },
-  { id: "fast-clear", label: "Nghe nhanh rõ chữ", rate: 1.35, pitch: 0 },
+  { id: "epic-male", label: "Tiên hiệp hào sảng", rate: 1.05, pitch: -4, voiceId: "vi-VN-NamMinhNeural" },
+  { id: "fast-clear", label: "Nghe nhanh rõ chữ", rate: 1.3, pitch: 0 },
 ];
 
 function formatCountdown(totalSeconds: number): string {
@@ -385,7 +379,7 @@ export function FullPlayerSheet() {
         <div className="mb-5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-semibold uppercase tracking-wide">
-              Giọng đọc Neural ({VIETNAMESE_NEURAL_VOICES.length})
+              Giọng đọc tiếng Việt
             </label>
             <div className="flex gap-1">
               {(
@@ -441,6 +435,8 @@ export function FullPlayerSheet() {
                       void updateSettings({
                         voiceId: voice.id,
                         provider: "edge-tts",
+                        rate: voice.recommendedRate,
+                        pitch: voice.recommendedPitch,
                       });
                     }}
                     className="min-w-0 flex-1 text-left"

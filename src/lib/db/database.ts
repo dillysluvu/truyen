@@ -3,6 +3,8 @@ import { SEED_CHAPTERS, SEED_NOVELS } from "@/data/seedNovels";
 import {
   DEFAULT_READER_SETTINGS,
   DEFAULT_TTS_SETTINGS,
+  DEFAULT_VOICE_ID,
+  isSupportedVoiceId,
   type BackupPayload,
   type Bookmark,
   type Chapter,
@@ -202,13 +204,20 @@ export async function getSettings(): Promise<ReaderSettings> {
     return initial;
   }
 
+  const mergedTts = {
+    ...DEFAULT_TTS_SETTINGS,
+    ...(saved.tts ?? {}),
+  };
+  // Migrate removed non-Vietnamese voices back to the default Vietnamese voice
+  if (!isSupportedVoiceId(mergedTts.voiceId)) {
+    mergedTts.voiceId = DEFAULT_VOICE_ID;
+    mergedTts.provider = "edge-tts";
+  }
+
   return {
     ...DEFAULT_READER_SETTINGS,
     ...saved,
-    tts: {
-      ...DEFAULT_TTS_SETTINGS,
-      ...(saved.tts ?? {}),
-    },
+    tts: mergedTts,
   };
 }
 

@@ -117,7 +117,7 @@ export const DEFAULT_TTS_SETTINGS: TTSSettings = {
   provider: "edge-tts",
   voiceId: "vi-VN-HoaiMyNeural",
   rate: 1.0,
-  pitch: 0,
+  pitch: -2,
   autoAdvanceChapter: true,
   autoScroll: true,
   keepAwake: true,
@@ -218,73 +218,41 @@ export interface TTSVoiceOption {
   provider: TTSProviderId;
   badge?: string;
   description: string;
+  /** Thông số đã tinh chỉnh riêng cho giọng này khi đọc truyện chữ */
+  recommendedRate: number;
+  recommendedPitch: number;
 }
 
 export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
   {
     id: "vi-VN-HoaiMyNeural",
-    name: "Hoài My (Nữ - Truyền cảm)",
+    name: "Hoài My (Nữ)",
     gender: "female",
     locale: "vi-VN",
     provider: "edge-tts",
-    badge: "Thuần Việt",
-    description: "Giọng nữ miền Bắc tự nhiên, chuẩn dấu tiếng Việt, hợp tiên hiệp & huyền huyễn",
+    badge: "Tiếng Việt",
+    description: "Giọng nữ miền Bắc, rõ dấu, ấm và truyền cảm; hợp tiên hiệp, ngôn tình, đô thị",
+    recommendedRate: 1.0,
+    recommendedPitch: -2,
   },
   {
     id: "vi-VN-NamMinhNeural",
-    name: "Nam Minh (Nam - Trầm ấm)",
+    name: "Nam Minh (Nam)",
     gender: "male",
     locale: "vi-VN",
     provider: "edge-tts",
-    badge: "Thuần Việt",
-    description: "Giọng nam trầm ổn, rõ chữ, hợp kiếm hiệp, tiên hiệp & kỳ ảo",
-  },
-  {
-    id: "en-US-AvaMultilingualNeural",
-    name: "Ava HD (Nữ - Kể chuyện)",
-    gender: "female",
-    locale: "multilingual",
-    provider: "edge-tts",
-    badge: "Đa ngữ HD",
-    description: "Giọng nữ biểu cảm, ấm áp kiểu sách nói, đọc tiếng Việt mượt mà",
-  },
-  {
-    id: "en-US-EmmaMultilingualNeural",
-    name: "Emma HD (Nữ - Trong trẻo)",
-    gender: "female",
-    locale: "multilingual",
-    provider: "edge-tts",
-    badge: "Đa ngữ HD",
-    description: "Giọng nữ sáng rõ, nhẹ nhàng, phù hợp truyện đô thị & đời thường",
-  },
-  {
-    id: "en-US-AndrewMultilingualNeural",
-    name: "Andrew HD (Nam - Ấm áp)",
-    gender: "male",
-    locale: "multilingual",
-    provider: "edge-tts",
-    badge: "Đa ngữ HD",
-    description: "Giọng nam điềm đạm, ấm giọng, nghe ban đêm rất êm tai",
-  },
-  {
-    id: "en-US-BrianMultilingualNeural",
-    name: "Brian HD (Nam - Kể chuyện)",
-    gender: "male",
-    locale: "multilingual",
-    provider: "edge-tts",
-    badge: "Đa ngữ HD",
-    description: "Giọng kể chuyện gần gũi, nhịp đều, giữ rõ chữ khi tăng tốc độ",
-  },
-  {
-    id: "en-AU-WilliamMultilingualNeural",
-    name: "William HD (Nam - Điềm tĩnh)",
-    gender: "male",
-    locale: "multilingual",
-    provider: "edge-tts",
-    badge: "Đa ngữ HD",
-    description: "Giọng trung trầm thanh thoát, hợp nghe nhanh lướt chương 1.25x–1.5x",
+    badge: "Tiếng Việt",
+    description: "Giọng nam trầm ổn, rành mạch; hợp kiếm hiệp, huyền huyễn, kỳ ảo",
+    recommendedRate: 1.05,
+    recommendedPitch: -4,
   },
 ];
+
+export const DEFAULT_VOICE_ID = VIETNAMESE_NEURAL_VOICES[0].id;
+
+export function isSupportedVoiceId(id: string | undefined): boolean {
+  return !!id && VIETNAMESE_NEURAL_VOICES.some((v) => v.id === id);
+}
 
 export interface TTSSettings {
   provider: TTSProviderId;
