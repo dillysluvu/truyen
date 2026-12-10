@@ -117,9 +117,9 @@ export type NarrationStyleId = "natural" | "wuxia" | "bedtime" | "dramatic";
 
 export const DEFAULT_TTS_SETTINGS: TTSSettings = {
   provider: "edge-tts",
-  voiceId: "vi-VN-HoaiMyNeural",
-  rate: 1.08,
-  pitch: -4,
+  voiceId: "tiktok-huong",
+  rate: 1.05,
+  pitch: 0,
   narrationStyle: "natural",
   autoAdvanceChapter: true,
   autoScroll: true,
@@ -224,8 +224,12 @@ export interface TTSVoiceOption {
   /** Thông số đã tinh chỉnh riêng cho giọng này khi đọc truyện chữ */
   recommendedRate: number;
   recommendedPitch: number;
-  /** "edge" = Microsoft Edge Neural (MP3); "gemini" = Gemini TTS (WAV, tốc độ chỉnh phía trình phát) */
-  engine: "edge" | "gemini";
+  /** "edge" = Microsoft Edge Neural (MP3, chỉnh tốc độ/cao độ phía server); "tiktok" = Native VN Neural (MP3, tốc độ phía trình phát); "gemini" = Gemini Studio TTS (WAV, tốc độ phía trình phát) */
+  engine: "edge" | "tiktok" | "gemini";
+  /** Exact TikTok neural voice ID when engine === "tiktok" */
+  tiktokVoice?: string;
+  /** Exact Microsoft Edge Neural voice ShortName when engine === "edge" */
+  edgeVoice?: string;
   /** Exact Google Extended Voice Library ID when engine === "gemini" */
   geminiVoice?: string;
   /** Baseline Vietnamese audiobook speech_metadata.style prompt */
@@ -234,25 +238,38 @@ export interface TTSVoiceOption {
 
 export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
   {
-    id: "vi-VN-HoaiMyNeural",
-    name: "Nữ Bắc · Tải nhanh",
+    id: "tiktok-huong",
+    name: "Nữ Bắc · Trầm Ấm",
     gender: "female",
     locale: "vi-VN",
     provider: "edge-tts",
-    badge: "Tải nhanh",
-    description: "Giọng nữ sáng rõ, phản hồi tức thì dưới 1 giây, miễn phí không giới hạn",
-    recommendedRate: 1.08,
-    recommendedPitch: -4,
+    badge: "Khuyên dùng",
+    description: "Giọng nữ Bắc trầm ấm, kể chuyện tự nhiên như sách nói, miễn phí không giới hạn",
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "tiktok",
+    tiktokVoice: "vi_female_huong",
+  },
+  {
+    id: "edge-emma",
+    name: "Nữ · Tải Nhanh",
+    gender: "female",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Mượt nhanh",
+    description: "Giọng nữ mượt rõ, hỗ trợ chỉnh tốc độ & cao độ trực tiếp, miễn phí",
+    recommendedRate: 1.1,
+    recommendedPitch: 0,
     engine: "edge",
+    edgeVoice: "en-US-EmmaMultilingualNeural",
   },
   {
     id: "pro-nu-bac-sang",
-    name: "Nữ Bắc · Tự nhiên",
+    name: "Nữ Bắc · Tự Nhiên AI",
     gender: "female",
     locale: "vi-VN",
     provider: "edge-tts",
-    badge: "Chuẩn truyện",
-    description: "Giọng nữ Hà Nội sáng rõ, kể chuyện tự nhiên liền mạch như người đọc",
+    description: "Giọng nữ Hà Nội phòng thu AI, biểu cảm hội thoại liền mạch như người đọc",
     recommendedRate: 1.1,
     recommendedPitch: 0,
     engine: "gemini",
@@ -261,38 +278,36 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
       "warm clear northern Vietnamese female audiobook narrator, poised fluent storytelling at steady natural pace, crisp brief comma beats keeping long clauses connected, clean gentle downward sentence endings, subtle conversational lift on dialogue, smooth Sino-Vietnamese phrasing, clean studio audio with soft inaudible breaths, never theatrical or news-anchor stiff",
   },
   {
-    id: "pro-nu-bac-am",
-    name: "Nữ Bắc · Ấm áp",
-    gender: "female",
-    locale: "vi-VN",
-    provider: "edge-tts",
-    description: "Giọng nữ trung trầm ấm áp, gần gũi, nghe lâu và nghe đêm không mỏi tai",
-    recommendedRate: 1.08,
-    recommendedPitch: 0,
-    engine: "gemini",
-    geminiVoice: "vi-vn-advisor-4",
-    defaultStyle:
-      "warm mellow mid-low northern Vietnamese female audiobook narrator, smooth comforting storytelling cadence, crisp brief comma pauses and clear ~0.7s sentence breaks, subtle natural warmth on character dialogue while keeping narration calm and poised, smooth Sino-Vietnamese pronunciation, fatigue-free studio tone, not dramatic",
-  },
-  {
-    id: "vi-VN-NamMinhNeural",
-    name: "Nam · Tải nhanh",
+    id: "tiktok-bv560",
+    name: "Nam Nam · Truyền Cảm",
     gender: "male",
     locale: "vi-VN",
     provider: "edge-tts",
-    badge: "Tải nhanh",
-    description: "Giọng nam trầm ổn, phản hồi tức thì dưới 1 giây, miễn phí không giới hạn",
-    recommendedRate: 1.1,
-    recommendedPitch: -4,
-    engine: "edge",
+    description: "Giọng nam miền Nam ấm áp, truyền cảm, hợp nghe chuyện dài tập",
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "tiktok",
+    tiktokVoice: "BV560_streaming",
+  },
+  {
+    id: "tiktok-bv075",
+    name: "Nam Bắc · Trầm Rõ",
+    gender: "male",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    description: "Giọng nam miền Bắc trầm rõ, dứt khoát cho tiên hiệp và kiếm hiệp",
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "tiktok",
+    tiktokVoice: "BV075_streaming",
   },
   {
     id: "pro-nam-bac-am",
-    name: "Nam Bắc · Truyền cảm",
+    name: "Nam Bắc · Tự Nhiên AI",
     gender: "male",
     locale: "vi-VN",
     provider: "edge-tts",
-    description: "Giọng nam ấm, rõ chữ, kể chuyện mượt mà cho tiên hiệp và kiếm hiệp",
+    description: "Giọng nam Bắc phòng thu AI, rõ chữ, kể chuyện mượt mà cho tiên hiệp và kiếm hiệp",
     recommendedRate: 1.1,
     recommendedPitch: 0,
     engine: "gemini",
@@ -302,24 +317,34 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
   },
 ];
 
-export const DEFAULT_VOICE_ID = "vi-VN-HoaiMyNeural";
+export const DEFAULT_VOICE_ID = "tiktok-huong";
 
 export const LEGACY_VOICE_MAP: Record<string, string> = {
-  // Pruned distant/redundant voices mapped to closest acoustic match
-  "pro-nu-bac-em": "pro-nu-bac-am",
-  "pro-nam-bac-diem": "pro-nam-bac-am",
-  "pro-nam-bac-nhe": "pro-nam-bac-am",
+  // Legacy Edge vi-VN & raw upstream voice IDs mapped to curated roster
+  "vi-VN-HoaiMyNeural": "tiktok-huong",
+  "vi-VN-NamMinhNeural": "tiktok-bv075",
+  "vi_female_huong": "tiktok-huong",
+  "en-US-EmmaMultilingualNeural": "edge-emma",
+  "en-US-BrianMultilingualNeural": "tiktok-bv075",
+  "BV560_streaming": "tiktok-bv560",
+  "BV075_streaming": "tiktok-bv075",
+  "BV074_streaming": "tiktok-huong",
+  // Pruned / redundant voices mapped to closest ear-verified acoustic match
+  "pro-nu-bac-am": "tiktok-huong",
+  "pro-nu-bac-em": "tiktok-huong",
+  "pro-nam-bac-diem": "tiktok-bv560",
+  "pro-nam-bac-nhe": "tiktok-bv560",
   // Older Gemini voice IDs
-  "gemini-vi-vn-csagent-3": "pro-nu-bac-am",
-  "gemini-vi-vn-advisor-4": "pro-nu-bac-am",
+  "gemini-vi-vn-csagent-3": "tiktok-huong",
+  "gemini-vi-vn-advisor-4": "tiktok-huong",
   "gemini-vi-vn-advisor-6": "pro-nu-bac-sang",
   "gemini-vi-vn-assistant-8": "pro-nu-bac-sang",
   "gemini-vi-vn-advisor-2": "pro-nam-bac-am",
   "gemini-vi-vn-assistant-5": "pro-nam-bac-am",
   "gemini-vi-vn-training-2": "pro-nam-bac-am",
   "gemini-vi-vn-tutor-7": "pro-nam-bac-am",
-  "gemini-Kore": "pro-nu-bac-am",
-  "gemini-Aoede": "pro-nu-bac-am",
+  "gemini-Kore": "tiktok-huong",
+  "gemini-Aoede": "tiktok-huong",
   "gemini-Leda": "pro-nu-bac-sang",
   "gemini-Charon": "pro-nam-bac-am",
   "gemini-Orus": "pro-nam-bac-am",

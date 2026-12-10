@@ -97,8 +97,12 @@ function normalizeParagraph(rawParagraph: string): string {
 export function normalizeVietnameseForTTS(raw: string): string {
   if (!raw) return "";
 
-  const normalizedNewlines = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const paragraphs = normalizedNewlines
+  // Strip non-whitespace ASCII control chars that are invalid in XML 1.0 / SSML
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
+  const paragraphs = cleaned
     .split(/\n+/)
     .map((p) => normalizeParagraph(p))
     .filter((p) => p.length > 0);
@@ -111,4 +115,130 @@ export function normalizeVietnameseForTTS(raw: string): string {
   return paragraphs
     .map((p) => (/[.!?…":]$/.test(p) ? p : `${p}.`))
     .join("\n\n");
+}
+
+/**
+ * Escapes ONLY &, <, > for XML 1.0 text nodes inside Edge SSML <prosody>.
+ * Raw double quotes (") are valid in XML element text and intentionally preserved
+ * so dialogue inflections read cleanly without &quot; pre-quote audio glitches.
+ */
+export function escapeEdgeSsmlText(text: string): string {
+  return text
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function escapeXmlAttribute(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+/**
+ * Builds clean Microsoft Edge SSML with volume="+0%", proper XML escaping of &, <, >,
+ * preserved raw dialogue quotes, and no <lang> tag (which Edge rejects with close 1007).
+ */
+export function buildEdgeSsml(params: {
+  text: string;
+  voice: string;
+  rateProsody: string;
+  pitchProsody: string;
+}): string {
+  const { text, voice, rateProsody, pitchProsody } = params;
+  const localeMatch = /\b[a-z]{2,}-[A-Z]{2}\b/.exec(voice);
+  const voiceLocale = localeMatch ? localeMatch[0] : "en-US";
+  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="${voiceLocale}"><voice name="${escapeXmlAttribute(
+    voice
+  )}"><prosody pitch="${escapeXmlAttribute(
+    pitchProsody
+  )}" rate="${escapeXmlAttribute(rateProsody)}" volume="+0%">${escapeEdgeSsmlText(
+    text
+  )}</prosody></voice></speak>`;
+}
+
+/**
+ * Finds the largest UTF-16 prefix length of `str` whose UTF-8 encoding fits within `maxBytes`,
+ * without ever splitting a UTF-16 surrogate pair.
+ */
+function maxUtf8PrefixLength(str: string, maxBytes: number): number {
+  if (Buffer.byteLength(str, "utf8") <= maxBytes) return str.length;
+  let low = 0;
+  let high = str.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate = str.slice(0, mid);
+    if (Buffer.byteLength(candidate, "utf8") <= maxBytes) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  // Avoid cutting right between a high surrogate and its low surrogate
+  if (low > 0 && low < str.length) {
+    const code = str.charCodeAt(low - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      low -= 1;
+    }
+  }
+  return Math.max(1, low);
+}
+
+/**
+ * Splits Vietnamese text strictly by UTF-8 byte length (e.g. <= 270 bytes for TikTok's
+ * 300-byte upstream limit) at natural sentence/clause/whitespace boundaries.
+ */
+export function splitChunksByUtf8Bytes(text: string, maxBytes: number): string[] {
+  const collapsed = text.replace(/\n+/g, " ").replace(/[ \t]+/g, " ").trim();
+  if (!collapsed) return [];
+  if (Buffer.byteLength(collapsed, "utf8") <= maxBytes) return [collapsed];
+
+  const chunks: string[] = [];
+  let remaining = collapsed;
+
+  while (remaining.length > 0) {
+    if (Buffer.byteLength(remaining, "utf8") <= maxBytes) {
+      chunks.push(remaining);
+      break;
+    }
+
+    const limitLen = maxUtf8PrefixLength(remaining, maxBytes);
+    const window = remaining.slice(0, limitLen);
+    const minBreak = Math.floor(limitLen * 0.35);
+    let splitAt = -1;
+
+    // 1. Prefer sentence boundary (. ! ? …) followed by space
+    const sentenceMatch = /.*[.!?…][”"»)'’\]]*\s+/.exec(window);
+    if (sentenceMatch && sentenceMatch[0].trim().length >= minBreak) {
+      splitAt = sentenceMatch[0].length;
+    }
+
+    // 2. Next prefer clause punctuation (; : , — – -) followed by space
+    if (splitAt <= 0) {
+      const clauseMatch = /.*[;:,—–-]\s+/.exec(window);
+      if (clauseMatch && clauseMatch[0].trim().length >= minBreak) {
+        splitAt = clauseMatch[0].length;
+      }
+    }
+
+    // 3. Next prefer whitespace boundary (including right after limitLen if next char is space)
+    if (splitAt <= 0) {
+      if (remaining[limitLen] === " ") {
+        splitAt = limitLen;
+      } else {
+        const lastSpace = window.lastIndexOf(" ");
+        splitAt = lastSpace > 0 ? lastSpace + 1 : limitLen;
+      }
+    }
+
+    const head = remaining.slice(0, splitAt).trim();
+    if (head) chunks.push(head);
+    remaining = remaining.slice(splitAt).trim();
+  }
+
+  return chunks;
 }

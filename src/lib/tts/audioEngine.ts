@@ -24,7 +24,7 @@ const EDGE_PREFETCH_AHEAD_COUNT = 2;
 const GEMINI_PREFETCH_AHEAD_COUNT = 1;
 const BLOB_LRU_MAX_ENTRIES = 20;
 const PREVIEW_CACHE_MAX_ENTRIES = 8;
-const PERSISTENT_CACHE_NAME = "truyen-am-tts-v1";
+const PERSISTENT_CACHE_NAME = "truyen-am-tts-v2";
 const PERSISTENT_CACHE_MAX_ENTRIES = 60;
 
 /**
@@ -45,10 +45,19 @@ function hashCacheString(input: string): string {
     .padStart(8, "0")}-${input.length}`;
 }
 
-function isGeminiVoiceId(voiceId: string): boolean {
+function getVoiceEngine(voiceId: string): "edge" | "tiktok" | "gemini" {
   return (
-    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine === "gemini"
+    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine ?? "tiktok"
   );
+}
+
+function isGeminiVoiceId(voiceId: string): boolean {
+  return getVoiceEngine(voiceId) === "gemini";
+}
+
+function isClientSideRateVoiceId(voiceId: string): boolean {
+  const engine = getVoiceEngine(voiceId);
+  return engine === "gemini" || engine === "tiktok";
 }
 
 export interface MediaSessionMetadataInput {
@@ -70,6 +79,7 @@ export interface MediaSessionHandlers {
 interface CachedAudioEntry {
   url: string;
   fellBackFromPro: boolean;
+  serverFallback: string | null;
   clientSideRate: boolean;
 }
 
@@ -80,6 +90,7 @@ export interface PreparedAudio extends CachedAudioEntry {
 interface PrefetchEntry {
   url: string;
   fellBackFromPro: boolean;
+  serverFallback: string | null;
   clientSideRate: boolean;
   promise: Promise<CachedAudioEntry>;
   controller: AbortController;
@@ -102,6 +113,7 @@ export class AudioEngine {
   private activeObjectUrl: string | null = null;
   private activeCacheKey: string | null = null;
   private activeFellBackFromPro = false;
+  private activeServerFallback: string | null = null;
   private activeClientSideRate: boolean | null = null;
   private currentAbort: AbortController | null = null;
   private previewAbort: AbortController | null = null;
@@ -196,7 +208,7 @@ export class AudioEngine {
     const useClientRate =
       forceClientSideRate !== undefined
         ? forceClientSideRate
-        : (this.activeClientSideRate ?? isGeminiVoiceId(voiceId));
+        : (this.activeClientSideRate ?? isClientSideRateVoiceId(voiceId));
     const effective = useClientRate ? Math.max(0.5, Math.min(2.5, rate)) : 1;
     try {
       audio.defaultPlaybackRate = effective;
@@ -260,10 +272,13 @@ export class AudioEngine {
   }
 
   private buildCacheKey(sentence: TTSSentence, settings: TTSSettings): string {
-    const isGemini = isGeminiVoiceId(settings.voiceId);
-    const tuning = isGemini
-      ? `gem|${settings.narrationStyle ?? "natural"}`
-      : `${settings.rate.toFixed(2)}|${settings.pitch}`;
+    const engine = getVoiceEngine(settings.voiceId);
+    const tuning =
+      engine === "gemini"
+        ? `gem|${settings.narrationStyle ?? "natural"}`
+        : engine === "tiktok"
+          ? "tiktok"
+          : `${settings.rate.toFixed(2)}|${settings.pitch}`;
     return `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.globalIndex}|${sentence.text}`;
   }
 
@@ -271,12 +286,15 @@ export class AudioEngine {
     sentence: TTSSentence,
     settings: TTSSettings
   ): string {
-    const isGemini = isGeminiVoiceId(settings.voiceId);
-    const tuning = isGemini
-      ? `gem|${settings.narrationStyle ?? "natural"}`
-      : `${settings.rate.toFixed(2)}|${settings.pitch}`;
+    const engine = getVoiceEngine(settings.voiceId);
+    const tuning =
+      engine === "gemini"
+        ? `gem|${settings.narrationStyle ?? "natural"}`
+        : engine === "tiktok"
+          ? "tiktok"
+          : `${settings.rate.toFixed(2)}|${settings.pitch}`;
     const raw = `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.text}`;
-    return `/__tts_cache__/v1/${hashCacheString(raw)}`;
+    return `/__tts_cache__/v2/${hashCacheString(raw)}`;
   }
 
   private async openPersistentCache(): Promise<Cache | null> {
@@ -308,14 +326,16 @@ export class AudioEngine {
       const blob = await res.blob();
       if (blob.size === 0) return null;
       const fellBackFromPro = res.headers.get("X-TTS-Fell-Back-Pro") === "1";
+      const serverFallback = res.headers.get("X-TTS-Server-Fallback") || null;
       const clientSideRateHeader = res.headers.get("X-TTS-Client-Rate");
       const clientSideRate =
         clientSideRateHeader !== null
           ? clientSideRateHeader === "1"
-          : isGeminiVoiceId(settings.voiceId);
+          : isClientSideRateVoiceId(settings.voiceId);
       return {
         url: URL.createObjectURL(blob),
         fellBackFromPro,
+        serverFallback,
         clientSideRate,
       };
     } catch {
@@ -327,7 +347,11 @@ export class AudioEngine {
     sentence: TTSSentence,
     settings: TTSSettings,
     blob: Blob,
-    meta: { fellBackFromPro: boolean; clientSideRate: boolean }
+    meta: {
+      fellBackFromPro: boolean;
+      serverFallback: string | null;
+      clientSideRate: boolean;
+    }
   ): Promise<void> {
     if (blob.size === 0) return;
     try {
@@ -338,6 +362,7 @@ export class AudioEngine {
         headers: {
           "Content-Type": blob.type || "audio/mpeg",
           "X-TTS-Fell-Back-Pro": meta.fellBackFromPro ? "1" : "0",
+          "X-TTS-Server-Fallback": meta.serverFallback ?? "",
           "X-TTS-Client-Rate": meta.clientSideRate ? "1" : "0",
         },
       });
@@ -378,14 +403,19 @@ export class AudioEngine {
     const useEdge =
       settings.provider === "web-speech" || settings.provider === "edge-tts";
     let fellBackFromPro = false;
-    let clientSideRate = isGeminiVoiceId(settings.voiceId);
+    let serverFallback: string | null = null;
+    let responseEngine = "";
+    let clientSideRate = isClientSideRateVoiceId(settings.voiceId);
     const blob = useEdge
       ? await edgeTTSAdapter.synthesizeToBlob(sentence.text, settings, signal, {
           geminiApiKey: this.geminiApiKey,
           onResponseHeaders: (headers) => {
             const engine = (headers.get("x-tts-engine") ?? "").toLowerCase();
             const fallback = headers.get("x-tts-fallback");
-            fellBackFromPro = Boolean(fallback) && isGeminiVoiceId(settings.voiceId);
+            responseEngine = engine;
+            serverFallback = fallback ? fallback.trim() : null;
+            fellBackFromPro =
+              Boolean(serverFallback) && isGeminiVoiceId(settings.voiceId);
             if (engine === "edge" || engine === "azure") {
               clientSideRate = false;
             } else if (
@@ -403,15 +433,21 @@ export class AudioEngine {
           signal
         );
 
-    // 2. Persist audio blob asynchronously to Cache API for instant replay
-    if (!signal.aborted) {
+    // 2. Persist real neural audio blobs to Cache API (never persist emergency gtranslate)
+    if (!signal.aborted && responseEngine !== "gtranslate") {
       void this.writePersistentCache(sentence, settings, blob, {
         fellBackFromPro,
+        serverFallback,
         clientSideRate,
       });
     }
 
-    return { url: URL.createObjectURL(blob), fellBackFromPro, clientSideRate };
+    return {
+      url: URL.createObjectURL(blob),
+      fellBackFromPro,
+      serverFallback,
+      clientSideRate,
+    };
   }
 
   private getCachedBlob(key: string): CachedAudioEntry | undefined {
@@ -515,7 +551,8 @@ export class AudioEngine {
     const entry: PrefetchEntry = {
       url: "",
       fellBackFromPro: false,
-      clientSideRate: isGeminiVoiceId(settings.voiceId),
+      serverFallback: null,
+      clientSideRate: isClientSideRateVoiceId(settings.voiceId),
       controller,
       promise: this.fetchSentenceObjectUrl(
         sentence,
@@ -533,6 +570,7 @@ export class AudioEngine {
         }
         entry.url = res.url;
         entry.fellBackFromPro = res.fellBackFromPro;
+        entry.serverFallback = res.serverFallback;
         entry.clientSideRate = res.clientSideRate;
         this.putCachedBlob(key, res);
         return res;
@@ -579,7 +617,8 @@ export class AudioEngine {
       const entry: PrefetchEntry = {
         url: "",
         fellBackFromPro: false,
-        clientSideRate: isGeminiVoiceId(settings.voiceId),
+        serverFallback: null,
+        clientSideRate: isClientSideRateVoiceId(settings.voiceId),
         controller,
         promise: this.fetchSentenceObjectUrl(
           sentence,
@@ -597,6 +636,7 @@ export class AudioEngine {
           }
           entry.url = res.url;
           entry.fellBackFromPro = res.fellBackFromPro;
+          entry.serverFallback = res.serverFallback;
           entry.clientSideRate = res.clientSideRate;
           this.putCachedBlob(key, res);
           return res;
@@ -740,6 +780,7 @@ export class AudioEngine {
     onEnded: () => void;
     onFallbackActivated: (notice: string) => void;
     onProFallback?: (fellBack: boolean) => void;
+    onServerFallback?: (fallback: string | null) => void;
     onError: (message: string) => void;
   }): Promise<void> {
     const {
@@ -752,6 +793,7 @@ export class AudioEngine {
       onEnded,
       onFallbackActivated,
       onProFallback,
+      onServerFallback,
       onError,
     } = params;
 
@@ -792,9 +834,11 @@ export class AudioEngine {
 
     try {
       onProFallback?.(prepared.fellBackFromPro);
+      onServerFallback?.(prepared.serverFallback);
       this.revokePreviousUrl(prepared.url);
       this.activeCacheKey = prepared.key;
       this.activeFellBackFromPro = prepared.fellBackFromPro;
+      this.activeServerFallback = prepared.serverFallback;
       this.activeClientSideRate = prepared.clientSideRate;
 
       audio.onended = () => {
@@ -859,15 +903,18 @@ export class AudioEngine {
     const controller = new AbortController();
     this.previewAbort = controller;
 
-    const isGemini = isGeminiVoiceId(settings.voiceId);
-    const cacheKey = isGemini
-      ? `${settings.voiceId}|${settings.narrationStyle ?? "natural"}|${sampleText}`
-      : `${settings.voiceId}|${settings.rate.toFixed(2)}|${settings.pitch}|${sampleText}`;
+    const voiceEngine = getVoiceEngine(settings.voiceId);
+    const cacheKey =
+      voiceEngine === "gemini"
+        ? `${settings.voiceId}|${settings.narrationStyle ?? "natural"}|${sampleText}`
+        : voiceEngine === "tiktok"
+          ? `${settings.voiceId}|tiktok|${sampleText}`
+          : `${settings.voiceId}|${settings.rate.toFixed(2)}|${settings.pitch}|${sampleText}`;
 
     try {
       let cached = this.previewCache.get(cacheKey);
       if (!cached) {
-        let clientSideRate = isGemini;
+        let clientSideRate = isClientSideRateVoiceId(settings.voiceId);
         const blob = await edgeTTSAdapter.synthesizeToBlob(
           sampleText,
           settings,
@@ -989,6 +1036,7 @@ export class AudioEngine {
     onEnded: () => void;
     onFallbackActivated: (notice: string) => void;
     onProFallback?: (fellBack: boolean) => void;
+    onServerFallback?: (fallback: string | null) => void;
     onError: (message: string) => void;
   }): Promise<void> {
     const {
@@ -999,6 +1047,7 @@ export class AudioEngine {
       onEnded,
       onFallbackActivated,
       onProFallback,
+      onServerFallback,
       onError,
     } = params;
 
@@ -1044,6 +1093,7 @@ export class AudioEngine {
 
       try {
         onProFallback?.(this.activeFellBackFromPro);
+        onServerFallback?.(this.activeServerFallback);
         this.applyPlaybackRate(settings.voiceId, settings.rate);
         await audio.play();
         if (resumeController.signal.aborted) return;
@@ -1121,9 +1171,11 @@ export class AudioEngine {
 
       const objectUrl = fetched.url;
       onProFallback?.(fetched.fellBackFromPro);
+      onServerFallback?.(fetched.serverFallback);
       this.revokePreviousUrl(objectUrl);
       this.activeCacheKey = key;
       this.activeFellBackFromPro = fetched.fellBackFromPro;
+      this.activeServerFallback = fetched.serverFallback;
       this.activeClientSideRate = fetched.clientSideRate;
 
       audio.onended = () => {

@@ -24,22 +24,22 @@ const READING_STYLE_PRESETS: ReadingStylePreset[] = [
     id: "natural",
     label: "Tự nhiên",
     subtitle: "Nhịp đọc chuẩn ~245 từ/phút",
-    rate: 1.1,
-    pitch: -2,
+    rate: 1.05,
+    pitch: 0,
   },
   {
     id: "wuxia",
     label: "Tiên hiệp · Hào sảng",
     subtitle: "Khí thế, dứt khoát",
     rate: 1.1,
-    pitch: -4,
+    pitch: -2,
   },
   {
     id: "bedtime",
     label: "Đêm khuya dễ ngủ",
     subtitle: "Êm dịu, chậm rãi",
-    rate: 1.0,
-    pitch: -4,
+    rate: 0.95,
+    pitch: -2,
   },
   {
     id: "dramatic",
@@ -68,6 +68,7 @@ export function AudioSettingsPanel() {
     sleepTimer,
     isActive,
     isSwitchingVoice,
+    serverFallback,
     updateSettings,
     prewarmVoiceForCurrentChunk,
     setSleepTimerDuration,
@@ -76,22 +77,27 @@ export function AudioSettingsPanel() {
     previewVoice,
   } = useTTS();
 
-  // Speculatively pre-warm unlimited fast Edge voices for the short current slice
-  // as soon as the voice panel opens while active, making switching 0ms instant.
+  // Speculatively pre-warm top unlimited voices (Edge/TikTok, max 2) for the short
+  // current slice as soon as the voice panel opens while active, without ever burning Gemini quota.
   useEffect(() => {
     if (!isActive) return;
-    for (const voice of VIETNAMESE_NEURAL_VOICES) {
-      if (voice.engine !== "gemini" && voice.id !== settings.voiceId) {
-        prewarmVoiceForCurrentChunk(voice.id);
-      }
+    const candidates = VIETNAMESE_NEURAL_VOICES.filter(
+      (voice) => voice.engine !== "gemini" && voice.id !== settings.voiceId
+    );
+    const prioritized = [
+      ...candidates.filter((v) => v.engine === "edge"),
+      ...candidates.filter((v) => v.engine !== "edge"),
+    ].slice(0, 2);
+    for (const voice of prioritized) {
+      prewarmVoiceForCurrentChunk(voice.id);
     }
   }, [isActive, settings.voiceId, prewarmVoiceForCurrentChunk]);
 
   const selectedVoice =
     VIETNAMESE_NEURAL_VOICES.find((v) => v.id === settings.voiceId) ??
     VIETNAMESE_NEURAL_VOICES[0];
-  const isGeminiSelected = selectedVoice.engine === "gemini";
-  const pitchSupported = selectedVoice.engine !== "gemini";
+  const isEdgeSelected = selectedVoice.engine === "edge";
+  const pitchSupported = isEdgeSelected;
 
   const [customMinutes, setCustomMinutes] = useState("20");
   const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
@@ -101,8 +107,17 @@ export function AudioSettingsPanel() {
 
   const handlePreview = async (voiceId: string) => {
     setPreviewingVoiceId(voiceId);
+    const targetVoice = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+    const rate =
+      voiceId === settings.voiceId
+        ? settings.rate
+        : (targetVoice?.recommendedRate ?? settings.rate);
+    const pitch =
+      voiceId === settings.voiceId
+        ? settings.pitch
+        : (targetVoice?.recommendedPitch ?? 0);
     try {
-      await previewVoice(voiceId, settings.rate, settings.pitch);
+      await previewVoice(voiceId, rate, pitch);
     } finally {
       setPreviewingVoiceId(null);
     }
@@ -214,6 +229,19 @@ export function AudioSettingsPanel() {
                         <Loader2 className="h-2.5 w-2.5 animate-spin" />
                         Đang chuyển…
                       </span>
+                    ) : selected && serverFallback ? (
+                      <span
+                        title={
+                          serverFallback === "gtranslate-tts"
+                            ? "Các máy chủ giọng chính tạm bận, đang dùng giọng dự phòng khẩn"
+                            : "Giọng chính tạm bận/hết lượt, đang dùng giọng neural dự phòng cùng giới tính"
+                        }
+                        className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400"
+                      >
+                        {serverFallback === "gtranslate-tts"
+                          ? "Dự phòng khẩn"
+                          : "Dự phòng"}
+                      </span>
                     ) : (
                       voice.badge && (
                         <span
@@ -263,10 +291,10 @@ export function AudioSettingsPanel() {
         </label>
         <div className="grid grid-cols-2 gap-1.5">
           {READING_STYLE_PRESETS.map((preset) => {
-            const active = isGeminiSelected
-              ? activeStyle === preset.id
-              : Math.abs(settings.rate - preset.rate) < 0.01 &&
-                settings.pitch === preset.pitch;
+            const active = isEdgeSelected
+              ? Math.abs(settings.rate - preset.rate) < 0.01 &&
+                settings.pitch === preset.pitch
+              : activeStyle === preset.id;
             return (
               <button
                 key={preset.id}
@@ -293,9 +321,9 @@ export function AudioSettingsPanel() {
                   className="mt-0.5 text-[10px] font-normal"
                   style={{ color: "var(--reader-muted, #9CA3AF)" }}
                 >
-                  {isGeminiSelected
-                    ? preset.subtitle
-                    : `${preset.rate}x · ${preset.pitch >= 0 ? `+${preset.pitch}` : preset.pitch}Hz`}
+                  {isEdgeSelected
+                    ? `${preset.rate}x · ${preset.pitch >= 0 ? `+${preset.pitch}` : preset.pitch}Hz`
+                    : `${preset.rate}x · ${preset.subtitle}`}
                 </div>
               </button>
             );

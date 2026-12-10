@@ -49,6 +49,7 @@ export interface TTSContextValue {
   isActive: boolean;
   isFallbackMode: boolean;
   isProFallback: boolean;
+  serverFallback: string | null;
   fallbackNotice: string | null;
   error: string | null;
   activeNovel: Novel | null;
@@ -85,10 +86,21 @@ export interface TTSContextValue {
   previewVoice: (voiceId: string, rate?: number, pitch?: number) => Promise<void>;
 }
 
-function isGeminiVoice(voiceId: string): boolean {
+type VoiceEngineProfile = "edge" | "tiktok" | "gemini";
+
+function getVoiceEngine(voiceId: string): VoiceEngineProfile {
   return (
-    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine === "gemini"
+    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine ?? "tiktok"
   );
+}
+
+function isGeminiVoice(voiceId: string): boolean {
+  return getVoiceEngine(voiceId) === "gemini";
+}
+
+function isClientSideRateVoice(voiceId: string): boolean {
+  const engine = getVoiceEngine(voiceId);
+  return engine === "gemini" || engine === "tiktok";
 }
 
 function buildChunksForChapter(chapter: Chapter, voiceId: string): TTSSentence[] {
@@ -97,9 +109,16 @@ function buildChunksForChapter(chapter: Chapter, voiceId: string): TTSSentence[]
     chapter.paragraphs
   );
   const base = splitVietnameseSentences(cleanParagraphs);
-  return isGeminiVoice(voiceId)
-    ? groupSentencesForProTTS(base, 780, 200)
-    : groupSentencesForTTS(base, 260, 160);
+  const engine = getVoiceEngine(voiceId);
+  if (engine === "gemini") {
+    return groupSentencesForProTTS(base, 780, 200);
+  }
+  if (engine === "tiktok") {
+    // Keep each chunk <= ~185 VN chars (~250 UTF-8 bytes) so it fits cleanly
+    // inside TikTok's 300 UTF-8 byte single-request limit with zero sub-splits.
+    return groupSentencesForTTS(base, 185, 140);
+  }
+  return groupSentencesForTTS(base, 260, 160);
 }
 
 function findChunkIndexForParagraph(
@@ -157,6 +176,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const [isActive, setIsActive] = useState(false);
   const [isFallbackMode, setIsFallbackMode] = useState(false);
   const [isProFallback, setIsProFallback] = useState(false);
+  const [serverFallback, setServerFallback] = useState<string | null>(null);
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -182,8 +202,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const isActiveRef = useRef(false);
   const isFallbackRef = useRef(false);
   const settingsLoadedRef = useRef(false);
-  const chunkedForGeminiRef = useRef<boolean>(
-    isGeminiVoice(DEFAULT_TTS_SETTINGS.voiceId)
+  const chunkProfileRef = useRef<VoiceEngineProfile>(
+    getVoiceEngine(DEFAULT_TTS_SETTINGS.voiceId)
   );
   const switchTokenRef = useRef(0);
   const switchAbortRef = useRef<AbortController | null>(null);
@@ -301,6 +321,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     setIsPlaying(false);
     setIsLoading(false);
     setIsActive(false);
+    setIsProFallback(false);
+    setServerFallback(null);
     setExpanded(false);
     setSleepTimer(createInitialSleepTimer());
   }, [cancelPendingVoiceSwitch]);
@@ -349,7 +371,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           ? chapter
           : { ...chapter, paragraphs: cleanParagraphs };
       const nextSentences = buildChunksForChapter(cleanChapter, effectiveVoiceId);
-      chunkedForGeminiRef.current = isGeminiVoice(effectiveVoiceId);
+      chunkProfileRef.current = getVoiceEngine(effectiveVoiceId);
       setActiveNovel(novel);
       setActiveChapter(cleanChapter);
       setSentences(nextSentences);
@@ -468,6 +490,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         },
         onProFallback: (fellBack) => {
           setIsProFallback(fellBack);
+        },
+        onServerFallback: (fallbackTag) => {
+          setServerFallback(fallbackTag);
         },
         onError: (msg) => {
           setError(msg);
@@ -624,10 +649,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     (targetSettings: TTSSettings) => {
       const prevPara =
         sentencesRef.current[sentenceIndexRef.current]?.paragraphIndex ?? 0;
-      const isGeminiTarget = isGeminiVoice(targetSettings.voiceId);
+      const targetEngine = getVoiceEngine(targetSettings.voiceId);
       const needsRechunk = Boolean(
-        activeChapterRef.current &&
-          chunkedForGeminiRef.current !== isGeminiTarget
+        activeChapterRef.current && chunkProfileRef.current !== targetEngine
       );
 
       const baseChunks =
@@ -656,7 +680,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         targetSentence: targetChunks[targetIdx],
         needsRechunk,
         didSplit,
-        isGeminiTarget,
+        targetEngine,
       };
     },
     []
@@ -672,13 +696,15 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       settingsRef.current = merged;
       setSettings(merged);
 
-      const isGeminiAfter = isGeminiVoice(merged.voiceId);
+      const engineAfter = getVoiceEngine(merged.voiceId);
+      const usesClientRateAfter = isClientSideRateVoice(merged.voiceId);
       const synthesisChanged =
         (partial.provider !== undefined && partial.provider !== prev.provider) ||
         (partial.voiceId !== undefined && partial.voiceId !== prev.voiceId) ||
-        (partial.narrationStyle !== undefined &&
+        (engineAfter === "gemini" &&
+          partial.narrationStyle !== undefined &&
           partial.narrationStyle !== prev.narrationStyle) ||
-        (!isGeminiAfter &&
+        (!usesClientRateAfter &&
           ((partial.rate !== undefined && partial.rate !== prev.rate) ||
             (partial.pitch !== undefined && partial.pitch !== prev.pitch)));
 
@@ -694,6 +720,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         setIsFallbackMode(false);
         isFallbackRef.current = false;
         setFallbackNotice(null);
+        setIsProFallback(false);
+        setServerFallback(null);
       }
 
       // Persist settings without blocking voice pre-fetch
@@ -702,16 +730,20 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (!synthesisChanged) {
-        if (isGeminiAfter && partial.rate !== undefined && partial.rate !== prev.rate) {
-          // Gemini adjusts playbackRate client-side on <audio>: instant 0ms update with no refetch
-          audioEngine.applyPlaybackRate(merged.voiceId, merged.rate);
+        if (
+          usesClientRateAfter &&
+          partial.rate !== undefined &&
+          partial.rate !== prev.rate
+        ) {
+          // TikTok & Gemini adjust playbackRate client-side on <audio> (preservesPitch=true): instant 0ms update
+          audioEngine.applyPlaybackRate(merged.voiceId, merged.rate, true);
         }
         await persistPromise;
         return;
       }
 
       const needsRechunk = Boolean(
-        activeChapterRef.current && chunkedForGeminiRef.current !== isGeminiAfter
+        activeChapterRef.current && chunkProfileRef.current !== engineAfter
       );
 
       // Butter-smooth voice/style switching while playing:
@@ -770,7 +802,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           }
 
           if (needsRechunk || didSplit) {
-            chunkedForGeminiRef.current = isGeminiAfter;
+            chunkProfileRef.current = engineAfter;
             sentencesRef.current = targetChunks;
             sentenceIndexRef.current = targetIdx;
             setSentences(targetChunks);
@@ -810,6 +842,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
             onProFallback: (fellBack) => {
               setIsProFallback(fellBack);
             },
+            onServerFallback: (fallbackTag) => {
+              setServerFallback(fallbackTag);
+            },
             onError: (msg) => {
               setError(msg);
               setIsLoading(false);
@@ -830,7 +865,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           }
           setIsSwitchingVoice(false);
           if (needsRechunk || didSplit) {
-            chunkedForGeminiRef.current = isGeminiAfter;
+            chunkProfileRef.current = engineAfter;
             sentencesRef.current = targetChunks;
             sentenceIndexRef.current = targetIdx;
             setSentences(targetChunks);
@@ -861,7 +896,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           merged.voiceId
         );
         const mappedIdx = findChunkIndexForParagraph(rechunked, prevPara);
-        chunkedForGeminiRef.current = isGeminiAfter;
+        chunkProfileRef.current = engineAfter;
         sentencesRef.current = rechunked;
         sentenceIndexRef.current = mappedIdx;
         setSentences(rechunked);
@@ -964,6 +999,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       isActive,
       isFallbackMode,
       isProFallback,
+      serverFallback,
       fallbackNotice,
       error,
       activeNovel,
@@ -999,6 +1035,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       isActive,
       isFallbackMode,
       isProFallback,
+      serverFallback,
       fallbackNotice,
       error,
       activeNovel,

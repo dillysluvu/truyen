@@ -45,6 +45,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
     isLoading,
     isSwitchingVoice,
     isFallbackMode,
+    serverFallback,
     activeNovel,
     activeChapter,
     currentParagraphIndex,
@@ -110,6 +111,17 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
         ) : isFallbackMode ? (
           <span className="shrink-0 rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-400">
             Dự phòng
+          </span>
+        ) : serverFallback ? (
+          <span
+            title={
+              serverFallback === "gtranslate-tts"
+                ? "Đang dùng giọng dự phòng khẩn"
+                : "Đang dùng giọng neural dự phòng cùng giới tính"
+            }
+            className="shrink-0 rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-400"
+          >
+            {serverFallback === "gtranslate-tts" ? "Khẩn" : "Dự phòng"}
           </span>
         ) : (
           <Volume2
