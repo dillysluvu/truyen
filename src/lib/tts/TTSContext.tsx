@@ -25,6 +25,7 @@ import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import {
   groupSentencesForProTTS,
   groupSentencesForTTS,
+  splitSwitchHeadChunk,
   splitVietnameseSentences,
 } from "./sentenceSplitter";
 import {
@@ -66,6 +67,7 @@ export interface TTSContextValue {
     onRequestChapterChange?: ChapterChangeRequester
   ) => void;
   prewarmChapter: (chapter: Chapter) => void;
+  prewarmVoiceForCurrentChunk: (voiceId: string) => void;
   playFromParagraph: (paragraphIndex?: number) => Promise<void>;
   togglePlay: () => Promise<void>;
   pause: () => void;
@@ -618,6 +620,48 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     jumpToParagraph,
   ]);
 
+  const resolveVoiceSwitchTarget = useCallback(
+    (targetSettings: TTSSettings) => {
+      const prevPara =
+        sentencesRef.current[sentenceIndexRef.current]?.paragraphIndex ?? 0;
+      const isGeminiTarget = isGeminiVoice(targetSettings.voiceId);
+      const needsRechunk = Boolean(
+        activeChapterRef.current &&
+          chunkedForGeminiRef.current !== isGeminiTarget
+      );
+
+      const baseChunks =
+        needsRechunk && activeChapterRef.current
+          ? buildChunksForChapter(
+              activeChapterRef.current,
+              targetSettings.voiceId
+            )
+          : sentencesRef.current;
+      const baseIdx = needsRechunk
+        ? findChunkIndexForParagraph(baseChunks, prevPara)
+        : sentenceIndexRef.current;
+
+      // Fast-switch short chunking: split >160c target chunk into a <=150c opening
+      // head + tail so the new voice starts after 1 tiny request (~0.5-1.2s) while
+      // the remainder prefetches immediately on playback start.
+      const {
+        chunks: targetChunks,
+        headIndex: targetIdx,
+        didSplit,
+      } = splitSwitchHeadChunk(baseChunks, baseIdx, 150, 160);
+
+      return {
+        targetChunks,
+        targetIdx,
+        targetSentence: targetChunks[targetIdx],
+        needsRechunk,
+        didSplit,
+        isGeminiTarget,
+      };
+    },
+    []
+  );
+
   const updateSettings = useCallback(
     async (partial: Partial<TTSSettings>) => {
       const prev = settingsRef.current;
@@ -666,16 +710,13 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Abort stale background prefetches for the old voice without stopping active playback
-      audioEngine.clearPendingPrefetches();
-
       const needsRechunk = Boolean(
         activeChapterRef.current && chunkedForGeminiRef.current !== isGeminiAfter
       );
 
       // Butter-smooth voice/style switching while playing:
-      // Keep the current voice playing uninterrupted while pre-fetching the new voice in background,
-      // then hand off with a gentle ~150ms fade!
+      // Keep the current voice playing uninterrupted while pre-fetching a short <=150c
+      // opening slice of the new voice in background, then hand off with a ~100ms fade!
       if (
         isPlayingRef.current &&
         !isFallbackRef.current &&
@@ -690,14 +731,20 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         switchAbortRef.current = controller;
         setIsSwitchingVoice(true);
 
-        const targetChunks =
-          needsRechunk && activeChapterRef.current
-            ? buildChunksForChapter(activeChapterRef.current, merged.voiceId)
-            : sentencesRef.current;
-        const targetIdx = needsRechunk
-          ? findChunkIndexForParagraph(targetChunks, prevPara)
-          : sentenceIndexRef.current;
-        const targetSentence = targetChunks[targetIdx];
+        const {
+          targetChunks,
+          targetIdx,
+          targetSentence,
+          didSplit,
+        } = resolveVoiceSwitchTarget(merged);
+
+        // Abort stale background prefetches for the old voice while keeping any
+        // matching in-flight speculative pre-warm for the newly selected voice alive!
+        audioEngine.clearPendingPrefetches(
+          targetSentence
+            ? { sentence: targetSentence, settings: merged }
+            : undefined
+        );
 
         if (!targetSentence) {
           if (switchAbortRef.current === controller) {
@@ -722,7 +769,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
-          if (needsRechunk) {
+          if (needsRechunk || didSplit) {
             chunkedForGeminiRef.current = isGeminiAfter;
             sentencesRef.current = targetChunks;
             sentenceIndexRef.current = targetIdx;
@@ -739,7 +786,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
             settings: merged,
             prepared,
             signal: controller.signal,
-            fadeOutMs: 150,
+            fadeOutMs: 100,
             onPlaying: () => {
               if (token === switchTokenRef.current) {
                 setIsSwitchingVoice(false);
@@ -782,7 +829,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
             switchAbortRef.current = null;
           }
           setIsSwitchingVoice(false);
-          if (needsRechunk) {
+          if (needsRechunk || didSplit) {
             chunkedForGeminiRef.current = isGeminiAfter;
             sentencesRef.current = targetChunks;
             sentenceIndexRef.current = targetIdx;
@@ -804,6 +851,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      // Abort stale background prefetches for the old voice
+      audioEngine.clearPendingPrefetches();
+
       // Not currently playing (or in offline/web-speech fallback): re-chunk immediately if needed
       if (needsRechunk && activeChapterRef.current) {
         const rechunked = buildChunksForChapter(
@@ -824,7 +874,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         await playSentenceAtIndex(sentenceIndexRef.current);
       }
     },
-    [playSentenceAtIndex]
+    [playSentenceAtIndex, resolveVoiceSwitchTarget]
   );
 
   const setSleepTimerDuration = useCallback((minutes: number) => {
@@ -858,6 +908,32 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
     void audioEngine.prewarmSentence(firstChunk, currentSettings);
   }, []);
+
+  const prewarmVoiceForCurrentChunk = useCallback(
+    (voiceId: string) => {
+      if (!isActiveRef.current) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (sentencesRef.current.length === 0) return;
+
+      const voiceSpec = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+      // ONLY pre-warm unlimited non-Gemini voices; never burn Gemini 10 RPD quota
+      if (!voiceSpec || voiceSpec.engine === "gemini") return;
+      if (voiceSpec.id === settingsRef.current.voiceId) return;
+
+      const targetSettings: TTSSettings = {
+        ...settingsRef.current,
+        voiceId: voiceSpec.id,
+        provider: "edge-tts",
+        rate: voiceSpec.recommendedRate,
+        pitch: voiceSpec.recommendedPitch,
+      };
+      const { targetSentence } = resolveVoiceSwitchTarget(targetSettings);
+      if (!targetSentence) return;
+
+      void audioEngine.prewarmSentence(targetSentence, targetSettings);
+    },
+    [resolveVoiceSwitchTarget]
+  );
 
   const previewVoice = useCallback(
     async (voiceId: string, rate?: number, pitch?: number) => {
@@ -899,6 +975,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       isExpanded,
       loadChapterForTTS,
       prewarmChapter,
+      prewarmVoiceForCurrentChunk,
       playFromParagraph,
       togglePlay,
       pause,
@@ -933,6 +1010,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       isExpanded,
       loadChapterForTTS,
       prewarmChapter,
+      prewarmVoiceForCurrentChunk,
       playFromParagraph,
       togglePlay,
       pause,

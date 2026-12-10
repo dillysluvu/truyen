@@ -615,9 +615,21 @@ export class AudioEngine {
   /**
    * Aborts only in-flight upcoming prefetches while preserving blobLruCache
    * and the currently playing audio (for seamless voice switching & A/B toggling).
+   * Optionally keeps one matching in-flight entry alive (e.g. a pre-warmed target
+   * voice the user just clicked) so prepareSentence joins it with zero wasted work.
    */
-  clearPendingPrefetches(): void {
-    for (const [, entry] of this.prefetchCache) {
+  clearPendingPrefetches(preserve?: {
+    sentence: TTSSentence;
+    settings: TTSSettings;
+  }): void {
+    const preserveKey = preserve
+      ? this.buildCacheKey(preserve.sentence, preserve.settings)
+      : null;
+
+    for (const [key, entry] of this.prefetchCache) {
+      if (preserveKey && key === preserveKey) {
+        continue;
+      }
       try {
         entry.controller.abort();
       } catch {
@@ -630,8 +642,8 @@ export class AudioEngine {
           // ignore
         }
       }
+      this.prefetchCache.delete(key);
     }
-    this.prefetchCache.clear();
   }
 
   clearPrefetchCache(): void {
@@ -735,7 +747,7 @@ export class AudioEngine {
       settings,
       prepared,
       signal,
-      fadeOutMs = 150,
+      fadeOutMs = 100,
       onPlaying,
       onEnded,
       onFallbackActivated,
@@ -808,7 +820,7 @@ export class AudioEngine {
       if (controller.signal.aborted) return;
       this.applyPlaybackRate(settings.voiceId, settings.rate, prepared.clientSideRate);
       if (wasAudible && fadeOutMs > 0) {
-        void this.fadeVolume(audio, 0.15, this.targetVolumeFactor, 80, controller.signal);
+        void this.fadeVolume(audio, 0.15, this.targetVolumeFactor, 60, controller.signal);
       } else {
         this.setVolumeFactor(this.targetVolumeFactor);
       }

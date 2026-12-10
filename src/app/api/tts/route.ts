@@ -24,9 +24,14 @@ const MAX_TEXT_LENGTH = 2000;
 const CACHE_MAX_ENTRIES = 160;
 const EDGE_FIRST_BYTE_TIMEOUT_MS = 3200;
 const EDGE_TOTAL_TIMEOUT_MS = 9000;
-const EDGE_TIKTOK_HEDGE_DELAY_MS = 1400;
+const EDGE_TIKTOK_HEDGE_DELAY_MS = 650;
+const TIKTOK_CHUNK_TIMEOUT_MS = 3500;
+const TIKTOK_GTX_HEDGE_DELAY_MS = 2500;
+const GTX_CHUNK_TIMEOUT_MS = 4000;
 const EDGE_FAILURE_COOLDOWN_MS = 60 * 1000;
 const GEMINI_429_COOLDOWN_MS = 5 * 60 * 1000;
+const GEMINI_LITE_TIMEOUT_MS = 15000;
+const GEMINI_FLASH_TIMEOUT_MS = 4500;
 
 interface CachedPrimaryAudio {
   buffer: Buffer;
@@ -388,7 +393,7 @@ async function synthesizeTikTokChunk(
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort();
   externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), TIKTOK_CHUNK_TIMEOUT_MS);
   try {
     const res = await fetch(
       "https://tiktok-tts.weilnet.workers.dev/api/generation",
@@ -428,23 +433,12 @@ async function synthesizeTikTokTTS(
     throw new Error("TikTok TTS returned empty audio");
   }
 
-  // Synthesize up to 4 short chunks concurrently (preserving order) for 1-RTT latency
-  const buffers =
-    chunks.length <= 4
-      ? await Promise.all(
-          chunks.map((chunk) =>
-            synthesizeTikTokChunk(chunk, voice, externalSignal)
-          )
-        )
-      : await (async () => {
-          const ordered: Buffer[] = [];
-          for (const chunk of chunks) {
-            ordered.push(
-              await synthesizeTikTokChunk(chunk, voice, externalSignal)
-            );
-          }
-          return ordered;
-        })();
+  // Synthesize all short sub-chunks concurrently (preserving order) for 1-RTT latency
+  const buffers = await Promise.all(
+    chunks.map((chunk) =>
+      synthesizeTikTokChunk(chunk, voice, externalSignal)
+    )
+  );
 
   const combined = Buffer.concat(buffers);
   if (combined.length === 0) {
@@ -453,38 +447,54 @@ async function synthesizeTikTokTTS(
   return combined;
 }
 
-async function synthesizeGoogleTranslateTTS(text: string): Promise<Buffer> {
-  const chunks = splitShortChunks(text, 180);
-  const buffers: Buffer[] = [];
-
-  for (const chunk of chunks) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=gtx&tl=vi&q=${encodeURIComponent(
-        chunk
-      )}`;
-      const res = await fetch(url, {
-        method: "GET",
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        },
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        throw new Error(`Google Translate TTS HTTP ${res.status}`);
-      }
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length === 0) {
-        throw new Error("Google Translate TTS empty audio");
-      }
-      buffers.push(buf);
-    } finally {
-      clearTimeout(timer);
-    }
+async function synthesizeGoogleTranslateChunk(
+  chunk: string,
+  externalSignal?: AbortSignal
+): Promise<Buffer> {
+  if (externalSignal?.aborted) {
+    throw new Error("Google Translate TTS aborted");
   }
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), GTX_CHUNK_TIMEOUT_MS);
+  try {
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=gtx&tl=vi&q=${encodeURIComponent(
+      chunk
+    )}`;
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Google Translate TTS HTTP ${res.status}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      throw new Error("Google Translate TTS empty audio");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
 
+async function synthesizeGoogleTranslateTTS(
+  text: string,
+  externalSignal?: AbortSignal
+): Promise<Buffer> {
+  const chunks = splitShortChunks(text, 180);
+  if (chunks.length === 0) {
+    throw new Error("Google Translate TTS empty audio");
+  }
+  const buffers = await Promise.all(
+    chunks.map((chunk) => synthesizeGoogleTranslateChunk(chunk, externalSignal))
+  );
   return Buffer.concat(buffers);
 }
 
@@ -526,6 +536,122 @@ function setFallbackCacheEntry(
   });
 }
 
+/**
+ * Races TikTok TTS against fast Google Translate gtx (~288ms):
+ * TikTok starts at t=0 with strict 3.5s per-chunk timeout; if TikTok stalls
+ * past 2.5s or fails early, Google Translate gtx starts immediately in parallel
+ * so tail latency never stretches to 4-6s.
+ */
+async function synthesizeTikTokWithGtxHedge(
+  text: string,
+  gender: "female" | "male",
+  fallbackKey: string,
+  externalSignal?: AbortSignal
+): Promise<EdgeChainResult> {
+  if (externalSignal?.aborted) {
+    throw new Error("Fallback TTS aborted");
+  }
+
+  const cachedFallback = getFreshFallbackCache(fallbackKey);
+  if (cachedFallback) {
+    return cachedFallback;
+  }
+
+  const tiktokController = new AbortController();
+  const gtxController = new AbortController();
+  let delayTimer: ReturnType<typeof setTimeout> | null = null;
+  let triggerGtxNow: (() => void) | null = null;
+
+  const clearDelayTimer = () => {
+    if (delayTimer) {
+      clearTimeout(delayTimer);
+      delayTimer = null;
+    }
+  };
+
+  const onExternalAbort = () => {
+    clearDelayTimer();
+    tiktokController.abort();
+    gtxController.abort();
+  };
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+
+  const tiktokPromise: Promise<EdgeChainResult> = synthesizeTikTokTTS(
+    text,
+    gender,
+    tiktokController.signal
+  ).then(
+    (tiktokBuf) => {
+      setFallbackCacheEntry(fallbackKey, tiktokBuf, "tiktok", "tiktok-tts");
+      return {
+        buffer: tiktokBuf,
+        engine: "tiktok" as const,
+        fallbackHeader: "tiktok-tts",
+      };
+    },
+    (err) => {
+      triggerGtxNow?.();
+      throw err;
+    }
+  );
+
+  const gtxStaggeredPromise: Promise<EdgeChainResult> = new Promise<void>(
+    (resolve, reject) => {
+      const onAbort = () => reject(new Error("Google Translate leg aborted"));
+      if (gtxController.signal.aborted) {
+        onAbort();
+        return;
+      }
+      gtxController.signal.addEventListener("abort", onAbort, { once: true });
+      triggerGtxNow = () => {
+        clearDelayTimer();
+        gtxController.signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      delayTimer = setTimeout(() => {
+        delayTimer = null;
+        gtxController.signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, TIKTOK_GTX_HEDGE_DELAY_MS);
+    }
+  ).then(async () => {
+    if (gtxController.signal.aborted) {
+      throw new Error("Google Translate leg aborted");
+    }
+    const gtxBuf = await synthesizeGoogleTranslateTTS(
+      text,
+      gtxController.signal
+    );
+    setFallbackCacheEntry(fallbackKey, gtxBuf, "gtranslate", "gtranslate-tts");
+    return {
+      buffer: gtxBuf,
+      engine: "gtranslate" as const,
+      fallbackHeader: "gtranslate-tts",
+    };
+  });
+
+  tiktokPromise.catch(() => {});
+  gtxStaggeredPromise.catch(() => {});
+
+  try {
+    const winner = await Promise.any([tiktokPromise, gtxStaggeredPromise]);
+    clearDelayTimer();
+    if (winner.engine === "tiktok") {
+      gtxController.abort();
+    } else {
+      tiktokController.abort();
+    }
+    return winner;
+  } catch (err) {
+    clearDelayTimer();
+    tiktokController.abort();
+    gtxController.abort();
+    throw err;
+  } finally {
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
 async function synthesizeEdgeStaggeredWithTikTok(
   text: string,
   voice: string,
@@ -536,10 +662,10 @@ async function synthesizeEdgeStaggeredWithTikTok(
   fallbackKey: string
 ): Promise<EdgeChainResult> {
   const edgeController = new AbortController();
-  const tiktokController = new AbortController();
+  const fallbackController = new AbortController();
   let edgeAbortedByWinner = false;
   let delayTimer: ReturnType<typeof setTimeout> | null = null;
-  let triggerTikTokNow: (() => void) | null = null;
+  let triggerFallbackNow: (() => void) | null = null;
 
   const clearDelayTimer = () => {
     if (delayTimer) {
@@ -566,66 +692,57 @@ async function synthesizeEdgeStaggeredWithTikTok(
       if (!edgeAbortedByWinner) {
         edgeCooldownUntil = Date.now() + EDGE_FAILURE_COOLDOWN_MS;
       }
-      // If Edge fails before 1400ms, wake the TikTok leg immediately
-      triggerTikTokNow?.();
+      // If Edge fails before 650ms, wake the TikTok+gtx fallback race immediately
+      triggerFallbackNow?.();
       throw err;
     }
   );
 
-  // Staggered TikTok leg: starts after 1400ms (or immediately if Edge already failed)
-  const tiktokStaggeredPromise: Promise<EdgeChainResult> = new Promise<void>(
+  // Staggered fallback leg: starts after 650ms (or immediately if Edge already failed)
+  const fallbackStaggeredPromise: Promise<EdgeChainResult> = new Promise<void>(
     (resolve, reject) => {
-      const onAbort = () => reject(new Error("TikTok leg aborted"));
-      if (tiktokController.signal.aborted) {
+      const onAbort = () => reject(new Error("Fallback leg aborted"));
+      if (fallbackController.signal.aborted) {
         onAbort();
         return;
       }
-      tiktokController.signal.addEventListener("abort", onAbort, {
+      fallbackController.signal.addEventListener("abort", onAbort, {
         once: true,
       });
-      triggerTikTokNow = () => {
+      triggerFallbackNow = () => {
         clearDelayTimer();
-        tiktokController.signal.removeEventListener("abort", onAbort);
+        fallbackController.signal.removeEventListener("abort", onAbort);
         resolve();
       };
       delayTimer = setTimeout(() => {
         delayTimer = null;
-        tiktokController.signal.removeEventListener("abort", onAbort);
+        fallbackController.signal.removeEventListener("abort", onAbort);
         resolve();
       }, EDGE_TIKTOK_HEDGE_DELAY_MS);
     }
   ).then(async () => {
-    if (tiktokController.signal.aborted) {
-      throw new Error("TikTok leg aborted");
+    if (fallbackController.signal.aborted) {
+      throw new Error("Fallback leg aborted");
     }
-    const cachedFallback = getFreshFallbackCache(fallbackKey);
-    if (cachedFallback && cachedFallback.engine === "tiktok") {
-      return cachedFallback;
-    }
-    const tiktokBuf = await synthesizeTikTokTTS(
+    return await synthesizeTikTokWithGtxHedge(
       text,
       gender,
-      tiktokController.signal
+      fallbackKey,
+      fallbackController.signal
     );
-    setFallbackCacheEntry(fallbackKey, tiktokBuf, "tiktok", "tiktok-tts");
-    return {
-      buffer: tiktokBuf,
-      engine: "tiktok" as const,
-      fallbackHeader: "tiktok-tts",
-    };
   });
 
   // Prevent unhandled rejection from the losing leg after Promise.any settles
   edgePromise.catch(() => {});
-  tiktokStaggeredPromise.catch(() => {});
+  fallbackStaggeredPromise.catch(() => {});
 
   try {
-    const winner = await Promise.any([edgePromise, tiktokStaggeredPromise]);
+    const winner = await Promise.any([edgePromise, fallbackStaggeredPromise]);
     clearDelayTimer();
     if (winner.engine === "edge") {
-      tiktokController.abort();
+      fallbackController.abort();
     } else {
-      // Cleanly close losing Edge WS sockets when TikTok wins first
+      // Cleanly close losing Edge WS sockets when TikTok/gtx wins first
       edgeAbortedByWinner = true;
       edgeController.abort();
     }
@@ -633,7 +750,7 @@ async function synthesizeEdgeStaggeredWithTikTok(
   } catch (err) {
     clearDelayTimer();
     edgeController.abort();
-    tiktokController.abort();
+    fallbackController.abort();
     throw err;
   }
 }
@@ -659,13 +776,13 @@ async function synthesizeFastEdgeChain(
       return { buffer: azureBuf, engine: "azure" };
     }
   } catch {
-    // Fall through to Staggered Edge + TikTok race
+    // Fall through to Staggered Edge + TikTok/gtx race
   }
 
   const fallbackKey = `${gender}|${text}`;
 
-  // Tier 1 + Staggered Tier 2: Start 3-way Edge WS at t=0; if not resolved in 1400ms,
-  // launch TikTok in parallel and resolve with whichever succeeds first.
+  // Tier 1 + Staggered Tier 2/3: Start 3-way Edge WS at t=0; if not resolved in 650ms,
+  // launch TikTok (hedged with Google Translate gtx at 2500ms) in parallel.
   const now = Date.now();
   if (now >= edgeCooldownUntil) {
     try {
@@ -679,24 +796,14 @@ async function synthesizeFastEdgeChain(
         fallbackKey
       );
     } catch {
-      // Both Edge and TikTok failed -> fall through to Google Translate gtx
+      // Edge, TikTok, and hedged gtx failed -> final emergency gtx attempt
     }
   } else {
-    // Edge cooldown active (60s): check short-TTL fallback cache then TikTok directly
-    const fallbackHit = getFreshFallbackCache(fallbackKey);
-    if (fallbackHit) {
-      return fallbackHit;
-    }
+    // Edge cooldown active (60s): check short-TTL fallback cache then TikTok+gtx race directly
     try {
-      const tiktokBuf = await synthesizeTikTokTTS(text, gender);
-      setFallbackCacheEntry(fallbackKey, tiktokBuf, "tiktok", "tiktok-tts");
-      return {
-        buffer: tiktokBuf,
-        engine: "tiktok",
-        fallbackHeader: "tiktok-tts",
-      };
+      return await synthesizeTikTokWithGtxHedge(text, gender, fallbackKey);
     } catch {
-      // Fall through to emergency Google Translate gtx
+      // Fall through to final emergency Google Translate gtx
     }
   }
 
@@ -772,10 +879,11 @@ async function synthesizeGeminiRequest(
   voiceName: string,
   combinedStyle: string,
   apiKey: string,
-  includeSampleRate: boolean
+  includeSampleRate: boolean,
+  timeoutMs: number
 ): Promise<Buffer> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const responseFormat = includeSampleRate
       ? { type: "audio", sample_rate: 16000 }
@@ -874,7 +982,8 @@ async function synthesizeGeminiOnce(
   text: string,
   voiceSpec: TTSVoiceOption,
   styleId: NarrationStyleId,
-  apiKey: string
+  apiKey: string,
+  timeoutMs: number
 ): Promise<Buffer> {
   const voiceName =
     voiceSpec.geminiVoice ?? voiceSpec.id.replace(/^gemini-/, "");
@@ -887,7 +996,8 @@ async function synthesizeGeminiOnce(
       voiceName,
       combinedStyle,
       apiKey,
-      true
+      true,
+      timeoutMs
     );
   } catch (err) {
     // If endpoint rejects sample_rate parameter with 400, retry once with default sample rate
@@ -901,7 +1011,8 @@ async function synthesizeGeminiOnce(
         voiceName,
         combinedStyle,
         apiKey,
-        false
+        false,
+        timeoutMs
       );
     }
     throw err;
@@ -940,13 +1051,19 @@ async function synthesizeGemini(
       continue;
     }
 
+    const timeoutMs =
+      model === "gemini-3.8-flash-tts"
+        ? GEMINI_FLASH_TIMEOUT_MS
+        : GEMINI_LITE_TIMEOUT_MS;
+
     try {
       const buffer = await synthesizeGeminiOnce(
         model,
         text,
         voiceSpec,
         styleId,
-        apiKey
+        apiKey,
+        timeoutMs
       );
       const entry = { buffer, model };
       if (geminiCache.size >= GEMINI_CACHE_MAX_ENTRIES) {
@@ -958,7 +1075,15 @@ async function synthesizeGemini(
     } catch (err) {
       lastError = err;
       if (err instanceof GeminiQuotaError) {
-        geminiCooldownUntil.set(cooldownKey, Date.now() + GEMINI_429_COOLDOWN_MS);
+        const cooldownExpiry = Date.now() + GEMINI_429_COOLDOWN_MS;
+        geminiCooldownUntil.set(cooldownKey, cooldownExpiry);
+        // When fallback flash-tts also 429s, set cooldown on BOTH models so subsequent
+        // requests skip Gemini in 0ms and jump straight to the fast Edge/TikTok/gtx chain.
+        if (model === "gemini-3.8-flash-tts") {
+          for (const m of GEMINI_TTS_MODELS) {
+            geminiCooldownUntil.set(`${m}|${keyHash}`, cooldownExpiry);
+          }
+        }
       }
     }
   }

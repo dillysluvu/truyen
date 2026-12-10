@@ -210,3 +210,107 @@ export function groupSentencesForProTTS(
     sentenceIndex: 0,
   }));
 }
+
+export interface SwitchHeadSplitResult {
+  chunks: TTSSentence[];
+  headIndex: number;
+  didSplit: boolean;
+}
+
+/**
+ * Splits a long target chunk (> splitThreshold chars) into a fast-start opening
+ * head (<= maxHeadChars at first clean sentence/clause boundary) + tail inserted
+ * immediately after it, cleanly re-indexing `globalIndex` and `sentenceIndex`.
+ * Used on mid-chapter voice switches so the new voice kicks in after 1 tiny request.
+ */
+export function splitSwitchHeadChunk(
+  chunks: TTSSentence[],
+  targetIndex: number,
+  maxHeadChars = 150,
+  splitThreshold = 160
+): SwitchHeadSplitResult {
+  if (targetIndex < 0 || targetIndex >= chunks.length) {
+    return { chunks, headIndex: targetIndex, didSplit: false };
+  }
+  const target = chunks[targetIndex];
+  if (!target || target.text.length <= splitThreshold) {
+    return { chunks, headIndex: targetIndex, didSplit: false };
+  }
+
+  const text = target.text;
+  const protectedText = protectNonBreakingDots(text);
+  const protectedWindow = protectedText.slice(0, maxHeadChars + 1);
+  let splitAt = -1;
+
+  // 1. Prefer the first natural sentence boundary within [35..maxHeadChars]
+  const sentenceEndRe = /[.!?…]+[”"»)'’\]]*(?:\s+|$)/g;
+  let match: RegExpExecArray | null;
+  while ((match = sentenceEndRe.exec(protectedWindow)) !== null) {
+    const endPos = match.index + match[0].length;
+    if (endPos >= 35 && endPos <= maxHeadChars) {
+      splitAt = endPos;
+      break;
+    }
+  }
+
+  // 2. Next prefer a paragraph newline boundary within [35..maxHeadChars]
+  if (splitAt <= 0) {
+    const nlIdx = protectedWindow.indexOf("\n");
+    if (nlIdx >= 35 && nlIdx <= maxHeadChars) {
+      splitAt = nlIdx + 1;
+    }
+  }
+
+  // 3. Next prefer a natural clause boundary (; : , — – -) within maxHeadChars
+  if (splitAt <= 0) {
+    const clauseMatch = /.*[;:,—–-]\s+/.exec(protectedWindow);
+    if (clauseMatch && clauseMatch[0].trim().length >= 45) {
+      splitAt = clauseMatch[0].length;
+    }
+  }
+
+  // 4. Fallback to last whitespace within maxHeadChars
+  if (splitAt <= 0) {
+    const lastSpace = protectedWindow.lastIndexOf(" ");
+    splitAt = lastSpace >= 35 ? lastSpace + 1 : maxHeadChars;
+  }
+
+  const headText = text.slice(0, splitAt).trim();
+  const tailText = text.slice(splitAt).trim();
+  if (!headText || tailText.length < 12) {
+    return { chunks, headIndex: targetIndex, didSplit: false };
+  }
+
+  const headChunk: TTSSentence = {
+    ...target,
+    text: headText,
+  };
+  const tailChunk: TTSSentence = {
+    ...target,
+    text: tailText,
+  };
+
+  const merged: TTSSentence[] = [
+    ...chunks.slice(0, targetIndex),
+    headChunk,
+    tailChunk,
+    ...chunks.slice(targetIndex + 1),
+  ];
+
+  const sentenceCounters = new Map<number, number>();
+  const reindexed = merged.map((item, idx) => {
+    const sIdx = sentenceCounters.get(item.paragraphIndex) ?? 0;
+    sentenceCounters.set(item.paragraphIndex, sIdx + 1);
+    return {
+      ...item,
+      globalIndex: idx,
+      sentenceIndex: sIdx,
+    };
+  });
+
+  return {
+    chunks: reindexed,
+    headIndex: targetIndex,
+    didSplit: true,
+  };
+}

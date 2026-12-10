@@ -172,6 +172,7 @@ describe("splitVietnameseSentences", () => {
 import {
   groupSentencesForProTTS,
   groupSentencesForTTS,
+  splitSwitchHeadChunk,
 } from "@/lib/tts/sentenceSplitter";
 
 describe("groupSentencesForTTS", () => {
@@ -244,5 +245,49 @@ describe("groupSentencesForProTTS", () => {
     const originalWords = paragraphs.flatMap((p) => extractWords(p));
     const groupedWords = grouped.flatMap((g) => extractWords(g.text));
     expect(groupedWords).toEqual(originalWords);
+  });
+});
+
+describe("splitSwitchHeadChunk", () => {
+  it("leaves chunks <= 160 chars untouched", () => {
+    const chunks = groupSentencesForTTS(
+      splitVietnameseSentences(["Gió đêm thổi nhẹ qua mái hiên."]),
+      260,
+      160
+    );
+    const res = splitSwitchHeadChunk(chunks, 0, 150, 160);
+    expect(res.didSplit).toBe(false);
+    expect(res.chunks).toBe(chunks);
+    expect(res.headIndex).toBe(0);
+  });
+
+  it("splits a long mid-chapter chunk into a <=150-char opening head + tail and cleanly re-indexes globalIndex", () => {
+    const paragraphs = [
+      "Đoạn mở đầu ngắn gọn.",
+      "Tần Mục bước chậm rãi qua cổng thôn Tàn Lão khi màn đêm vừa buông xuống. Ánh trăng bạc trải dài trên con đường đá cũ kỹ dẫn vào Đại Khư mênh mông, gió lạnh từng cơn thổi qua rặng cổ thụ nghe như tiếng thì thầm từ thời viễn cổ.",
+      "Đoạn cuối tiếp theo.",
+    ];
+    const chunks = groupSentencesForTTS(
+      splitVietnameseSentences(paragraphs),
+      260,
+      160
+    );
+    const longIdx = chunks.findIndex((c) => c.text.length > 160);
+    expect(longIdx).toBeGreaterThan(0);
+
+    const res = splitSwitchHeadChunk(chunks, longIdx, 150, 160);
+    expect(res.didSplit).toBe(true);
+    expect(res.headIndex).toBe(longIdx);
+    expect(res.chunks).toHaveLength(chunks.length + 1);
+    expect(res.chunks[longIdx].text.length).toBeLessThanOrEqual(150);
+    expect(res.chunks[longIdx].text.endsWith(".")).toBe(true);
+    expect(res.chunks[longIdx + 1].text.length).toBeGreaterThan(0);
+    expect(res.chunks.map((c) => c.globalIndex)).toEqual(
+      res.chunks.map((_, i) => i)
+    );
+
+    const originalWords = paragraphs.flatMap((p) => extractWords(p));
+    const splitWords = res.chunks.flatMap((c) => extractWords(c.text));
+    expect(splitWords).toEqual(originalWords);
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Loader2, Moon } from "lucide-react";
 import {
   VIETNAMESE_NEURAL_VOICES,
@@ -66,13 +66,26 @@ export function AudioSettingsPanel() {
   const {
     settings,
     sleepTimer,
+    isActive,
     isSwitchingVoice,
     updateSettings,
+    prewarmVoiceForCurrentChunk,
     setSleepTimerDuration,
     setSleepTimerEndOfChapter,
     cancelSleepTimer,
     previewVoice,
   } = useTTS();
+
+  // Speculatively pre-warm unlimited fast Edge voices for the short current slice
+  // as soon as the voice panel opens while active, making switching 0ms instant.
+  useEffect(() => {
+    if (!isActive) return;
+    for (const voice of VIETNAMESE_NEURAL_VOICES) {
+      if (voice.engine !== "gemini" && voice.id !== settings.voiceId) {
+        prewarmVoiceForCurrentChunk(voice.id);
+      }
+    }
+  }, [isActive, settings.voiceId, prewarmVoiceForCurrentChunk]);
 
   const selectedVoice =
     VIETNAMESE_NEURAL_VOICES.find((v) => v.id === settings.voiceId) ??
@@ -167,6 +180,16 @@ export function AudioSettingsPanel() {
               >
                 <button
                   type="button"
+                  onPointerEnter={() => {
+                    if (isActive && !selected && voice.engine !== "gemini") {
+                      prewarmVoiceForCurrentChunk(voice.id);
+                    }
+                  }}
+                  onFocus={() => {
+                    if (isActive && !selected && voice.engine !== "gemini") {
+                      prewarmVoiceForCurrentChunk(voice.id);
+                    }
+                  }}
                   onClick={() => {
                     void updateSettings({
                       voiceId: voice.id,
