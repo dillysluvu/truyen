@@ -105,7 +105,7 @@ export interface ReaderSettings {
   lineHeight: number; // 1.4..2.4
   paragraphSpacing: number; // 0.6..2.2 em
   pageMargin: number; // 12..48 px (mobile/tablet horizontal padding)
-  contentWidth: number; // 640..1040 px (desktop reading column max-width)
+  contentWidth: number; // 680..1280 px (desktop reading column max-width)
   blueLightFilter: number; // 0..40 (% opacity of warm amber overlay)
   sidebarPinned: boolean; // Desktop TOC sidebar pin state
   geminiApiKey?: string; // Optional user-supplied Gemini API key (stored locally)
@@ -117,9 +117,9 @@ export type NarrationStyleId = "natural" | "wuxia" | "bedtime" | "dramatic";
 
 export const DEFAULT_TTS_SETTINGS: TTSSettings = {
   provider: "edge-tts",
-  voiceId: "pro-nu-bac-sang",
-  rate: 1.1,
-  pitch: 0,
+  voiceId: "vi-VN-HoaiMyNeural",
+  rate: 1.08,
+  pitch: -4,
   narrationStyle: "natural",
   autoAdvanceChapter: true,
   autoScroll: true,
@@ -134,7 +134,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   lineHeight: 1.8,
   paragraphSpacing: 1.15,
   pageMargin: 20,
-  contentWidth: 780,
+  contentWidth: 960,
   blueLightFilter: 0,
   sidebarPinned: false,
   geminiApiKey: "",
@@ -234,12 +234,24 @@ export interface TTSVoiceOption {
 
 export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
   {
+    id: "vi-VN-HoaiMyNeural",
+    name: "Nữ Bắc · Tải nhanh",
+    gender: "female",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Tải nhanh",
+    description: "Giọng nữ sáng rõ, phản hồi tức thì dưới 1 giây, miễn phí không giới hạn",
+    recommendedRate: 1.08,
+    recommendedPitch: -4,
+    engine: "edge",
+  },
+  {
     id: "pro-nu-bac-sang",
     name: "Nữ Bắc · Tự nhiên",
     gender: "female",
     locale: "vi-VN",
     provider: "edge-tts",
-    badge: "Khuyên dùng",
+    badge: "Chuẩn truyện",
     description: "Giọng nữ Hà Nội sáng rõ, kể chuyện tự nhiên liền mạch như người đọc",
     recommendedRate: 1.1,
     recommendedPitch: 0,
@@ -254,9 +266,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     gender: "female",
     locale: "vi-VN",
     provider: "edge-tts",
-    badge: "Chuẩn truyện ấm",
-    description: "Giọng nữ trung trầm ấm áp, gần gũi, nghe lâu không mỏi tai",
-    recommendedRate: 1.1,
+    description: "Giọng nữ trung trầm ấm áp, gần gũi, nghe lâu và nghe đêm không mỏi tai",
+    recommendedRate: 1.08,
     recommendedPitch: 0,
     engine: "gemini",
     geminiVoice: "vi-vn-advisor-4",
@@ -264,18 +275,16 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
       "warm mellow mid-low northern Vietnamese female audiobook narrator, smooth comforting storytelling cadence, crisp brief comma pauses and clear ~0.7s sentence breaks, subtle natural warmth on character dialogue while keeping narration calm and poised, smooth Sino-Vietnamese pronunciation, fatigue-free studio tone, not dramatic",
   },
   {
-    id: "pro-nu-bac-em",
-    name: "Nữ Bắc · Êm dịu",
-    gender: "female",
+    id: "vi-VN-NamMinhNeural",
+    name: "Nam · Tải nhanh",
+    gender: "male",
     locale: "vi-VN",
     provider: "edge-tts",
-    description: "Giọng nữ nhẹ nhàng thư thái, hợp truyện tâm lý và nghe trước khi ngủ",
-    recommendedRate: 1.05,
-    recommendedPitch: 0,
-    engine: "gemini",
-    geminiVoice: "vi-vn-csagent-3",
-    defaultStyle:
-      "soft soothing warm northern Vietnamese female audiobook narrator, gentle unhurried late-night storytelling cadence, smooth connected phrasing, soft natural pauses, subtle intimate warmth on dialogue, clean quiet studio sound",
+    badge: "Tải nhanh",
+    description: "Giọng nam trầm ổn, phản hồi tức thì dưới 1 giây, miễn phí không giới hạn",
+    recommendedRate: 1.1,
+    recommendedPitch: -4,
+    engine: "edge",
   },
   {
     id: "pro-nam-bac-am",
@@ -291,75 +300,30 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     defaultStyle:
       "warm resonant northern Vietnamese male audiobook narrator, steady poised storytelling flow for wuxia and xianxia, crisp brief comma beats, clear sentence cadence, subtle natural character distinction in dialogue without overacting, smooth Sino-Vietnamese phrasing, not stiff or broadcaster style",
   },
-  {
-    id: "pro-nam-bac-diem",
-    name: "Nam Bắc · Đêm khuya",
-    gender: "male",
-    locale: "vi-VN",
-    provider: "edge-tts",
-    description: "Giọng nam trầm điềm tĩnh, nhịp êm chậm rãi để nghe thư giãn ban đêm",
-    recommendedRate: 1.05,
-    recommendedPitch: 0,
-    engine: "gemini",
-    geminiVoice: "vi-vn-training-2",
-    defaultStyle:
-      "deep calm comforting northern Vietnamese male audiobook narrator, unhurried late-night storytelling pace, warm low-mid resonance, gentle natural pauses between sentences and paragraphs, soft studio sound",
-  },
-  {
-    id: "pro-nam-bac-nhe",
-    name: "Nam Bắc · Thư thái",
-    gender: "male",
-    locale: "vi-VN",
-    provider: "edge-tts",
-    description: "Giọng nam nhẹ nhàng tự nhiên, hợp truyện đời thường và đối thoại dài",
-    recommendedRate: 1.1,
-    recommendedPitch: 0,
-    engine: "gemini",
-    geminiVoice: "vi-vn-tutor-4",
-    defaultStyle:
-      "relaxed natural approachable northern Vietnamese male audiobook narrator, fluent effortless conversational storytelling pace, crisp clause phrasing, light natural inflection on dialogue, clean studio quality",
-  },
-  {
-    id: "vi-VN-HoaiMyNeural",
-    name: "Nữ · Edge Nhanh",
-    gender: "female",
-    locale: "vi-VN",
-    provider: "edge-tts",
-    description: "Phản hồi nhanh tức thì, ổn định, hỗ trợ chỉnh cao độ",
-    recommendedRate: 1.08,
-    recommendedPitch: -2,
-    engine: "edge",
-  },
-  {
-    id: "vi-VN-NamMinhNeural",
-    name: "Nam · Edge Nhanh",
-    gender: "male",
-    locale: "vi-VN",
-    provider: "edge-tts",
-    description: "Trầm ổn, phản hồi nhanh tức thì, hỗ trợ chỉnh cao độ",
-    recommendedRate: 1.1,
-    recommendedPitch: -4,
-    engine: "edge",
-  },
 ];
 
-export const DEFAULT_VOICE_ID = "pro-nu-bac-sang";
+export const DEFAULT_VOICE_ID = "vi-VN-HoaiMyNeural";
 
 export const LEGACY_VOICE_MAP: Record<string, string> = {
-  "gemini-vi-vn-csagent-3": "pro-nu-bac-em",
+  // Pruned distant/redundant voices mapped to closest acoustic match
+  "pro-nu-bac-em": "pro-nu-bac-am",
+  "pro-nam-bac-diem": "pro-nam-bac-am",
+  "pro-nam-bac-nhe": "pro-nam-bac-am",
+  // Older Gemini voice IDs
+  "gemini-vi-vn-csagent-3": "pro-nu-bac-am",
   "gemini-vi-vn-advisor-4": "pro-nu-bac-am",
   "gemini-vi-vn-advisor-6": "pro-nu-bac-sang",
   "gemini-vi-vn-assistant-8": "pro-nu-bac-sang",
   "gemini-vi-vn-advisor-2": "pro-nam-bac-am",
   "gemini-vi-vn-assistant-5": "pro-nam-bac-am",
-  "gemini-vi-vn-training-2": "pro-nam-bac-diem",
-  "gemini-vi-vn-tutor-7": "pro-nam-bac-nhe",
+  "gemini-vi-vn-training-2": "pro-nam-bac-am",
+  "gemini-vi-vn-tutor-7": "pro-nam-bac-am",
   "gemini-Kore": "pro-nu-bac-am",
-  "gemini-Aoede": "pro-nu-bac-em",
+  "gemini-Aoede": "pro-nu-bac-am",
   "gemini-Leda": "pro-nu-bac-sang",
   "gemini-Charon": "pro-nam-bac-am",
   "gemini-Orus": "pro-nam-bac-am",
-  "gemini-Puck": "pro-nam-bac-diem",
+  "gemini-Puck": "pro-nam-bac-am",
 };
 
 export function isSupportedVoiceId(id: string | undefined): boolean {

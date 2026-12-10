@@ -195,6 +195,18 @@ describe("groupSentencesForTTS", () => {
     expect(grouped.length).toBeGreaterThan(1);
     for (const g of grouped) expect(g.text.length).toBeLessThanOrEqual(100);
   });
+
+  it("caps the opening chunk at firstChunkMaxChars while letting subsequent chunks use maxChars", () => {
+    const para = Array.from(
+      { length: 10 },
+      (_, i) => `Câu thứ ${i + 1} mô tả cảnh núi non trùng điệp trong màn sương mờ ảo.`
+    ).join(" ");
+    const grouped = groupSentencesForTTS(splitVietnameseSentences([para]), 260, 160);
+    expect(grouped.length).toBeGreaterThanOrEqual(3);
+    expect(grouped[0].text.length).toBeLessThanOrEqual(160);
+    expect(grouped[1].text.length).toBeGreaterThan(160);
+    expect(grouped[1].text.length).toBeLessThanOrEqual(260);
+  });
 });
 
 describe("groupSentencesForProTTS", () => {
@@ -210,5 +222,27 @@ describe("groupSentencesForProTTS", () => {
     expect(grouped[0].text).toContain("\n");
     expect(grouped[1].paragraphIndex).toBe(2);
     expect(grouped.map((g) => g.globalIndex)).toEqual([0, 1]);
+  });
+
+  it("uses progressive chunking so the opening chunk stays short for fast first-audio startup", () => {
+    const paragraphs = Array.from(
+      { length: 12 },
+      (_, i) =>
+        `Đoạn thứ ${i + 1} kể về hành trình của Tần Mục vượt qua màn đêm dày đặc ở Đại Khư, lắng nghe tiếng gió hú vang vọng giữa núi rừng.`
+    );
+    const base = splitVietnameseSentences(paragraphs);
+    const grouped = groupSentencesForProTTS(base, 780, 220);
+
+    expect(grouped.length).toBeGreaterThanOrEqual(3);
+    // First chunk is bounded by firstChunkMaxChars (220) for fast startup
+    expect(grouped[0].text.length).toBeLessThanOrEqual(220);
+    // Subsequent chunks utilize the larger maxChars budget (780)
+    expect(grouped[1].text.length).toBeGreaterThan(220);
+    expect(grouped[1].text.length).toBeLessThanOrEqual(780);
+
+    // Every word is preserved in exact order
+    const originalWords = paragraphs.flatMap((p) => extractWords(p));
+    const groupedWords = grouped.flatMap((g) => extractWords(g.text));
+    expect(groupedWords).toEqual(originalWords);
   });
 });

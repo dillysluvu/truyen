@@ -23,6 +23,7 @@ import {
   saveProgress,
   saveSettings,
 } from "@/lib/db/database";
+import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import {
   useTTSReaderControls,
   useTTSReaderState,
@@ -307,11 +308,12 @@ export function ReaderShell({
   const hasNextChapter = chapter.index < chapters.length;
 
   const displayedParagraphs = useMemo(() => {
-    if (useSmoothedView && smoothedParagraphs && smoothedParagraphs.length > 0) {
-      return smoothedParagraphs;
-    }
-    return chapter.paragraphs;
-  }, [chapter.paragraphs, smoothedParagraphs, useSmoothedView]);
+    const rawParagraphs =
+      useSmoothedView && smoothedParagraphs && smoothedParagraphs.length > 0
+        ? smoothedParagraphs
+        : chapter.paragraphs;
+    return stripDuplicateChapterTitle(chapter.title, rawParagraphs);
+  }, [chapter.paragraphs, chapter.title, smoothedParagraphs, useSmoothedView]);
 
   const bookmarkedParagraphSet = useMemo(() => {
     const set = new Set<number>();
@@ -662,7 +664,7 @@ export function ReaderShell({
     }
   };
 
-  const extraBottomPadding = `calc(${PLAYER_ROW_HEIGHT_PX}px + env(safe-area-inset-bottom) + 48px)`;
+  const extraBottomPadding = `calc(${PLAYER_ROW_HEIGHT_PX}px + env(safe-area-inset-bottom) + 56px)`;
 
   const handleCloseToc = useCallback(() => {
     setTocOpen(false);
@@ -725,31 +727,31 @@ export function ReaderShell({
             borderColor: "var(--reader-border)",
           }}
         >
-          <div className="mx-auto flex h-12 max-w-[680px] items-center justify-between gap-2 px-3">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               <Link
                 href="/"
                 aria-label="Về thư viện"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:opacity-80"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:opacity-80 sm:h-11 sm:w-11"
                 style={{ backgroundColor: "var(--reader-bg)" }}
               >
-                <ArrowLeft className="h-4 w-4" />
+                <ArrowLeft className="h-5 w-5" />
               </Link>
               {novel.coverUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={novel.coverUrl}
                   alt={novel.title}
-                  className="h-8 w-6 shrink-0 rounded-sm object-cover border"
+                  className="h-9 w-7 shrink-0 rounded-sm border object-cover"
                   style={{ borderColor: "var(--reader-border)" }}
                 />
               )}
               <div className="min-w-0">
-                <div className="truncate text-xs font-semibold leading-tight">
+                <div className="truncate text-sm font-semibold leading-tight sm:text-[15px]">
                   {novel.title}
                 </div>
                 <div
-                  className="truncate text-[11px] leading-tight"
+                  className="truncate text-xs leading-tight"
                   style={{ color: "var(--reader-muted)" }}
                 >
                   {chapter.title}
@@ -757,16 +759,16 @@ export function ReaderShell({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => setTocOpen(true)}
                 aria-label="Mục lục"
                 title="Mục lục"
-                className="flex h-9 w-9 items-center justify-center rounded-full transition hover:opacity-80"
+                className="flex h-10 w-10 items-center justify-center rounded-full transition hover:opacity-80 sm:h-11 sm:w-11"
                 style={{ backgroundColor: "var(--reader-bg)" }}
               >
-                <List className="h-4 w-4" />
+                <List className="h-5 w-5" />
               </button>
 
               <button
@@ -774,10 +776,10 @@ export function ReaderShell({
                 onClick={handleOpenBookmark}
                 aria-label="Dấu trang"
                 title="Dấu trang"
-                className="flex h-9 w-9 items-center justify-center rounded-full transition-opacity hover:opacity-80"
+                className="flex h-10 w-10 items-center justify-center rounded-full transition-opacity hover:opacity-80 sm:h-11 sm:w-11"
                 style={{ backgroundColor: "var(--reader-bg)" }}
               >
-                <BookmarkIcon className="h-4 w-4" />
+                <BookmarkIcon className="h-5 w-5" />
               </button>
 
               <button
@@ -785,14 +787,14 @@ export function ReaderShell({
                 onClick={() => setAiOpen(true)}
                 aria-label="Trợ lý AI"
                 title="Trợ lý AI Gemini"
-                className="flex h-9 items-center gap-1 rounded-full px-2.5 text-xs font-semibold transition hover:opacity-85"
+                className="flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition hover:opacity-85 sm:h-11 sm:text-sm"
                 style={{
                   backgroundColor:
                     "color-mix(in srgb, var(--reader-accent) 16%, transparent)",
                   color: "var(--reader-accent)",
                 }}
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-4 w-4" />
                 <span className="hidden sm:inline">AI</span>
               </button>
 
@@ -801,13 +803,13 @@ export function ReaderShell({
                 onClick={handleToggleFullscreen}
                 aria-label="Toàn màn hình"
                 title="Toàn màn hình (Phím F)"
-                className="hidden h-9 w-9 items-center justify-center rounded-full transition hover:opacity-80 sm:flex"
+                className="hidden h-10 w-10 items-center justify-center rounded-full transition hover:opacity-80 sm:flex sm:h-11 sm:w-11"
                 style={{ backgroundColor: "var(--reader-bg)" }}
               >
                 {isFullscreen ? (
-                  <Minimize2 className="h-4 w-4" />
+                  <Minimize2 className="h-5 w-5" />
                 ) : (
-                  <Maximize2 className="h-4 w-4" />
+                  <Maximize2 className="h-5 w-5" />
                 )}
               </button>
             </div>
@@ -817,7 +819,7 @@ export function ReaderShell({
         {/* Reading Content */}
         <main
           onClick={handleContentAreaClick}
-          className="mx-auto w-full flex-1 pt-20"
+          className="mx-auto w-full flex-1 pt-20 sm:pt-24"
           style={{
             maxWidth: `${settings.contentWidth}px`,
             paddingLeft: `${settings.pageMargin}px`,
@@ -936,7 +938,7 @@ export function ReaderShell({
             <ReaderPlayerRow onOpenAudioSettings={handleOpenAudioSettings} />
           ) : (
             <div
-              className="mx-auto grid max-w-[680px] grid-cols-5 items-center px-2"
+              className="mx-auto grid max-w-4xl grid-cols-5 items-center px-3 sm:px-6"
               style={{ height: `${PLAYER_ROW_HEIGHT_PX}px` }}
             >
               <div className="flex justify-center">
@@ -946,9 +948,9 @@ export function ReaderShell({
                   onClick={() => navigateToChapter(chapter.index - 1)}
                   aria-label="Chương trước"
                   title="Chương trước (←)"
-                  className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-30"
+                  className="flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-30 sm:h-12 sm:w-12"
                 >
-                  <ChevronLeft className="h-5 w-5" />
+                  <ChevronLeft className="h-5 w-5 sm:h-5.5 sm:w-5.5" />
                 </button>
               </div>
 
@@ -958,9 +960,9 @@ export function ReaderShell({
                   onClick={() => setTocOpen(true)}
                   aria-label="Mục lục"
                   title="Mục lục"
-                  className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95"
+                  className="flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 sm:h-12 sm:w-12"
                 >
-                  <List className="h-5 w-5" />
+                  <List className="h-5 w-5 sm:h-5.5 sm:w-5.5" />
                 </button>
               </div>
 
@@ -972,7 +974,7 @@ export function ReaderShell({
                   onClick={() => handleStartTTS()}
                   aria-label="Nghe đọc truyện"
                   title="Nghe truyện (Phím Space)"
-                  className="flex h-12 w-12 -translate-y-2 items-center justify-center rounded-full shadow-lg transition active:scale-95"
+                  className="flex h-13 w-13 -translate-y-2.5 items-center justify-center rounded-full shadow-lg transition active:scale-95 sm:h-14 sm:w-14"
                   style={{
                     backgroundColor: "var(--reader-text)",
                     color: "var(--reader-bg)",
@@ -980,7 +982,7 @@ export function ReaderShell({
                       "0 8px 20px -4px color-mix(in srgb, var(--reader-text) 45%, transparent), 0 0 0 3px var(--reader-surface)",
                   }}
                 >
-                  <Play className="h-5 w-5 translate-x-0.5" />
+                  <Play className="h-6 w-6 translate-x-0.5" />
                 </button>
               </div>
 
@@ -993,9 +995,9 @@ export function ReaderShell({
                   }}
                   aria-label="Cài đặt"
                   title="Cài đặt giao diện & giọng đọc"
-                  className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95"
+                  className="flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 sm:h-12 sm:w-12"
                 >
-                  <SlidersHorizontal className="h-5 w-5" />
+                  <SlidersHorizontal className="h-5 w-5 sm:h-5.5 sm:w-5.5" />
                 </button>
               </div>
 
@@ -1006,9 +1008,9 @@ export function ReaderShell({
                   onClick={() => navigateToChapter(chapter.index + 1)}
                   aria-label="Chương sau"
                   title="Chương sau (→)"
-                  className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-30"
+                  className="flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-30 sm:h-12 sm:w-12"
                 >
-                  <ChevronRight className="h-5 w-5" />
+                  <ChevronRight className="h-5 w-5 sm:h-5.5 sm:w-5.5" />
                 </button>
               </div>
             </div>

@@ -319,7 +319,7 @@ export default function LibraryClient() {
           paddingTop: "env(safe-area-inset-top)",
         }}
       >
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:gap-3 sm:px-6">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-4 py-3.5 sm:gap-3 sm:px-8">
           <Link href="/" className="flex min-w-0 items-center gap-2.5">
             <div
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl shadow-sm"
@@ -481,7 +481,7 @@ export default function LibraryClient() {
 
       {/* Main Content */}
       <main
-        className="mx-auto max-w-7xl px-4 py-6 sm:px-6"
+        className="mx-auto max-w-[1440px] px-4 py-6 sm:px-8"
         style={{
           paddingBottom: selectMode
             ? "calc(9.5rem + env(safe-area-inset-bottom))"
@@ -632,7 +632,7 @@ export default function LibraryClient() {
             </div>
 
             {/* Search Input (>= 16px / text-base to prevent iOS Safari auto-zoom) */}
-            <div className="relative w-full sm:max-w-xs">
+            <div className="relative w-full sm:max-w-sm">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
                 style={{ color: "var(--reader-muted, #848B98)" }}
@@ -683,7 +683,7 @@ export default function LibraryClient() {
 
         {/* Novels Grid */}
         {loading ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
             {[1, 2, 3, 4].map((skeleton) => (
               <div
                 key={skeleton}
@@ -732,7 +732,7 @@ export default function LibraryClient() {
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
             {filteredNovels.map((novel) => {
               const prog = progressMap.get(novel.id);
               const targetHref = prog
@@ -873,7 +873,7 @@ export default function LibraryClient() {
             paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
           }}
         >
-          <div className="mx-auto flex max-w-4xl items-center justify-between gap-2">
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <button
                 type="button"

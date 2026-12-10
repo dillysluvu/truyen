@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import {
   DEFAULT_TTS_SETTINGS,
+  resolveSupportedVoiceId,
   VIETNAMESE_NEURAL_VOICES,
   type Chapter,
   type Novel,
@@ -20,6 +21,7 @@ import {
   type TTSSettings,
 } from "@/types/novel";
 import { getSettings, saveSettings } from "@/lib/db/database";
+import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import {
   groupSentencesForProTTS,
   groupSentencesForTTS,
@@ -33,7 +35,6 @@ import {
   tickSleepTimer,
 } from "./sleepTimer";
 import { audioEngine } from "./audioEngine";
-import { edgeTTSAdapter, webSpeechFallbackAdapter } from "./adapters";
 
 export type ChapterChangeRequester = (
   nextIndex: number
@@ -43,6 +44,7 @@ export interface TTSContextValue {
   // State
   isPlaying: boolean;
   isLoading: boolean;
+  isSwitchingVoice: boolean;
   isActive: boolean;
   isFallbackMode: boolean;
   isProFallback: boolean;
@@ -87,10 +89,14 @@ function isGeminiVoice(voiceId: string): boolean {
 }
 
 function buildChunksForChapter(chapter: Chapter, voiceId: string): TTSSentence[] {
-  const base = splitVietnameseSentences(chapter.paragraphs);
+  const cleanParagraphs = stripDuplicateChapterTitle(
+    chapter.title,
+    chapter.paragraphs
+  );
+  const base = splitVietnameseSentences(cleanParagraphs);
   return isGeminiVoice(voiceId)
-    ? groupSentencesForProTTS(base, 900)
-    : groupSentencesForTTS(base, 260);
+    ? groupSentencesForProTTS(base, 780, 200)
+    : groupSentencesForTTS(base, 260, 160);
 }
 
 function findChunkIndexForParagraph(
@@ -143,6 +149,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isSwitchingVoice, setIsSwitchingVoice] = useState(false);
   const [isActive, setIsActive] = useState(false);
   const [isFallbackMode, setIsFallbackMode] = useState(false);
   const [isProFallback, setIsProFallback] = useState(false);
@@ -169,9 +176,23 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const sleepTimerRef = useRef<SleepTimerState>(sleepTimer);
   const isPlayingRef = useRef(false);
   const isFallbackRef = useRef(false);
+  const chunkedForGeminiRef = useRef<boolean>(
+    isGeminiVoice(DEFAULT_TTS_SETTINGS.voiceId)
+  );
+  const switchTokenRef = useRef(0);
+  const switchAbortRef = useRef<AbortController | null>(null);
   const playSentenceAtIndexRef = useRef<(idx: number) => Promise<void>>(
     async () => {}
   );
+
+  const cancelPendingVoiceSwitch = useCallback(() => {
+    switchTokenRef.current += 1;
+    if (switchAbortRef.current) {
+      switchAbortRef.current.abort();
+      switchAbortRef.current = null;
+    }
+    setIsSwitchingVoice(false);
+  }, []);
 
   useEffect(() => {
     sentencesRef.current = sentences;
@@ -217,8 +238,13 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         geminiApiKeyRef.current = readerSettings.geminiApiKey ?? "";
         audioEngine.setGeminiApiKey(geminiApiKeyRef.current);
         if (readerSettings.tts) {
-          setSettings(readerSettings.tts);
-          void audioEngine.setKeepAwake(readerSettings.tts.keepAwake);
+          const normalizedTts: TTSSettings = {
+            ...readerSettings.tts,
+            voiceId: resolveSupportedVoiceId(readerSettings.tts.voiceId),
+          };
+          setSettings(normalizedTts);
+          settingsRef.current = normalizedTts;
+          void audioEngine.setKeepAwake(normalizedTts.keepAwake);
         }
       })
       .catch(() => {
@@ -231,7 +257,12 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       geminiApiKeyRef.current = detail.geminiApiKey ?? "";
       audioEngine.setGeminiApiKey(geminiApiKeyRef.current);
       if (detail.tts) {
-        setSettings(detail.tts);
+        const normalizedTts: TTSSettings = {
+          ...detail.tts,
+          voiceId: resolveSupportedVoiceId(detail.tts.voiceId),
+        };
+        setSettings(normalizedTts);
+        settingsRef.current = normalizedTts;
       }
     };
 
@@ -254,19 +285,21 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   }, [activeNovel, activeChapter]);
 
   const stop = useCallback(() => {
+    cancelPendingVoiceSwitch();
     audioEngine.stop();
     setIsPlaying(false);
     setIsLoading(false);
     setIsActive(false);
     setExpanded(false);
     setSleepTimer(createInitialSleepTimer());
-  }, []);
+  }, [cancelPendingVoiceSwitch]);
 
   const pause = useCallback(() => {
+    cancelPendingVoiceSwitch();
     audioEngine.pause();
     setIsPlaying(false);
     setIsLoading(false);
-  }, []);
+  }, [cancelPendingVoiceSwitch]);
 
   // Sleep Timer 1-second tick interval
   useEffect(() => {
@@ -295,19 +328,26 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
   const loadChapterState = useCallback(
     (novel: Novel, chapter: Chapter, voiceId?: string): TTSSentence[] => {
-      const nextSentences = buildChunksForChapter(
-        chapter,
-        voiceId ?? settingsRef.current.voiceId
+      const effectiveVoiceId = voiceId ?? settingsRef.current.voiceId;
+      const cleanParagraphs = stripDuplicateChapterTitle(
+        chapter.title,
+        chapter.paragraphs
       );
+      const cleanChapter: Chapter =
+        cleanParagraphs.length === chapter.paragraphs.length
+          ? chapter
+          : { ...chapter, paragraphs: cleanParagraphs };
+      const nextSentences = buildChunksForChapter(cleanChapter, effectiveVoiceId);
+      chunkedForGeminiRef.current = isGeminiVoice(effectiveVoiceId);
       setActiveNovel(novel);
-      setActiveChapter(chapter);
+      setActiveChapter(cleanChapter);
       setSentences(nextSentences);
       setCurrentSentenceIndex(0);
       setError(null);
       sentencesRef.current = nextSentences;
       sentenceIndexRef.current = 0;
       activeNovelRef.current = novel;
-      activeChapterRef.current = chapter;
+      activeChapterRef.current = cleanChapter;
       return nextSentences;
     },
     []
@@ -355,6 +395,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
   const playSentenceAtIndex = useCallback(
     async (idx: number) => {
+      cancelPendingVoiceSwitch();
       const list = sentencesRef.current;
       if (list.length === 0) {
         setError("Chương này không có nội dung văn bản để đọc.");
@@ -404,6 +445,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           }
         },
         onEnded: () => {
+          // If a smooth voice switch is currently fetching, let the handoff take over seamlessly
+          if (switchAbortRef.current) return;
           const nextIdx = sentenceIndexRef.current + 1;
           void playSentenceAtIndexRef.current(nextIdx);
         },
@@ -422,7 +465,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         },
       });
     },
-    [handleChapterFinished]
+    [cancelPendingVoiceSwitch, handleChapterFinished]
   );
 
   useEffect(() => {
@@ -444,10 +487,11 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       if (isSameChapter && sentencesRef.current.length > 0) {
         return;
       }
+      cancelPendingVoiceSwitch();
       audioEngine.clearPrefetchCache();
       loadChapterState(novel, chapter);
     },
-    [loadChapterState]
+    [cancelPendingVoiceSwitch, loadChapterState]
   );
 
   const playFromParagraph = useCallback(
@@ -585,13 +629,6 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           ((partial.rate !== undefined && partial.rate !== prev.rate) ||
             (partial.pitch !== undefined && partial.pitch !== prev.pitch)));
 
-      if (synthesisChanged) {
-        audioEngine.clearPrefetchCache();
-      } else if (isGeminiAfter && partial.rate !== undefined && partial.rate !== prev.rate) {
-        // Gemini adjusts playbackRate client-side on <audio>: instant 0ms update with no refetch
-        audioEngine.applyPlaybackRate(merged.voiceId, merged.rate);
-      }
-
       if (partial.keepAwake !== undefined) {
         void audioEngine.setKeepAwake(partial.keepAwake);
       }
@@ -606,30 +643,175 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         setFallbackNotice(null);
       }
 
-      // Re-chunk active chapter if switching between Gemini and Edge voice chunk sizes
+      // Persist settings without blocking voice pre-fetch
+      const persistPromise = saveSettings({ tts: merged }).catch(() => {
+        // Ignore DB persistence errors
+      });
+
+      if (!synthesisChanged) {
+        if (isGeminiAfter && partial.rate !== undefined && partial.rate !== prev.rate) {
+          // Gemini adjusts playbackRate client-side on <audio>: instant 0ms update with no refetch
+          audioEngine.applyPlaybackRate(merged.voiceId, merged.rate);
+        }
+        await persistPromise;
+        return;
+      }
+
+      // Abort stale background prefetches for the old voice without stopping active playback
+      audioEngine.clearPendingPrefetches();
+
+      const needsRechunk = Boolean(
+        activeChapterRef.current && chunkedForGeminiRef.current !== isGeminiAfter
+      );
+
+      // Butter-smooth voice/style switching while playing:
+      // Keep the current voice playing uninterrupted while pre-fetching the new voice in background,
+      // then hand off with a gentle ~150ms fade!
       if (
-        activeChapterRef.current &&
-        isGeminiVoice(prevVoiceId) !== isGeminiAfter
+        isPlayingRef.current &&
+        !isFallbackRef.current &&
+        merged.provider !== "web-speech" &&
+        sentencesRef.current.length > 0
       ) {
+        const token = ++switchTokenRef.current;
+        if (switchAbortRef.current) {
+          switchAbortRef.current.abort();
+        }
+        const controller = new AbortController();
+        switchAbortRef.current = controller;
+        setIsSwitchingVoice(true);
+
+        const targetChunks =
+          needsRechunk && activeChapterRef.current
+            ? buildChunksForChapter(activeChapterRef.current, merged.voiceId)
+            : sentencesRef.current;
+        const targetIdx = needsRechunk
+          ? findChunkIndexForParagraph(targetChunks, prevPara)
+          : sentenceIndexRef.current;
+        const targetSentence = targetChunks[targetIdx];
+
+        if (!targetSentence) {
+          if (switchAbortRef.current === controller) {
+            switchAbortRef.current = null;
+          }
+          if (token === switchTokenRef.current) {
+            setIsSwitchingVoice(false);
+          }
+          await persistPromise;
+          return;
+        }
+
+        try {
+          const prepared = await audioEngine.prepareSentence(
+            targetSentence,
+            merged,
+            controller.signal
+          );
+
+          // Discard stale switch if user tapped another voice or paused/stopped
+          if (token !== switchTokenRef.current || controller.signal.aborted) {
+            return;
+          }
+
+          if (needsRechunk) {
+            chunkedForGeminiRef.current = isGeminiAfter;
+            sentencesRef.current = targetChunks;
+            sentenceIndexRef.current = targetIdx;
+            setSentences(targetChunks);
+            setCurrentSentenceIndex(targetIdx);
+          }
+
+          if (!isPlayingRef.current) {
+            return;
+          }
+
+          await audioEngine.handoffPreparedSentence({
+            sentence: targetSentence,
+            settings: merged,
+            prepared,
+            signal: controller.signal,
+            fadeOutMs: 150,
+            onPlaying: () => {
+              if (token === switchTokenRef.current) {
+                setIsSwitchingVoice(false);
+              }
+              setIsLoading(false);
+              setIsPlaying(true);
+              if (!isFallbackRef.current) {
+                audioEngine.prefetchUpcoming(targetChunks, targetIdx, merged);
+              }
+            },
+            onEnded: () => {
+              if (switchAbortRef.current) return;
+              const nextIdx = sentenceIndexRef.current + 1;
+              void playSentenceAtIndexRef.current(nextIdx);
+            },
+            onFallbackActivated: (notice) => {
+              setIsFallbackMode(true);
+              isFallbackRef.current = true;
+              setFallbackNotice(notice);
+            },
+            onProFallback: (fellBack) => {
+              setIsProFallback(fellBack);
+            },
+            onError: (msg) => {
+              setError(msg);
+              setIsLoading(false);
+              setIsPlaying(false);
+            },
+          });
+        } catch (err) {
+          if (
+            token !== switchTokenRef.current ||
+            controller.signal.aborted ||
+            (err instanceof DOMException && err.name === "AbortError")
+          ) {
+            return;
+          }
+          // Pre-fetch failed (e.g. offline/network error): commit chunks and fall back gracefully
+          if (switchAbortRef.current === controller) {
+            switchAbortRef.current = null;
+          }
+          setIsSwitchingVoice(false);
+          if (needsRechunk) {
+            chunkedForGeminiRef.current = isGeminiAfter;
+            sentencesRef.current = targetChunks;
+            sentenceIndexRef.current = targetIdx;
+            setSentences(targetChunks);
+            setCurrentSentenceIndex(targetIdx);
+          }
+          if (isPlayingRef.current) {
+            await playSentenceAtIndex(targetIdx);
+          }
+        } finally {
+          if (switchAbortRef.current === controller) {
+            switchAbortRef.current = null;
+          }
+          if (token === switchTokenRef.current) {
+            setIsSwitchingVoice(false);
+          }
+          await persistPromise;
+        }
+        return;
+      }
+
+      // Not currently playing (or in offline/web-speech fallback): re-chunk immediately if needed
+      if (needsRechunk && activeChapterRef.current) {
         const rechunked = buildChunksForChapter(
           activeChapterRef.current,
           merged.voiceId
         );
         const mappedIdx = findChunkIndexForParagraph(rechunked, prevPara);
+        chunkedForGeminiRef.current = isGeminiAfter;
         sentencesRef.current = rechunked;
         sentenceIndexRef.current = mappedIdx;
         setSentences(rechunked);
         setCurrentSentenceIndex(mappedIdx);
       }
 
-      try {
-        await saveSettings({ tts: merged });
-      } catch {
-        // Ignore DB persistence errors
-      }
+      await persistPromise;
 
-      // Only re-synthesize current chunk when audio output parameters changed
-      if (synthesisChanged && isPlayingRef.current) {
+      if (isPlayingRef.current) {
         await playSentenceAtIndex(sentenceIndexRef.current);
       }
     },
@@ -663,38 +845,20 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       const sampleText =
         "Gió đêm thổi nhẹ qua mái hiên, ánh trăng bạc trải dài trên con đường đá cổ kính.";
 
-      try {
-        const blob = await edgeTTSAdapter.synthesizeToBlob(
-          sampleText,
-          previewSettings,
-          undefined,
-          { geminiApiKey: geminiApiKeyRef.current }
-        );
-        const url = URL.createObjectURL(blob);
-        const audio = audioEngine.getAudioElement();
-        if (audio) {
-          audioEngine.pause();
-          setIsPlaying(false);
-          audio.onended = () => {
-            URL.revokeObjectURL(url);
-          };
-          audio.src = url;
-          audioEngine.applyPlaybackRate(previewSettings.voiceId, previewSettings.rate);
-          await audio.play();
-        } else {
-          URL.revokeObjectURL(url);
-        }
-      } catch {
-        webSpeechFallbackAdapter.speak(sampleText, previewSettings);
-      }
+      await audioEngine.playPreview(sampleText, previewSettings, () => {
+        cancelPendingVoiceSwitch();
+        setIsPlaying(false);
+        setIsLoading(false);
+      });
     },
-    []
+    [cancelPendingVoiceSwitch]
   );
 
   const coreValue = useMemo<TTSCoreContextValue>(
     () => ({
       isPlaying,
       isLoading,
+      isSwitchingVoice,
       isActive,
       isFallbackMode,
       isProFallback,
@@ -727,6 +891,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     [
       isPlaying,
       isLoading,
+      isSwitchingVoice,
       isActive,
       isFallbackMode,
       isProFallback,

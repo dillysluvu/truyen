@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { normalizeVietnameseForTTS } from "@/lib/tts/textNormalizer";
@@ -17,17 +18,32 @@ const VOICE_MAP = new Map<string, TTSVoiceOption>(
   VIETNAMESE_NEURAL_VOICES.map((v) => [v.id, v])
 );
 
-// Nam Minh handles 96kbps reliably; Hoài My uses 48kbps first (more stable on Edge WS)
-const PREFER_96K_VOICES = new Set(["vi-VN-NamMinhNeural"]);
-
 const DEFAULT_VOICE = DEFAULT_VOICE_ID;
 const MAX_TEXT_LENGTH = 2000;
-const CACHE_MAX_ENTRIES = 120;
+const CACHE_MAX_ENTRIES = 160;
+const EDGE_FIRST_BYTE_TIMEOUT_MS = 3200;
+const EDGE_TOTAL_TIMEOUT_MS = 9000;
+const EDGE_FAILURE_COOLDOWN_MS = 60 * 1000;
+const GEMINI_429_COOLDOWN_MS = 5 * 60 * 1000;
 
-// Lightweight LRU in-memory cache of recently synthesized MP3 buffers
-const audioCache = new Map<string, Buffer>();
+interface CachedPrimaryAudio {
+  buffer: Buffer;
+  engine: "azure" | "edge";
+}
 
-function getCachedAudio(key: string): Buffer | undefined {
+interface CachedFallbackAudio {
+  buffer: Buffer;
+  engine: "tiktok" | "gtranslate";
+  fallbackHeader: string;
+  expiresAt: number;
+}
+
+// Lightweight LRU in-memory cache of recently synthesized primary MP3 buffers
+const audioCache = new Map<string, CachedPrimaryAudio>();
+const fallbackCache = new Map<string, CachedFallbackAudio>();
+let edgeCooldownUntil = 0;
+
+function getCachedAudio(key: string): CachedPrimaryAudio | undefined {
   const hit = audioCache.get(key);
   if (!hit) return undefined;
   // Refresh LRU order
@@ -36,7 +52,7 @@ function getCachedAudio(key: string): Buffer | undefined {
   return hit;
 }
 
-function setCachedAudio(key: string, buf: Buffer): void {
+function setCachedAudio(key: string, entry: CachedPrimaryAudio): void {
   if (audioCache.has(key)) {
     audioCache.delete(key);
   } else if (audioCache.size >= CACHE_MAX_ENTRIES) {
@@ -45,7 +61,7 @@ function setCachedAudio(key: string, buf: Buffer): void {
       audioCache.delete(oldestKey);
     }
   }
-  audioCache.set(key, buf);
+  audioCache.set(key, entry);
 }
 
 function clampRate(raw: unknown): number {
@@ -67,6 +83,15 @@ function formatRateProsody(rate: number): string {
 
 function formatPitchProsody(pitch: number): string {
   return pitch >= 0 ? `+${pitch}Hz` : `${pitch}Hz`;
+}
+
+function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
 }
 
 function normalizeVoice(raw: unknown): TTSVoiceOption {
@@ -99,121 +124,447 @@ function normalizeNarrationStyle(raw: unknown): NarrationStyleId {
   return "natural";
 }
 
-async function synthesizeEdgeTTSOnce(
+/**
+ * Splits text into short chunks <= maxChars at natural punctuation/whitespace
+ * boundaries for fallback endpoints with strict per-request character limits.
+ */
+function splitShortChunks(text: string, maxChars: number): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (trimmed.length <= maxChars) return [trimmed];
+
+  const chunks: string[] = [];
+  let remaining = trimmed;
+  while (remaining.length > maxChars) {
+    const window = remaining.slice(0, maxChars + 1);
+    let splitAt = -1;
+
+    const punctMatch = /.*[.!?…;:,—–-]\s+/.exec(window);
+    if (punctMatch && punctMatch[0].trim().length >= Math.floor(maxChars * 0.35)) {
+      splitAt = punctMatch[0].length;
+    }
+    if (splitAt <= 0) {
+      const lastSpace = window.lastIndexOf(" ");
+      splitAt = lastSpace > 0 ? lastSpace + 1 : maxChars;
+    }
+
+    const head = remaining.slice(0, splitAt).trim();
+    if (head) chunks.push(head);
+    remaining = remaining.slice(splitAt).trim();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Optional Azure Speech F0 Fast-Path (500k chars/mo free forever, <350ms)
+// ---------------------------------------------------------------------------
+
+async function synthesizeAzureSpeech(
+  text: string,
+  voice: string,
+  rate: number,
+  pitch: number
+): Promise<Buffer | null> {
+  const key = process.env.AZURE_SPEECH_KEY?.trim();
+  const region = process.env.AZURE_SPEECH_REGION?.trim();
+  if (!key || !region) return null;
+
+  const ssml = `<speak version='1.0' xml:lang='vi-VN'><voice xml:lang='vi-VN' name='${escapeXml(
+    voice
+  )}'><prosody rate='${formatRateProsody(rate)}' pitch='${formatPitchProsody(
+    pitch
+  )}'>${escapeXml(text)}</prosody></voice></speak>`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(
+      `https://${encodeURIComponent(
+        region
+      )}.tts.speech.microsoft.com/cognitiveservices/v1`,
+      {
+        method: "POST",
+        headers: {
+          "Ocp-Apim-Subscription-Key": key,
+          "Content-Type": "application/ssml+xml",
+          "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
+          "User-Agent": "truyen-am-pwa",
+        },
+        body: ssml,
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`Azure Speech HTTP ${res.status}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      throw new Error("Azure Speech returned empty buffer");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Hedged Parallel Edge Neural TTS (2-way race -> 3-way fallback wave, 48k MP3)
+// ---------------------------------------------------------------------------
+
+async function synthesizeEdgeTTSLeg(
   text: string,
   voice: string,
   rate: number,
   pitch: number,
-  outputFormat: OUTPUT_FORMAT
+  signal: AbortSignal
 ): Promise<Buffer> {
+  if (signal.aborted) {
+    throw new Error("Edge TTS leg aborted");
+  }
+
   const tts = new MsEdgeTTS({
-    connectionTimeoutMs: 10000,
-    synthesisTimeoutMs: 25000,
+    connectionTimeoutMs: EDGE_FIRST_BYTE_TIMEOUT_MS,
+    synthesisTimeoutMs: EDGE_TOTAL_TIMEOUT_MS,
   });
 
-  try {
-    await tts.setMetadata(voice, outputFormat);
-
-    const { audioStream } = tts.toStream(text, {
-      rate: formatRateProsody(rate),
-      pitch: formatPitchProsody(pitch),
-    });
-
-    const chunks: Buffer[] = [];
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const done = (err?: Error) => {
-        if (settled) return;
-        settled = true;
-        if (err) reject(err);
-        else resolve();
-      };
-
-      audioStream.on("data", (chunk: Buffer | Uint8Array) => {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      });
-      audioStream.on("end", () => done());
-      audioStream.on("error", (err: Error) => done(err));
-      audioStream.on("close", () => done());
-    });
-
-    const buffer = Buffer.concat(chunks);
-    if (buffer.length === 0) {
-      throw new Error("Edge TTS returned empty audio buffer");
-    }
-
-    return buffer;
-  } finally {
+  const safeClose = () => {
     try {
       tts.close();
     } catch {
       // ignore close errors
     }
+  };
+
+  let settled = false;
+  let firstByteTimer: ReturnType<typeof setTimeout> | null = null;
+  let totalTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTimers = () => {
+    if (firstByteTimer) {
+      clearTimeout(firstByteTimer);
+      firstByteTimer = null;
+    }
+    if (totalTimer) {
+      clearTimeout(totalTimer);
+      totalTimer = null;
+    }
+  };
+
+  return await new Promise<Buffer>((resolve, reject) => {
+    const finish = (err?: Error, result?: Buffer) => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      signal.removeEventListener("abort", onAbort);
+      safeClose();
+      if (err) reject(err);
+      else if (result && result.length > 0) resolve(result);
+      else reject(new Error("Edge TTS returned empty audio buffer"));
+    };
+
+    const onAbort = () => {
+      finish(new Error("Edge TTS leg aborted"));
+    };
+
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    firstByteTimer = setTimeout(() => {
+      finish(new Error("Edge TTS first-byte timeout"));
+    }, EDGE_FIRST_BYTE_TIMEOUT_MS);
+
+    totalTimer = setTimeout(() => {
+      finish(new Error("Edge TTS total timeout"));
+    }, EDGE_TOTAL_TIMEOUT_MS);
+
+    void (async () => {
+      try {
+        await tts.setMetadata(
+          voice,
+          OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
+        );
+        if (settled || signal.aborted) return;
+
+        const { audioStream } = tts.toStream(text, {
+          rate: formatRateProsody(rate),
+          pitch: formatPitchProsody(pitch),
+        });
+
+        const chunks: Buffer[] = [];
+        let gotFirstByte = false;
+
+        audioStream.on("data", (chunk: Buffer | Uint8Array) => {
+          if (settled) return;
+          if (!gotFirstByte) {
+            gotFirstByte = true;
+            if (firstByteTimer) {
+              clearTimeout(firstByteTimer);
+              firstByteTimer = null;
+            }
+          }
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        });
+        audioStream.on("end", () => {
+          finish(undefined, Buffer.concat(chunks));
+        });
+        audioStream.on("error", (err: Error) => {
+          finish(err instanceof Error ? err : new Error(String(err)));
+        });
+        audioStream.on("close", () => {
+          if (chunks.length > 0) {
+            finish(undefined, Buffer.concat(chunks));
+          } else {
+            finish(new Error("Edge TTS stream closed without data"));
+          }
+        });
+      } catch (err) {
+        finish(err instanceof Error ? err : new Error(String(err)));
+      }
+    })();
+  });
+}
+
+async function runHedgedEdgeWave(
+  text: string,
+  voice: string,
+  rate: number,
+  pitch: number,
+  concurrency: number
+): Promise<Buffer> {
+  const waveController = new AbortController();
+  const legs = Array.from({ length: concurrency }, () =>
+    synthesizeEdgeTTSLeg(text, voice, rate, pitch, waveController.signal)
+  );
+  try {
+    const winner = await Promise.any(legs);
+    // Abort and close losing sockets immediately once winner finishes
+    waveController.abort();
+    return winner;
+  } catch (err) {
+    waveController.abort();
+    if (err instanceof AggregateError && err.errors.length > 0) {
+      const first = err.errors[0];
+      throw first instanceof Error ? first : new Error(String(first));
+    }
+    throw err instanceof Error ? err : new Error("Hedged Edge TTS failed");
   }
 }
 
-async function synthesizeEdgeTTS(
+async function synthesizeEdgeTTSHedged(
   text: string,
   voice: string,
   rate: number,
   pitch: number
 ): Promise<Buffer> {
-  const cacheKey = `${voice}|${rate.toFixed(2)}|${pitch}|${text}`;
-  const cached = getCachedAudio(cacheKey);
-  if (cached) {
-    return cached;
-  }
+  // Single 3-way parallel hedged wave with 3.2s first-byte cutoff:
+  // ~600-900ms when healthy, <=3.2s worst-case cold fail during Edge WS drop storms
+  return await runHedgedEdgeWave(text, voice, rate, pitch, 3);
+}
 
-  const formats: OUTPUT_FORMAT[] = PREFER_96K_VOICES.has(voice)
-    ? [
-        OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3,
-        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-      ]
-    : [
-        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-      ];
+// ---------------------------------------------------------------------------
+// 3. Server Fallback Tiers: TikTok TTS (BV074/BV075) -> Google Translate gtx
+// ---------------------------------------------------------------------------
 
-  let lastError: unknown;
+async function synthesizeTikTokTTS(
+  text: string,
+  gender: "female" | "male"
+): Promise<Buffer> {
+  const voice = gender === "male" ? "BV075_streaming" : "BV074_streaming";
+  const chunks = splitShortChunks(text, 200);
+  const buffers: Buffer[] = [];
 
-  for (let attempt = 1; attempt <= formats.length; attempt++) {
+  for (const chunk of chunks) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
-      const buffer = await synthesizeEdgeTTSOnce(
-        text,
-        voice,
-        rate,
-        pitch,
-        formats[attempt - 1]
+      const res = await fetch(
+        "https://tiktok-tts.weilnet.workers.dev/api/generation",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: chunk, voice }),
+          signal: controller.signal,
+        }
       );
-      setCachedAudio(cacheKey, buffer);
-      return buffer;
-    } catch (err) {
-      lastError = err;
-      if (attempt < formats.length) {
-        await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+      if (!res.ok) {
+        throw new Error(`TikTok TTS HTTP ${res.status}`);
       }
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: string;
+        error?: string;
+      };
+      if (!json.data) {
+        throw new Error(json.error || "TikTok TTS empty payload");
+      }
+      buffers.push(Buffer.from(json.data, "base64"));
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Edge TTS synthesis failed after retries");
+  const combined = Buffer.concat(buffers);
+  if (combined.length === 0) {
+    throw new Error("TikTok TTS returned empty audio");
+  }
+  return combined;
 }
+
+async function synthesizeGoogleTranslateTTS(text: string): Promise<Buffer> {
+  const chunks = splitShortChunks(text, 180);
+  const buffers: Buffer[] = [];
+
+  for (const chunk of chunks) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const url = `https://translate.google.com/translate_tts?ie=UTF-8&client=gtx&tl=vi&q=${encodeURIComponent(
+        chunk
+      )}`;
+      const res = await fetch(url, {
+        method: "GET",
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`Google Translate TTS HTTP ${res.status}`);
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length === 0) {
+        throw new Error("Google Translate TTS empty audio");
+      }
+      buffers.push(buf);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return Buffer.concat(buffers);
+}
+
+interface EdgeChainResult {
+  buffer: Buffer;
+  engine: "azure" | "edge" | "tiktok" | "gtranslate";
+  fallbackHeader?: string;
+}
+
+async function synthesizeFastEdgeChain(
+  text: string,
+  voice: string,
+  gender: "female" | "male",
+  rate: number,
+  pitch: number
+): Promise<EdgeChainResult> {
+  const cacheKey = `${voice}|${rate.toFixed(2)}|${pitch}|${text}`;
+  const cached = getCachedAudio(cacheKey);
+  if (cached) {
+    return { buffer: cached.buffer, engine: cached.engine };
+  }
+
+  // Tier 0: Optional Azure Speech F0 (<350ms, 500k chars/mo free)
+  try {
+    const azureBuf = await synthesizeAzureSpeech(text, voice, rate, pitch);
+    if (azureBuf) {
+      setCachedAudio(cacheKey, { buffer: azureBuf, engine: "azure" });
+      return { buffer: azureBuf, engine: "azure" };
+    }
+  } catch {
+    // Fall through to Hedged Edge WS
+  }
+
+  // Tier 1: Hedged Parallel Edge Neural WS (3-way single wave, 48kbps MP3) with 60s circuit breaker
+  const now = Date.now();
+  if (now >= edgeCooldownUntil) {
+    try {
+      const edgeBuf = await synthesizeEdgeTTSHedged(text, voice, rate, pitch);
+      edgeCooldownUntil = 0;
+      setCachedAudio(cacheKey, { buffer: edgeBuf, engine: "edge" });
+      return { buffer: edgeBuf, engine: "edge" };
+    } catch {
+      // Edge vi-VN WS drop storm detected: skip Edge in 0ms for 60s, then auto re-probe
+      edgeCooldownUntil = Date.now() + EDGE_FAILURE_COOLDOWN_MS;
+    }
+  }
+
+  // Short-TTL fallback cache (avoids redundant TikTok/Google round-trips during cooldown)
+  const fallbackKey = `${gender}|${text}`;
+  const fallbackHit = fallbackCache.get(fallbackKey);
+  if (fallbackHit && fallbackHit.expiresAt > Date.now()) {
+    return {
+      buffer: fallbackHit.buffer,
+      engine: fallbackHit.engine,
+      fallbackHeader: fallbackHit.fallbackHeader,
+    };
+  }
+  if (fallbackHit) {
+    fallbackCache.delete(fallbackKey);
+  }
+
+  // Tier 2: TikTok weilnet Northern VN backup (BV074/BV075)
+  try {
+    const tiktokBuf = await synthesizeTikTokTTS(text, gender);
+    if (fallbackCache.size >= 48) {
+      const oldest = fallbackCache.keys().next().value;
+      if (oldest !== undefined) fallbackCache.delete(oldest);
+    }
+    fallbackCache.set(fallbackKey, {
+      buffer: tiktokBuf,
+      engine: "tiktok",
+      fallbackHeader: "tiktok-tts",
+      expiresAt: Date.now() + EDGE_FAILURE_COOLDOWN_MS,
+    });
+    return {
+      buffer: tiktokBuf,
+      engine: "tiktok",
+      fallbackHeader: "tiktok-tts",
+    };
+  } catch {
+    // Fall through to emergency Google Translate gtx
+  }
+
+  // Tier 3: Emergency Google Translate gtx (<300ms)
+  const gtxBuf = await synthesizeGoogleTranslateTTS(text);
+  if (fallbackCache.size >= 48) {
+    const oldest = fallbackCache.keys().next().value;
+    if (oldest !== undefined) fallbackCache.delete(oldest);
+  }
+  fallbackCache.set(fallbackKey, {
+    buffer: gtxBuf,
+    engine: "gtranslate",
+    fallbackHeader: "gtranslate-tts",
+    expiresAt: Date.now() + EDGE_FAILURE_COOLDOWN_MS,
+  });
+  return {
+    buffer: gtxBuf,
+    engine: "gtranslate",
+    fallbackHeader: "gtranslate-tts",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 4. Gemini Studio TTS with 429 5-Minute Circuit Breaker & 16kHz WAV Payload
+// ---------------------------------------------------------------------------
 
 const GEMINI_TTS_MODELS = [
   "gemini-3.8-flash-lite-tts",
   "gemini-3.8-flash-tts",
 ] as const;
-const GEMINI_CACHE_MAX_ENTRIES = 48;
+const GEMINI_CACHE_MAX_ENTRIES = 64;
 const geminiCache = new Map<string, { buffer: Buffer; model: string }>();
+const geminiCooldownUntil = new Map<string, number>();
+
+function hashApiKey(apiKey: string): string {
+  return createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
+}
 
 function isGeminiVoice(voiceSpec: TTSVoiceOption): boolean {
   return voiceSpec.engine === "gemini";
 }
 
-function pcm16ToWav(pcm: Buffer, sampleRate = 24000): Buffer {
+function pcm16ToWav(pcm: Buffer, sampleRate = 16000): Buffer {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0);
   header.writeUInt32LE(36 + pcm.length, 4);
@@ -242,20 +593,28 @@ function buildGeminiSpeechStyle(
   return extra ? `${base}, ${extra}` : base;
 }
 
-async function synthesizeGeminiOnce(
+class GeminiQuotaError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GeminiQuotaError";
+  }
+}
+
+async function synthesizeGeminiRequest(
   model: string,
   text: string,
-  voiceSpec: TTSVoiceOption,
-  styleId: NarrationStyleId,
-  apiKey: string
+  voiceName: string,
+  combinedStyle: string,
+  apiKey: string,
+  includeSampleRate: boolean
 ): Promise<Buffer> {
-  const voiceName =
-    voiceSpec.geminiVoice ?? voiceSpec.id.replace(/^gemini-/, "");
-  const combinedStyle = buildGeminiSpeechStyle(voiceSpec, styleId);
-
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 35000);
+  const timer = setTimeout(() => controller.abort(), 30000);
   try {
+    const responseFormat = includeSampleRate
+      ? { type: "audio", sample_rate: 16000 }
+      : { type: "audio" };
+
     const res = await fetch(
       "https://generativelanguage.googleapis.com/v1beta/interactions",
       {
@@ -283,7 +642,7 @@ async function synthesizeGeminiOnce(
               ],
             },
           ],
-          response_format: { type: "audio" },
+          response_format: responseFormat,
           generation_config: {
             speech_config: [{ voice: voiceName }],
           },
@@ -291,8 +650,23 @@ async function synthesizeGeminiOnce(
         signal: controller.signal,
       }
     );
+
+    if (res.status === 429) {
+      throw new GeminiQuotaError(`Gemini TTS HTTP 429 (${model})`);
+    }
     if (!res.ok) {
-      throw new Error(`Gemini TTS HTTP ${res.status}`);
+      let bodyText = "";
+      try {
+        bodyText = await res.text();
+      } catch {
+        // ignore
+      }
+      if (/RESOURCE_EXHAUSTED|quota|limit/i.test(bodyText)) {
+        throw new GeminiQuotaError(`Gemini TTS quota exhausted (${model})`);
+      }
+      const err = new Error(`Gemini TTS HTTP ${res.status}`);
+      (err as Error & { status?: number }).status = res.status;
+      throw err;
     }
 
     const json = (await res.json()) as {
@@ -322,9 +696,49 @@ async function synthesizeGeminiOnce(
       return raw;
     }
     const rateMatch = /rate=(\d+)/.exec(mime);
-    return pcm16ToWav(raw, rateMatch ? Number(rateMatch[1]) : 24000);
+    const defaultRate = includeSampleRate ? 16000 : 24000;
+    return pcm16ToWav(raw, rateMatch ? Number(rateMatch[1]) : defaultRate);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function synthesizeGeminiOnce(
+  model: string,
+  text: string,
+  voiceSpec: TTSVoiceOption,
+  styleId: NarrationStyleId,
+  apiKey: string
+): Promise<Buffer> {
+  const voiceName =
+    voiceSpec.geminiVoice ?? voiceSpec.id.replace(/^gemini-/, "");
+  const combinedStyle = buildGeminiSpeechStyle(voiceSpec, styleId);
+
+  try {
+    return await synthesizeGeminiRequest(
+      model,
+      text,
+      voiceName,
+      combinedStyle,
+      apiKey,
+      true
+    );
+  } catch (err) {
+    // If endpoint rejects sample_rate parameter with 400, retry once with default sample rate
+    if (
+      err instanceof Error &&
+      (err as Error & { status?: number }).status === 400
+    ) {
+      return await synthesizeGeminiRequest(
+        model,
+        text,
+        voiceName,
+        combinedStyle,
+        apiKey,
+        false
+      );
+    }
+    throw err;
   }
 }
 
@@ -347,8 +761,19 @@ async function synthesizeGemini(
     return hit;
   }
 
+  const keyHash = hashApiKey(apiKey);
+  const now = Date.now();
   let lastError: unknown;
+  let skippedDueToCooldown = false;
+
   for (const model of GEMINI_TTS_MODELS) {
+    const cooldownKey = `${model}|${keyHash}`;
+    const until = geminiCooldownUntil.get(cooldownKey) ?? 0;
+    if (until > now) {
+      skippedDueToCooldown = true;
+      continue;
+    }
+
     try {
       const buffer = await synthesizeGeminiOnce(
         model,
@@ -366,10 +791,24 @@ async function synthesizeGemini(
       return entry;
     } catch (err) {
       lastError = err;
+      if (err instanceof GeminiQuotaError) {
+        geminiCooldownUntil.set(cooldownKey, Date.now() + GEMINI_429_COOLDOWN_MS);
+      }
     }
   }
-  throw lastError instanceof Error ? lastError : new Error("Gemini TTS thất bại");
+
+  if (lastError instanceof Error) {
+    throw lastError;
+  }
+  if (skippedDueToCooldown) {
+    throw new GeminiQuotaError("Gemini TTS tạm nghỉ do chạm hạn mức 429");
+  }
+  throw new Error("Gemini TTS thất bại");
 }
+
+// ---------------------------------------------------------------------------
+// 5. HTTP Response Builder (Range support + Smart Cache-Control)
+// ---------------------------------------------------------------------------
 
 function buildAudioResponse(
   req: NextRequest,
@@ -379,11 +818,14 @@ function buildAudioResponse(
 ): NextResponse {
   const totalLength = audioBuffer.length;
   const rangeHeader = req.headers.get("range");
+  const isFallback = Boolean(extraHeaders["X-TTS-Fallback"]);
 
   const baseHeaders: Record<string, string> = {
     "Content-Type": contentType,
     "Accept-Ranges": "bytes",
-    "Cache-Control": "public, max-age=3600",
+    "Cache-Control": isFallback
+      ? "public, max-age=300"
+      : "public, max-age=86400, s-maxage=86400",
     "X-Content-Type-Options": "nosniff",
     ...extraHeaders,
   };
@@ -489,30 +931,42 @@ async function handleTTSRequest(
           "X-TTS-Model": model,
         });
       } catch {
-        // Gemini lỗi/quá hạn mức: tự chuyển sang giọng Edge cùng giới tính để không ngắt mạch nghe
+        // Gemini lỗi/quá hạn mức 429: lập tức chuyển sang chuỗi Edge tốc độ cao cùng giới tính
         const fallbackVoice =
           voiceSpec.gender === "male"
             ? "vi-VN-NamMinhNeural"
             : "vi-VN-HoaiMyNeural";
-        const fallback = await synthesizeEdgeTTS(
+        const fallbackPitch = -4;
+        const result = await synthesizeFastEdgeChain(
           text,
           fallbackVoice,
+          voiceSpec.gender,
           rate,
-          pitch
+          fallbackPitch
         );
-        return buildAudioResponse(req, fallback, "audio/mpeg", {
-          "X-TTS-Engine": "edge",
-          "X-TTS-Fallback": "edge-tts",
+        return buildAudioResponse(req, result.buffer, "audio/mpeg", {
+          "X-TTS-Engine": result.engine,
+          "X-TTS-Fallback": result.fallbackHeader ?? "edge-tts",
         });
       }
     }
-    const audioBuffer = await synthesizeEdgeTTS(text, voiceSpec.id, rate, pitch);
-    return buildAudioResponse(req, audioBuffer, "audio/mpeg", {
-      "X-TTS-Engine": "edge",
+
+    const result = await synthesizeFastEdgeChain(
+      text,
+      voiceSpec.id,
+      voiceSpec.gender,
+      rate,
+      pitch
+    );
+    return buildAudioResponse(req, result.buffer, "audio/mpeg", {
+      "X-TTS-Engine": result.engine,
+      ...(result.fallbackHeader
+        ? { "X-TTS-Fallback": result.fallbackHeader }
+        : {}),
     });
   } catch (err) {
     const message =
-      err instanceof Error ? err.message : "Lỗi kết nối máy chủ Edge TTS.";
+      err instanceof Error ? err.message : "Lỗi kết nối máy chủ TTS.";
     return NextResponse.json(
       {
         ok: false,

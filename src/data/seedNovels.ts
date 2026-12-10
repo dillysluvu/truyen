@@ -1,4 +1,5 @@
 import type { Chapter, Novel } from "@/types/novel";
+import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 
 const SEED_TIMESTAMP = 1765300000000;
 
@@ -21,13 +22,14 @@ function createChapter(
   title: string,
   paragraphs: string[]
 ): Chapter {
+  const cleanedParagraphs = stripDuplicateChapterTitle(title, paragraphs);
   return {
     id: `${novelId}::${index}`,
     novelId,
     index,
     title,
-    paragraphs,
-    wordCount: countWords(paragraphs),
+    paragraphs: cleanedParagraphs,
+    wordCount: countWords(cleanedParagraphs),
     createdAt: SEED_TIMESTAMP,
     updatedAt: SEED_TIMESTAMP,
   };

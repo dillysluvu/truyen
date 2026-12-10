@@ -22,7 +22,8 @@ const SILENT_MP3_DATA_URL =
 const DEFAULT_FALLBACK_ICON = "/icons/icon-512.png";
 const EDGE_PREFETCH_AHEAD_COUNT = 2;
 const GEMINI_PREFETCH_AHEAD_COUNT = 1;
-const BLOB_LRU_MAX_ENTRIES = 12;
+const BLOB_LRU_MAX_ENTRIES = 20;
+const PREVIEW_CACHE_MAX_ENTRIES = 8;
 
 function isGeminiVoiceId(voiceId: string): boolean {
   return (
@@ -49,13 +50,24 @@ export interface MediaSessionHandlers {
 interface CachedAudioEntry {
   url: string;
   fellBackFromPro: boolean;
+  clientSideRate: boolean;
+}
+
+export interface PreparedAudio extends CachedAudioEntry {
+  key: string;
 }
 
 interface PrefetchEntry {
   url: string;
   fellBackFromPro: boolean;
+  clientSideRate: boolean;
   promise: Promise<CachedAudioEntry>;
   controller: AbortController;
+}
+
+interface CachedPreviewEntry {
+  url: string;
+  clientSideRate: boolean;
 }
 
 /**
@@ -70,7 +82,11 @@ export class AudioEngine {
   private activeObjectUrl: string | null = null;
   private activeCacheKey: string | null = null;
   private activeFellBackFromPro = false;
+  private activeClientSideRate: boolean | null = null;
   private currentAbort: AbortController | null = null;
+  private previewAbort: AbortController | null = null;
+  private previewCache = new Map<string, CachedPreviewEntry>();
+  private targetVolumeFactor = 1;
   private stopSpeechFn: (() => void) | null = null;
   private wakeLockSentinel: WakeLockSentinel | null = null;
   private keepAwakeEnabled = false;
@@ -146,14 +162,22 @@ export class AudioEngine {
   }
 
   /**
-   * Giọng Gemini không chỉnh tốc độ phía server, nên dùng playbackRate của
-   * thẻ <audio> duy nhất (giữ nguyên cao độ). Giọng Edge đã áp tốc độ ở server.
+   * Giọng Gemini / TikTok / Google gtx không chỉnh tốc độ phía server, nên dùng
+   * playbackRate của thẻ <audio> duy nhất (giữ nguyên cao độ). Giọng Edge/Azure
+   * đã áp tốc độ phía server nên đặt playbackRate = 1 để tránh nhân đôi tốc độ.
    */
-  applyPlaybackRate(voiceId: string, rate: number): void {
+  applyPlaybackRate(
+    voiceId: string,
+    rate: number,
+    forceClientSideRate?: boolean
+  ): void {
     const audio = this.audioEl;
     if (!audio) return;
-    const isGemini = isGeminiVoiceId(voiceId);
-    const effective = isGemini ? Math.max(0.5, Math.min(2.5, rate)) : 1;
+    const useClientRate =
+      forceClientSideRate !== undefined
+        ? forceClientSideRate
+        : (this.activeClientSideRate ?? isGeminiVoiceId(voiceId));
+    const effective = useClientRate ? Math.max(0.5, Math.min(2.5, rate)) : 1;
     try {
       audio.defaultPlaybackRate = effective;
       audio.playbackRate = effective;
@@ -164,14 +188,54 @@ export class AudioEngine {
   }
 
   setVolumeFactor(factor: number): void {
+    const clamped = Math.max(0, Math.min(1, factor));
+    this.targetVolumeFactor = clamped;
     const audio = this.audioEl;
     if (!audio) return;
-    const clamped = Math.max(0, Math.min(1, factor));
     try {
       // iOS Safari makes audio.volume read-only; ignore errors silently
       audio.volume = clamped;
     } catch {
       // Ignore read-only volume on iOS
+    }
+  }
+
+  private async fadeVolume(
+    audio: HTMLAudioElement,
+    from: number,
+    to: number,
+    durationMs: number,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const startVal = Math.max(0, Math.min(1, from));
+    const endVal = Math.max(0, Math.min(1, to));
+    if (durationMs <= 0) {
+      try {
+        audio.volume = endVal;
+      } catch {
+        // Ignore read-only volume on iOS
+      }
+      return;
+    }
+
+    const steps = 5;
+    const stepMs = Math.max(12, Math.round(durationMs / steps));
+    for (let i = 1; i <= steps; i++) {
+      if (signal?.aborted) return;
+      const next = startVal + ((endVal - startVal) * i) / steps;
+      const clamped = Math.max(0, Math.min(1, next));
+      try {
+        audio.volume = clamped;
+        // On iOS Safari audio.volume stays pinned at 1; bail immediately to avoid pointless delay
+        if (i === 1 && Math.abs(audio.volume - clamped) > 0.05) {
+          return;
+        }
+      } catch {
+        return;
+      }
+      if (i < steps) {
+        await new Promise<void>((resolve) => setTimeout(resolve, stepMs));
+      }
     }
   }
 
@@ -187,15 +251,27 @@ export class AudioEngine {
     sentence: TTSSentence,
     settings: TTSSettings,
     signal: AbortSignal
-  ): Promise<{ url: string; fellBackFromPro: boolean }> {
+  ): Promise<CachedAudioEntry> {
     const useEdge =
       settings.provider === "web-speech" || settings.provider === "edge-tts";
     let fellBackFromPro = false;
+    let clientSideRate = isGeminiVoiceId(settings.voiceId);
     const blob = useEdge
       ? await edgeTTSAdapter.synthesizeToBlob(sentence.text, settings, signal, {
           geminiApiKey: this.geminiApiKey,
           onResponseHeaders: (headers) => {
-            fellBackFromPro = headers.get("x-tts-fallback") === "edge-tts";
+            const engine = (headers.get("x-tts-engine") ?? "").toLowerCase();
+            const fallback = headers.get("x-tts-fallback");
+            fellBackFromPro = Boolean(fallback) && isGeminiVoiceId(settings.voiceId);
+            if (engine === "edge" || engine === "azure") {
+              clientSideRate = false;
+            } else if (
+              engine === "gemini" ||
+              engine === "tiktok" ||
+              engine === "gtranslate"
+            ) {
+              clientSideRate = true;
+            }
           },
         })
       : await getTTSAdapter(settings.provider).synthesizeToBlob(
@@ -203,7 +279,7 @@ export class AudioEngine {
           settings,
           signal
         );
-    return { url: URL.createObjectURL(blob), fellBackFromPro };
+    return { url: URL.createObjectURL(blob), fellBackFromPro, clientSideRate };
   }
 
   private getCachedBlob(key: string): CachedAudioEntry | undefined {
@@ -311,6 +387,7 @@ export class AudioEngine {
       const entry: PrefetchEntry = {
         url: "",
         fellBackFromPro: false,
+        clientSideRate: isGeminiVoiceId(settings.voiceId),
         controller,
         promise: this.fetchSentenceObjectUrl(
           sentence,
@@ -328,6 +405,7 @@ export class AudioEngine {
           }
           entry.url = res.url;
           entry.fellBackFromPro = res.fellBackFromPro;
+          entry.clientSideRate = res.clientSideRate;
           this.putCachedBlob(key, res);
           return res;
         }),
@@ -342,7 +420,11 @@ export class AudioEngine {
     }
   }
 
-  clearPrefetchCache(): void {
+  /**
+   * Aborts only in-flight upcoming prefetches while preserving blobLruCache
+   * and the currently playing audio (for seamless voice switching & A/B toggling).
+   */
+  clearPendingPrefetches(): void {
     for (const [, entry] of this.prefetchCache) {
       try {
         entry.controller.abort();
@@ -358,8 +440,322 @@ export class AudioEngine {
       }
     }
     this.prefetchCache.clear();
+  }
+
+  clearPrefetchCache(): void {
+    this.clearPendingPrefetches();
     this.clearBlobLruCache(true);
     this.activeCacheKey = null;
+  }
+
+  /**
+   * Pre-fetches a target sentence into the blob LRU cache WITHOUT interrupting
+   * or pausing currently playing audio. Used for butter-smooth voice switching.
+   */
+  async prepareSentence(
+    sentence: TTSSentence,
+    settings: TTSSettings,
+    signal?: AbortSignal
+  ): Promise<PreparedAudio> {
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+
+    const key = this.buildCacheKey(sentence, settings);
+    const lruHit = this.getCachedBlob(key);
+    if (lruHit) {
+      return { key, ...lruHit };
+    }
+
+    const inflight = this.prefetchCache.get(key);
+    if (inflight) {
+      const fetched = await new Promise<CachedAudioEntry>((resolve, reject) => {
+        const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+        if (signal?.aborted) {
+          onAbort();
+          return;
+        }
+        signal?.addEventListener("abort", onAbort, { once: true });
+        inflight.promise.then(
+          (res) => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve(res);
+          },
+          (err) => {
+            signal?.removeEventListener("abort", onAbort);
+            reject(err);
+          }
+        );
+      });
+      if (signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      if (fetched.url) {
+        this.putCachedBlob(key, fetched);
+      }
+      return { key, ...fetched };
+    }
+
+    const localController = new AbortController();
+    const onExternalAbort = () => localController.abort();
+    signal?.addEventListener("abort", onExternalAbort, { once: true });
+
+    try {
+      const fetched = await this.fetchSentenceObjectUrl(
+        sentence,
+        settings,
+        localController.signal
+      );
+      if (signal?.aborted || localController.signal.aborted) {
+        try {
+          URL.revokeObjectURL(fetched.url);
+        } catch {
+          // ignore
+        }
+        throw new DOMException("Aborted", "AbortError");
+      }
+      this.putCachedBlob(key, fetched);
+      return { key, ...fetched };
+    } finally {
+      signal?.removeEventListener("abort", onExternalAbort);
+    }
+  }
+
+  /**
+   * Smoothly hands off playback from the currently playing audio to a prepared
+   * Blob URL (short ~150ms fade-down if volume is writable, seamless src swap,
+   * playbackRate application, and smooth restore).
+   */
+  async handoffPreparedSentence(params: {
+    sentence: TTSSentence;
+    settings: TTSSettings;
+    prepared: PreparedAudio;
+    signal?: AbortSignal;
+    fadeOutMs?: number;
+    onPlaying?: () => void;
+    onEnded: () => void;
+    onFallbackActivated: (notice: string) => void;
+    onProFallback?: (fellBack: boolean) => void;
+    onError: (message: string) => void;
+  }): Promise<void> {
+    const {
+      sentence,
+      settings,
+      prepared,
+      signal,
+      fadeOutMs = 150,
+      onPlaying,
+      onEnded,
+      onFallbackActivated,
+      onProFallback,
+      onError,
+    } = params;
+
+    const audio = this.audioEl;
+    if (!audio) {
+      onError("Không tìm thấy phần tử phát âm thanh.");
+      return;
+    }
+    if (signal?.aborted) return;
+
+    // Gentle fade-out on currently playing voice before swapping src
+    const wasAudible = !audio.paused && !audio.ended;
+    if (wasAudible && fadeOutMs > 0) {
+      await this.fadeVolume(audio, this.targetVolumeFactor, 0.05, fadeOutMs, signal);
+      if (signal?.aborted) {
+        this.setVolumeFactor(this.targetVolumeFactor);
+        return;
+      }
+    }
+
+    // Cancel any previous playback controller without disrupting audio element readiness
+    if (this.currentAbort) {
+      this.currentAbort.abort();
+      this.currentAbort = null;
+    }
+    if (this.previewAbort) {
+      this.previewAbort.abort();
+      this.previewAbort = null;
+    }
+    if (this.stopSpeechFn) {
+      this.stopSpeechFn();
+      this.stopSpeechFn = null;
+    }
+
+    const controller = new AbortController();
+    this.currentAbort = controller;
+    this.isPlayingState = true;
+
+    try {
+      onProFallback?.(prepared.fellBackFromPro);
+      this.revokePreviousUrl(prepared.url);
+      this.activeCacheKey = prepared.key;
+      this.activeFellBackFromPro = prepared.fellBackFromPro;
+      this.activeClientSideRate = prepared.clientSideRate;
+
+      audio.onended = () => {
+        if (controller.signal.aborted) return;
+        onEnded();
+      };
+      audio.onerror = () => {
+        if (controller.signal.aborted) return;
+        this.setVolumeFactor(this.targetVolumeFactor);
+        onFallbackActivated(
+          "Không thể phát luồng âm thanh, chuyển sang giọng đọc dự phòng của trình duyệt."
+        );
+        this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
+      };
+
+      if (audio.src === prepared.url) {
+        audio.currentTime = 0;
+      } else {
+        audio.src = prepared.url;
+      }
+      this.applyPlaybackRate(settings.voiceId, settings.rate, prepared.clientSideRate);
+      await audio.play();
+      if (controller.signal.aborted) return;
+      this.applyPlaybackRate(settings.voiceId, settings.rate, prepared.clientSideRate);
+      if (wasAudible && fadeOutMs > 0) {
+        void this.fadeVolume(audio, 0.15, this.targetVolumeFactor, 80, controller.signal);
+      } else {
+        this.setVolumeFactor(this.targetVolumeFactor);
+      }
+      this.isUnlocked = true;
+      this.setPlaybackState("playing");
+      onPlaying?.();
+    } catch (err) {
+      this.setVolumeFactor(this.targetVolumeFactor);
+      if (
+        controller.signal.aborted ||
+        signal?.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
+      const reason = err instanceof Error ? err.message : "Lỗi kết nối TTS";
+      onFallbackActivated(
+        `Giọng đọc trực tuyến tạm gián đoạn (${reason}). Đã chuyển sang giọng đọc trình duyệt.`
+      );
+      this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
+    }
+  }
+
+  /**
+   * Plays a voice preview smoothly, aborting any previous preview request cleanly
+   * and caching recent previews so repeated clicks respond immediately.
+   */
+  async playPreview(
+    sampleText: string,
+    settings: TTSSettings,
+    onPausedMain?: () => void
+  ): Promise<void> {
+    if (this.previewAbort) {
+      this.previewAbort.abort();
+    }
+    const controller = new AbortController();
+    this.previewAbort = controller;
+
+    const isGemini = isGeminiVoiceId(settings.voiceId);
+    const cacheKey = isGemini
+      ? `${settings.voiceId}|${settings.narrationStyle ?? "natural"}|${sampleText}`
+      : `${settings.voiceId}|${settings.rate.toFixed(2)}|${settings.pitch}|${sampleText}`;
+
+    try {
+      let cached = this.previewCache.get(cacheKey);
+      if (!cached) {
+        let clientSideRate = isGemini;
+        const blob = await edgeTTSAdapter.synthesizeToBlob(
+          sampleText,
+          settings,
+          controller.signal,
+          {
+            geminiApiKey: this.geminiApiKey,
+            onResponseHeaders: (headers) => {
+              const engine = (headers.get("x-tts-engine") ?? "").toLowerCase();
+              if (engine === "edge" || engine === "azure") {
+                clientSideRate = false;
+              } else if (
+                engine === "gemini" ||
+                engine === "tiktok" ||
+                engine === "gtranslate"
+              ) {
+                clientSideRate = true;
+              }
+            },
+          }
+        );
+        if (controller.signal.aborted) return;
+        const url = URL.createObjectURL(blob);
+        cached = { url, clientSideRate };
+        if (this.previewCache.size >= PREVIEW_CACHE_MAX_ENTRIES) {
+          const oldest = this.previewCache.keys().next().value;
+          if (oldest !== undefined) {
+            const oldEntry = this.previewCache.get(oldest);
+            this.previewCache.delete(oldest);
+            if (oldEntry && oldEntry.url !== this.activeObjectUrl) {
+              try {
+                URL.revokeObjectURL(oldEntry.url);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+        this.previewCache.set(cacheKey, cached);
+      } else {
+        // Refresh LRU position
+        this.previewCache.delete(cacheKey);
+        this.previewCache.set(cacheKey, cached);
+      }
+
+      if (controller.signal.aborted) return;
+
+      const audio = this.audioEl;
+      if (!audio) return;
+
+      if (!audio.paused && !audio.ended) {
+        await this.fadeVolume(audio, this.targetVolumeFactor, 0.05, 80, controller.signal);
+        if (controller.signal.aborted) {
+          this.setVolumeFactor(this.targetVolumeFactor);
+          return;
+        }
+      }
+
+      // Pause main playback cleanly right before handoff to preview
+      this.pause();
+      onPausedMain?.();
+      this.setVolumeFactor(this.targetVolumeFactor);
+      this.activeCacheKey = null;
+      this.activeClientSideRate = cached.clientSideRate;
+
+      audio.onended = () => {
+        this.setPlaybackState("paused");
+      };
+      audio.onerror = null;
+      if (audio.src === cached.url) {
+        audio.currentTime = 0;
+      } else {
+        audio.src = cached.url;
+      }
+      this.applyPlaybackRate(settings.voiceId, settings.rate, cached.clientSideRate);
+      await audio.play();
+      if (controller.signal.aborted) return;
+      this.applyPlaybackRate(settings.voiceId, settings.rate, cached.clientSideRate);
+      this.isUnlocked = true;
+    } catch (err) {
+      this.setVolumeFactor(this.targetVolumeFactor);
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
+      webSpeechFallbackAdapter.speak(sampleText, settings);
+    } finally {
+      if (this.previewAbort === controller) {
+        this.previewAbort = null;
+      }
+    }
   }
 
   private revokePreviousUrl(nextUrl?: string): void {
@@ -524,6 +920,7 @@ export class AudioEngine {
       this.revokePreviousUrl(objectUrl);
       this.activeCacheKey = key;
       this.activeFellBackFromPro = fetched.fellBackFromPro;
+      this.activeClientSideRate = fetched.clientSideRate;
 
       audio.onended = () => {
         if (controller.signal.aborted) return;
@@ -543,11 +940,11 @@ export class AudioEngine {
       } else {
         audio.src = objectUrl;
       }
-      this.applyPlaybackRate(settings.voiceId, settings.rate);
+      this.applyPlaybackRate(settings.voiceId, settings.rate, fetched.clientSideRate);
       await audio.play();
       if (controller.signal.aborted) return;
       // Re-apply after play() in case browser reset playbackRate during src transition
-      this.applyPlaybackRate(settings.voiceId, settings.rate);
+      this.applyPlaybackRate(settings.voiceId, settings.rate, fetched.clientSideRate);
       this.isUnlocked = true;
       this.setPlaybackState("playing");
       onPlaying?.();
@@ -609,6 +1006,10 @@ export class AudioEngine {
     if (this.currentAbort) {
       this.currentAbort.abort();
       this.currentAbort = null;
+    }
+    if (this.previewAbort) {
+      this.previewAbort.abort();
+      this.previewAbort = null;
     }
     if (this.stopSpeechFn) {
       this.stopSpeechFn();

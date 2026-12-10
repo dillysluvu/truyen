@@ -138,19 +138,27 @@ export function splitVietnameseSentences(paragraphs: string[]): TTSSentence[] {
  * Gộp các câu ngắn liền kề (cùng một đoạn) thành cụm ~maxChars ký tự để đọc
  * liền mạch hơn: ít request hơn, ít khoảng lặng giữa câu, ngữ điệu tự nhiên hơn.
  * Không gộp qua ranh giới đoạn nên highlight/cuộn theo đoạn vẫn chính xác.
+ *
+ * Hỗ trợ progressive chunking: cụm mở đầu giới hạn ở `firstChunkMaxChars`
+ * (mặc định 160 ký tự) để phát âm thanh đầu tiên cực nhanh (<1s).
  */
 export function groupSentencesForTTS(
   sentences: TTSSentence[],
-  maxChars = 170
+  maxChars = 260,
+  firstChunkMaxChars = 160
 ): TTSSentence[] {
   const grouped: TTSSentence[] = [];
+  const effectiveFirstLimit =
+    firstChunkMaxChars > 0 ? Math.min(maxChars, firstChunkMaxChars) : maxChars;
 
   for (const s of sentences) {
     const last = grouped[grouped.length - 1];
+    const currentLimit =
+      grouped.length === 1 ? effectiveFirstLimit : maxChars;
     if (
       last &&
       last.paragraphIndex === s.paragraphIndex &&
-      last.text.length + 1 + s.text.length <= maxChars
+      last.text.length + 1 + s.text.length <= currentLimit
     ) {
       last.text = `${last.text} ${s.text}`;
       continue;
@@ -167,19 +175,28 @@ export function groupSentencesForTTS(
 }
 
 /**
- * Gộp nhiều câu và đoạn ngắn liên tiếp thành cụm ~maxChars (mặc định 900 ký tự)
- * cho Giọng Pro (Gemini TTS) để giữ mạch đọc tự nhiên liền lạc ~35-45 giây/lượt
- * và tránh chạm giới hạn tần suất request.
+ * Gộp nhiều câu và đoạn ngắn liên tiếp thành cụm ~maxChars (mặc định 780 ký tự)
+ * cho Giọng AI (Gemini TTS) để giữ mạch đọc tự nhiên liền lạc và tránh chạm
+ * giới hạn tần suất request.
+ *
+ * Hỗ trợ progressive chunking: cụm mở đầu giới hạn ở `firstChunkMaxChars`
+ * (mặc định 220 ký tự) để phát âm thanh đầu tiên nhanh gấp 2–3 lần, trong khi
+ * các cụm sau (tối đa `maxChars`) được nạp trước song song khi đang phát.
  */
 export function groupSentencesForProTTS(
   sentences: TTSSentence[],
-  maxChars = 900
+  maxChars = 780,
+  firstChunkMaxChars = 220
 ): TTSSentence[] {
   const grouped: TTSSentence[] = [];
+  const effectiveFirstLimit =
+    firstChunkMaxChars > 0 ? Math.min(maxChars, firstChunkMaxChars) : maxChars;
 
   for (const s of sentences) {
     const last = grouped[grouped.length - 1];
-    if (last && last.text.length + 1 + s.text.length <= maxChars) {
+    const currentLimit =
+      grouped.length === 1 ? effectiveFirstLimit : maxChars;
+    if (last && last.text.length + 1 + s.text.length <= currentLimit) {
       const separator = last.paragraphIndex === s.paragraphIndex ? " " : "\n";
       last.text = `${last.text}${separator}${s.text}`;
       continue;

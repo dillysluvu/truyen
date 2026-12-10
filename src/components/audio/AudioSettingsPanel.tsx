@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Moon } from "lucide-react";
+import { Loader2, Moon } from "lucide-react";
 import {
   VIETNAMESE_NEURAL_VOICES,
   type NarrationStyleId,
@@ -66,6 +66,7 @@ export function AudioSettingsPanel() {
   const {
     settings,
     sleepTimer,
+    isSwitchingVoice,
     updateSettings,
     setSleepTimerDuration,
     setSleepTimerEndOfChapter,
@@ -147,7 +148,7 @@ export function AudioSettingsPanel() {
           </div>
         </div>
 
-        <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto overscroll-contain pr-0.5">
+        <div className="grid max-h-[420px] grid-cols-1 gap-2 overflow-y-auto overscroll-contain pr-0.5">
           {filteredVoices.map((voice) => {
             const selected = settings.voiceId === voice.id;
             return (
@@ -178,17 +179,31 @@ export function AudioSettingsPanel() {
                 >
                   <div className="flex items-center gap-1.5">
                     <p className="truncate text-sm font-semibold">{voice.name}</p>
-                    {voice.badge && (
+                    {selected && isSwitchingVoice ? (
                       <span
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold"
                         style={{
                           backgroundColor:
                             "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)",
                           color: "var(--reader-accent, #D99B52)",
                         }}
                       >
-                        {voice.badge}
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        Đang chuyển…
                       </span>
+                    ) : (
+                      voice.badge && (
+                        <span
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                          style={{
+                            backgroundColor:
+                              "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)",
+                            color: "var(--reader-accent, #D99B52)",
+                          }}
+                        >
+                          {voice.badge}
+                        </span>
+                      )
                     )}
                   </div>
                   <p

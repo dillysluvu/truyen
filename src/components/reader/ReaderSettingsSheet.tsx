@@ -98,7 +98,7 @@ export function ReaderSettingsSheet({
       />
 
       <div
-        className="overscroll-contain-sheet gpu-transition safe-bottom relative z-10 max-h-[86dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border shadow-2xl sm:rounded-2xl"
+        className="overscroll-contain-sheet gpu-transition safe-bottom relative z-10 max-h-[86dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border shadow-2xl sm:rounded-2xl"
         style={{
           backgroundColor: "var(--reader-surface)",
           borderColor: "var(--reader-border)",
@@ -372,8 +372,8 @@ export function ReaderSettingsSheet({
               </div>
               <input
                 type="range"
-                min={640}
-                max={1040}
+                min={680}
+                max={1280}
                 step={20}
                 value={settings.contentWidth}
                 onChange={(e) => onUpdate({ contentWidth: Number(e.target.value) })}

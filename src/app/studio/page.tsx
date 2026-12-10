@@ -417,18 +417,18 @@ export default function StudioPage() {
           paddingTop: "env(safe-area-inset-top)",
         }}
       >
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3.5 sm:px-8">
           <div className="flex items-center gap-3">
             <Link
               href="/"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border transition-opacity hover:opacity-80"
               style={{
                 backgroundColor: "var(--reader-surface, #1F2127)",
                 borderColor: "var(--reader-border, #2E313B)",
               }}
               aria-label="Quay lại tủ truyện"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-5 w-5" />
             </Link>
             <div>
               <h1 className="text-base font-bold sm:text-lg">
@@ -446,7 +446,7 @@ export default function StudioPage() {
       </header>
 
       <main
-        className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6"
+        className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-8"
         style={{ paddingBottom: "calc(5.5rem + env(safe-area-inset-bottom))" }}
       >
         {statusMessage && (
