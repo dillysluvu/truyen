@@ -165,3 +165,31 @@ export function groupSentencesForTTS(
     return { ...g, globalIndex: idx, sentenceIndex: sIdx };
   });
 }
+
+/**
+ * Gộp nhiều câu và đoạn ngắn liên tiếp thành cụm ~maxChars (mặc định 900 ký tự)
+ * cho Giọng Pro (Gemini TTS) để giữ mạch đọc tự nhiên liền lạc ~35-45 giây/lượt
+ * và tránh chạm giới hạn tần suất request.
+ */
+export function groupSentencesForProTTS(
+  sentences: TTSSentence[],
+  maxChars = 900
+): TTSSentence[] {
+  const grouped: TTSSentence[] = [];
+
+  for (const s of sentences) {
+    const last = grouped[grouped.length - 1];
+    if (last && last.text.length + 1 + s.text.length <= maxChars) {
+      const separator = last.paragraphIndex === s.paragraphIndex ? " " : "\n";
+      last.text = `${last.text}${separator}${s.text}`;
+      continue;
+    }
+    grouped.push({ ...s });
+  }
+
+  return grouped.map((g, idx) => ({
+    ...g,
+    globalIndex: idx,
+    sentenceIndex: 0,
+  }));
+}

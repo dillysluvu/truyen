@@ -21,7 +21,7 @@ const VOICE_MAP = new Map<string, TTSVoiceOption>(
 const PREFER_96K_VOICES = new Set(["vi-VN-NamMinhNeural"]);
 
 const DEFAULT_VOICE = DEFAULT_VOICE_ID;
-const MAX_TEXT_LENGTH = 1500;
+const MAX_TEXT_LENGTH = 2000;
 const CACHE_MAX_ENTRIES = 120;
 
 // Lightweight LRU in-memory cache of recently synthesized MP3 buffers
@@ -199,12 +199,15 @@ async function synthesizeEdgeTTS(
     : new Error("Edge TTS synthesis failed after retries");
 }
 
-const GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
+const GEMINI_TTS_MODELS = [
+  "gemini-3.8-flash-lite-tts",
+  "gemini-3.8-flash-tts",
+] as const;
 const GEMINI_CACHE_MAX_ENTRIES = 48;
-const geminiCache = new Map<string, Buffer>();
+const geminiCache = new Map<string, { buffer: Buffer; model: string }>();
 
 function isGeminiVoice(voiceSpec: TTSVoiceOption): boolean {
-  return voiceSpec.engine === "gemini" || voiceSpec.id.startsWith("gemini-");
+  return voiceSpec.engine === "gemini";
 }
 
 function pcm16ToWav(pcm: Buffer, sampleRate = 24000): Buffer {
@@ -237,6 +240,7 @@ function buildGeminiSpeechStyle(
 }
 
 async function synthesizeGeminiOnce(
+  model: string,
   text: string,
   voiceSpec: TTSVoiceOption,
   styleId: NarrationStyleId,
@@ -247,7 +251,7 @@ async function synthesizeGeminiOnce(
   const combinedStyle = buildGeminiSpeechStyle(voiceSpec, styleId);
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), 35000);
   try {
     const res = await fetch(
       "https://generativelanguage.googleapis.com/v1beta/interactions",
@@ -258,7 +262,7 @@ async function synthesizeGeminiOnce(
           "x-goog-api-key": apiKey,
         },
         body: JSON.stringify({
-          model: GEMINI_TTS_MODEL,
+          model,
           input: [
             {
               type: "user_input",
@@ -326,7 +330,7 @@ async function synthesizeGemini(
   voiceSpec: TTSVoiceOption,
   styleId: NarrationStyleId,
   apiKey: string
-): Promise<Buffer> {
+): Promise<{ buffer: Buffer; model: string }> {
   if (!apiKey) {
     throw new Error("Thiếu GEMINI_API_KEY trên máy chủ");
   }
@@ -341,18 +345,24 @@ async function synthesizeGemini(
   }
 
   let lastError: unknown;
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (const model of GEMINI_TTS_MODELS) {
     try {
-      const buf = await synthesizeGeminiOnce(text, voiceSpec, styleId, apiKey);
+      const buffer = await synthesizeGeminiOnce(
+        model,
+        text,
+        voiceSpec,
+        styleId,
+        apiKey
+      );
+      const entry = { buffer, model };
       if (geminiCache.size >= GEMINI_CACHE_MAX_ENTRIES) {
         const oldest = geminiCache.keys().next().value;
         if (oldest !== undefined) geminiCache.delete(oldest);
       }
-      geminiCache.set(key, buf);
-      return buf;
+      geminiCache.set(key, entry);
+      return entry;
     } catch (err) {
       lastError = err;
-      if (attempt < 2) await new Promise((r) => setTimeout(r, 400));
     }
   }
   throw lastError instanceof Error ? lastError : new Error("Gemini TTS thất bại");
@@ -465,9 +475,15 @@ async function handleTTSRequest(
   try {
     if (isGeminiVoice(voiceSpec)) {
       try {
-        const wav = await synthesizeGemini(text, voiceSpec, styleId, apiKey);
+        const { buffer: wav, model } = await synthesizeGemini(
+          text,
+          voiceSpec,
+          styleId,
+          apiKey
+        );
         return buildAudioResponse(req, wav, "audio/wav", {
           "X-TTS-Engine": "gemini-pro",
+          "X-TTS-Model": model,
         });
       } catch {
         // Gemini lỗi/quá hạn mức: tự chuyển sang giọng Edge cùng giới tính để không ngắt mạch nghe

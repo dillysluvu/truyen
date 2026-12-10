@@ -20,7 +20,14 @@ const SILENT_MP3_DATA_URL =
   "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 const DEFAULT_FALLBACK_ICON = "/icons/icon-512.png";
-const PREFETCH_AHEAD_COUNT = 3;
+const EDGE_PREFETCH_AHEAD_COUNT = 2;
+const GEMINI_PREFETCH_AHEAD_COUNT = 1;
+
+function isGeminiVoiceId(voiceId: string): boolean {
+  return (
+    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine === "gemini"
+  );
+}
 
 export interface MediaSessionMetadataInput {
   title: string;
@@ -136,8 +143,7 @@ export class AudioEngine {
   applyPlaybackRate(voiceId: string, rate: number): void {
     const audio = this.audioEl;
     if (!audio) return;
-    const isGemini =
-      VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine === "gemini";
+    const isGemini = isGeminiVoiceId(voiceId);
     const effective = isGemini ? Math.max(0.5, Math.min(2.5, rate)) : 1;
     try {
       audio.defaultPlaybackRate = effective;
@@ -161,7 +167,7 @@ export class AudioEngine {
   }
 
   private buildCacheKey(sentence: TTSSentence, settings: TTSSettings): string {
-    const isGemini = settings.voiceId.startsWith("gemini-");
+    const isGemini = isGeminiVoiceId(settings.voiceId);
     const tuning = isGemini
       ? `gem|${settings.narrationStyle ?? "natural"}`
       : `${settings.rate.toFixed(2)}|${settings.pitch}`;
@@ -207,8 +213,11 @@ export class AudioEngine {
       return;
     }
 
+    const aheadCount = isGeminiVoiceId(settings.voiceId)
+      ? GEMINI_PREFETCH_AHEAD_COUNT
+      : EDGE_PREFETCH_AHEAD_COUNT;
     const start = currentIndex + 1;
-    const end = Math.min(sentences.length - 1, currentIndex + PREFETCH_AHEAD_COUNT);
+    const end = Math.min(sentences.length - 1, currentIndex + aheadCount);
 
     for (let i = start; i <= end; i++) {
       const sentence = sentences[i];

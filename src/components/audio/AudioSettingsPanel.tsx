@@ -88,6 +88,9 @@ export function AudioSettingsPanel() {
     "all"
   );
 
+  // Sync tierTab if settings migrated externally
+  const activeTierTab = selectedVoice.tier === tierTab ? tierTab : selectedVoice.tier;
+
   const handleSelectTier = (tier: "pro" | "standard") => {
     setTierTab(tier);
     if (selectedVoice.tier !== tier) {
@@ -122,7 +125,7 @@ export function AudioSettingsPanel() {
 
   const filteredVoices = VIETNAMESE_NEURAL_VOICES.filter(
     (v) =>
-      v.tier === tierTab &&
+      v.tier === activeTierTab &&
       (genderFilter === "all" || v.gender === genderFilter)
   );
 
@@ -143,11 +146,11 @@ export function AudioSettingsPanel() {
             className="rounded-xl border px-3 py-2.5 text-left transition-colors"
             style={{
               backgroundColor:
-                tierTab === "pro"
+                activeTierTab === "pro"
                   ? "color-mix(in srgb, var(--reader-accent, #D99B52) 15%, var(--reader-bg, #16171A))"
                   : "var(--reader-bg, #16171A)",
               borderColor:
-                tierTab === "pro"
+                activeTierTab === "pro"
                   ? "var(--reader-accent, #D99B52)"
                   : "var(--reader-border, #2E313B)",
             }}
@@ -163,7 +166,7 @@ export function AudioSettingsPanel() {
               className="mt-0.5 text-[11px]"
               style={{ color: "var(--reader-muted, #9CA3AF)" }}
             >
-              8 giọng Việt AI tự nhiên
+              6 giọng Việt AI tự nhiên
             </p>
           </button>
 
@@ -174,11 +177,11 @@ export function AudioSettingsPanel() {
             className="rounded-xl border px-3 py-2.5 text-left transition-colors"
             style={{
               backgroundColor:
-                tierTab === "standard"
+                activeTierTab === "standard"
                   ? "color-mix(in srgb, var(--reader-accent, #D99B52) 15%, var(--reader-bg, #16171A))"
                   : "var(--reader-bg, #16171A)",
               borderColor:
-                tierTab === "standard"
+                activeTierTab === "standard"
                   ? "var(--reader-accent, #D99B52)"
                   : "var(--reader-border, #2E313B)",
             }}
@@ -201,9 +204,9 @@ export function AudioSettingsPanel() {
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <label className="text-xs font-semibold uppercase tracking-wide opacity-80">
-            {tierTab === "pro"
+            {activeTierTab === "pro"
               ? "Chọn giọng Pro tiếng Việt"
-              : "Chọn giọng Thường tiếng Việt"}
+              : "Chọn giọng Tiêu chuẩn"}
           </label>
           <div className="flex gap-1">
             {(

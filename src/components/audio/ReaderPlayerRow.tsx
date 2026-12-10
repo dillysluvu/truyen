@@ -61,9 +61,7 @@ export function ReaderPlayerRow({
     (v) => v.id === settings.voiceId
   );
   const isProVoice = voiceSpec?.tier === "pro" && !isProFallback && !isFallbackMode;
-  const shortVoiceName = voiceSpec
-    ? voiceSpec.name.replace(/\s+Pro$/, "")
-    : "Giọng đọc";
+  const shortVoiceName = voiceSpec ? voiceSpec.name : "Giọng đọc";
   const totalParagraphs = Math.max(1, activeChapter.paragraphs.length);
 
   return (

@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import {
   DEFAULT_TTS_SETTINGS,
+  VIETNAMESE_NEURAL_VOICES,
   type Chapter,
   type Novel,
   type ReaderSettings,
@@ -20,6 +21,7 @@ import {
 } from "@/types/novel";
 import { getSettings, saveSettings } from "@/lib/db/database";
 import {
+  groupSentencesForProTTS,
   groupSentencesForTTS,
   splitVietnameseSentences,
 } from "./sentenceSplitter";
@@ -76,6 +78,38 @@ export interface TTSContextValue {
   cancelSleepTimer: () => void;
   setExpanded: (expanded: boolean) => void;
   previewVoice: (voiceId: string, rate?: number, pitch?: number) => Promise<void>;
+}
+
+function isGeminiVoice(voiceId: string): boolean {
+  return (
+    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine === "gemini"
+  );
+}
+
+function buildChunksForChapter(chapter: Chapter, voiceId: string): TTSSentence[] {
+  const base = splitVietnameseSentences(chapter.paragraphs);
+  return isGeminiVoice(voiceId)
+    ? groupSentencesForProTTS(base, 900)
+    : groupSentencesForTTS(base, 260);
+}
+
+function findChunkIndexForParagraph(
+  list: TTSSentence[],
+  paragraphIndex: number
+): number {
+  if (list.length === 0) return 0;
+  // Prefer exact or enclosing chunk (last chunk whose starting paragraphIndex <= target)
+  let enclosingIdx = -1;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].paragraphIndex <= paragraphIndex) {
+      enclosingIdx = i;
+    } else {
+      break;
+    }
+  }
+  if (enclosingIdx >= 0) return enclosingIdx;
+  const nextIdx = list.findIndex((s) => s.paragraphIndex >= paragraphIndex);
+  return nextIdx >= 0 ? nextIdx : 0;
 }
 
 const TTSContext = createContext<TTSContextValue | null>(null);
@@ -236,10 +270,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   }, [sleepTimer.mode]);
 
   const loadChapterState = useCallback(
-    (novel: Novel, chapter: Chapter): TTSSentence[] => {
-      const nextSentences = groupSentencesForTTS(
-        splitVietnameseSentences(chapter.paragraphs),
-        280
+    (novel: Novel, chapter: Chapter, voiceId?: string): TTSSentence[] => {
+      const nextSentences = buildChunksForChapter(
+        chapter,
+        voiceId ?? settingsRef.current.voiceId
       );
       setActiveNovel(novel);
       setActiveChapter(chapter);
@@ -322,8 +356,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         void audioEngine.setKeepAwake(true);
       }
 
-      // Prefetch upcoming 1-2 sentences in parallel
-      if (!isFallbackRef.current) {
+      const isPro = isGeminiVoice(settingsRef.current.voiceId);
+
+      // Edge TTS prefetches immediately; Gemini Pro waits until current chunk starts playing to avoid parallel 429 bursts
+      if (!isFallbackRef.current && !isPro) {
         audioEngine.prefetchUpcoming(list, idx, settingsRef.current);
       }
 
@@ -334,6 +370,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         onPlaying: () => {
           setIsLoading(false);
           setIsPlaying(true);
+          if (!isFallbackRef.current && isPro) {
+            audioEngine.prefetchUpcoming(list, idx, settingsRef.current);
+          }
         },
         onEnded: () => {
           const nextIdx = sentenceIndexRef.current + 1;
@@ -393,10 +432,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       const list = sentencesRef.current;
       if (list.length === 0) return;
 
-      const targetIdx = list.findIndex(
-        (s) => s.paragraphIndex >= paragraphIndex
-      );
-      await playSentenceAtIndex(targetIdx >= 0 ? targetIdx : 0);
+      const targetIdx = findChunkIndexForParagraph(list, paragraphIndex);
+      await playSentenceAtIndex(targetIdx);
     },
     [playSentenceAtIndex]
   );
@@ -424,12 +461,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     async (paragraphIndex: number) => {
       audioEngine.unlockAudioSession();
       const list = sentencesRef.current;
-      const targetIdx = list.findIndex(
-        (s) => s.paragraphIndex >= paragraphIndex
-      );
-      if (targetIdx >= 0) {
-        await playSentenceAtIndex(targetIdx);
-      }
+      if (list.length === 0) return;
+      const targetIdx = findChunkIndexForParagraph(list, paragraphIndex);
+      await playSentenceAtIndex(targetIdx);
     },
     [playSentenceAtIndex]
   );
@@ -501,6 +535,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
   const updateSettings = useCallback(
     async (partial: Partial<TTSSettings>) => {
+      const prevVoiceId = settingsRef.current.voiceId;
+      const prevPara =
+        sentencesRef.current[sentenceIndexRef.current]?.paragraphIndex ?? 0;
       const merged: TTSSettings = { ...settingsRef.current, ...partial };
       settingsRef.current = merged;
       setSettings(merged);
@@ -510,11 +547,30 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         void audioEngine.setKeepAwake(partial.keepAwake);
       }
 
-      // Reset fallback mode if user explicitly switches provider back
-      if (partial.provider && partial.provider !== "web-speech") {
+      // Reset fallback mode if user explicitly switches provider or voice
+      if (
+        (partial.provider && partial.provider !== "web-speech") ||
+        (partial.voiceId && partial.voiceId !== prevVoiceId)
+      ) {
         setIsFallbackMode(false);
         isFallbackRef.current = false;
         setFallbackNotice(null);
+      }
+
+      // Re-chunk active chapter if switching between Pro and Standard tier
+      if (
+        activeChapterRef.current &&
+        isGeminiVoice(prevVoiceId) !== isGeminiVoice(merged.voiceId)
+      ) {
+        const rechunked = buildChunksForChapter(
+          activeChapterRef.current,
+          merged.voiceId
+        );
+        const mappedIdx = findChunkIndexForParagraph(rechunked, prevPara);
+        sentencesRef.current = rechunked;
+        sentenceIndexRef.current = mappedIdx;
+        setSentences(rechunked);
+        setCurrentSentenceIndex(mappedIdx);
       }
 
       try {
@@ -523,7 +579,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         // Ignore DB persistence errors
       }
 
-      // If currently playing, re-synthesize current sentence with new voice/speed/pitch
+      // If currently playing, re-synthesize current chunk with new voice/speed/pitch
       if (isPlayingRef.current) {
         await playSentenceAtIndex(sentenceIndexRef.current);
       }
