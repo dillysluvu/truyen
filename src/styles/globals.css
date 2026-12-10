@@ -1,0 +1,171 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+
+/* ==========================================================================
+   Truyện Âm PWA — Eye-Care Themes & Ergonomic Styles
+   Optimized for:
+   - iPhone 11 Pro Max (414x896, iOS 27 Safari / PWA, OLED)
+   - ASUS TUF F15 (1920x1080 @ 144Hz)
+   ========================================================================== */
+
+:root,
+[data-reader-theme="soft-dark"] {
+  color-scheme: dark;
+  --reader-bg: #16171a;
+  --reader-text: #c4c8d0;
+  --reader-muted: #848b98;
+  --reader-surface: #1f2127;
+  --reader-border: #2e313b;
+  --reader-accent: #d99b52;
+  --reader-highlight-bg: rgba(217, 155, 82, 0.14);
+  --reader-highlight-border: rgba(217, 155, 82, 0.45);
+}
+
+[data-reader-theme="oled-black"] {
+  color-scheme: dark;
+  --reader-bg: #000000;
+  --reader-text: #9da1a8;
+  --reader-muted: #696e77;
+  --reader-surface: #0f1013;
+  --reader-border: #202228;
+  --reader-accent: #c8914b;
+  --reader-highlight-bg: rgba(200, 145, 75, 0.14);
+  --reader-highlight-border: rgba(200, 145, 75, 0.45);
+}
+
+[data-reader-theme="sepia"] {
+  color-scheme: light;
+  --reader-bg: #f4ecd8;
+  --reader-text: #433422;
+  --reader-muted: #7a664c;
+  --reader-surface: #ece1c6;
+  --reader-border: #d9c9a5;
+  --reader-accent: #9a5b25;
+  --reader-highlight-bg: rgba(154, 91, 37, 0.12);
+  --reader-highlight-border: rgba(154, 91, 37, 0.4);
+}
+
+[data-reader-theme="matcha"] {
+  color-scheme: light;
+  --reader-bg: #e8f0e5;
+  --reader-text: #263326;
+  --reader-muted: #536954;
+  --reader-surface: #dce7d8;
+  --reader-border: #c1d3bc;
+  --reader-accent: #2e6b42;
+  --reader-highlight-bg: rgba(46, 107, 66, 0.12);
+  --reader-highlight-border: rgba(46, 107, 66, 0.4);
+}
+
+[data-reader-theme="warm-light"] {
+  color-scheme: light;
+  --reader-bg: #faf9f6;
+  --reader-text: #222222;
+  --reader-muted: #666560;
+  --reader-surface: #f1efe9;
+  --reader-border: #e2dfd7;
+  --reader-accent: #b45309;
+  --reader-highlight-bg: rgba(180, 83, 9, 0.1);
+  --reader-highlight-border: rgba(180, 83, 9, 0.35);
+}
+
+/* Base layout & horizontal overflow prevention */
+html,
+body {
+  background-color: var(--reader-bg);
+  color: var(--reader-text);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Global iOS Safari anti-zoom rule on form controls */
+input,
+select,
+textarea {
+  font-size: max(16px, 1rem);
+}
+
+/* Touch & tap ergonomics for mobile */
+button,
+a,
+[role="button"],
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* Dynamic viewport height utilities (avoid 100vh trap on iOS Safari) */
+.min-h-dvh-safe {
+  min-height: 100dvh;
+}
+
+.h-dvh-safe {
+  height: 100dvh;
+}
+
+/* Safe-area inset helpers for iPhone notch & home indicator */
+.safe-top {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+.safe-bottom-bar {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+/* Prevent scroll chaining on drawers, sheets, and sidebars */
+.overscroll-contain-sheet {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* GPU-accelerated 144Hz smooth transitions */
+.gpu-transition {
+  will-change: transform, opacity;
+  transition-property: transform, opacity;
+  transition-duration: 240ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Vietnamese font family utilities */
+.font-reader-literata {
+  font-family: var(--font-literata), Georgia, serif;
+}
+
+.font-reader-lora {
+  font-family: var(--font-lora), Georgia, serif;
+}
+
+.font-reader-merriweather {
+  font-family: var(--font-merriweather), Georgia, serif;
+}
+
+.font-reader-be-vietnam {
+  font-family: var(--font-be-vietnam), system-ui, -apple-system, sans-serif;
+}
+
+/* Subtle scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--reader-border);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--reader-muted);
+}

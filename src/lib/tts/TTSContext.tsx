@@ -1,0 +1,642 @@
+"use client";
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  DEFAULT_TTS_SETTINGS,
+  type Chapter,
+  type Novel,
+  type SleepTimerState,
+  type TTSSentence,
+  type TTSSettings,
+} from "@/types/novel";
+import { getSettings, saveSettings } from "@/lib/db/database";
+import { splitVietnameseSentences } from "./sentenceSplitter";
+import {
+  createInitialSleepTimer,
+  shouldStopOnChapterEnd,
+  startDurationTimer,
+  startEndOfChapterTimer,
+  tickSleepTimer,
+} from "./sleepTimer";
+import { audioEngine } from "./audioEngine";
+import { edgeTTSAdapter, webSpeechFallbackAdapter } from "./adapters";
+
+export type ChapterChangeRequester = (
+  nextIndex: number
+) => Promise<Chapter | null>;
+
+export interface TTSContextValue {
+  // State
+  isPlaying: boolean;
+  isLoading: boolean;
+  isActive: boolean;
+  isFallbackMode: boolean;
+  fallbackNotice: string | null;
+  error: string | null;
+  activeNovel: Novel | null;
+  activeChapter: Chapter | null;
+  sentences: TTSSentence[];
+  currentSentenceIndex: number;
+  currentParagraphIndex: number;
+  settings: TTSSettings;
+  sleepTimer: SleepTimerState;
+  isExpanded: boolean;
+
+  // Actions
+  loadChapterForTTS: (
+    novel: Novel,
+    chapter: Chapter,
+    onRequestChapterChange?: ChapterChangeRequester
+  ) => void;
+  playFromParagraph: (paragraphIndex?: number) => Promise<void>;
+  togglePlay: () => Promise<void>;
+  pause: () => void;
+  stop: () => void;
+  nextSentence: () => Promise<void>;
+  prevSentence: () => Promise<void>;
+  jumpToParagraph: (paragraphIndex: number) => Promise<void>;
+  nextChapter: () => Promise<void>;
+  prevChapter: () => Promise<void>;
+  updateSettings: (partial: Partial<TTSSettings>) => Promise<void>;
+  setSleepTimerDuration: (minutes: number) => void;
+  setSleepTimerEndOfChapter: () => void;
+  cancelSleepTimer: () => void;
+  setExpanded: (expanded: boolean) => void;
+  previewVoice: (voiceId: string, rate?: number, pitch?: number) => Promise<void>;
+}
+
+const TTSContext = createContext<TTSContextValue | null>(null);
+
+export function TTSProvider({ children }: { children: React.ReactNode }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isActive, setIsActive] = useState(false);
+  const [isFallbackMode, setIsFallbackMode] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [activeNovel, setActiveNovel] = useState<Novel | null>(null);
+  const [activeChapter, setActiveChapter] = useState<Chapter | null>(null);
+  const [sentences, setSentences] = useState<TTSSentence[]>([]);
+  const [currentSentenceIndex, setCurrentSentenceIndex] = useState(0);
+  const [settings, setSettings] = useState<TTSSettings>(DEFAULT_TTS_SETTINGS);
+  const [sleepTimer, setSleepTimer] = useState<SleepTimerState>(() =>
+    createInitialSleepTimer()
+  );
+  const [isExpanded, setExpanded] = useState(false);
+
+  // Refs for synchronous access inside audio callbacks without stale closures
+  const chapterChangeRef = useRef<ChapterChangeRequester | null>(null);
+  const sentencesRef = useRef<TTSSentence[]>([]);
+  const sentenceIndexRef = useRef(0);
+  const settingsRef = useRef<TTSSettings>(DEFAULT_TTS_SETTINGS);
+  const activeNovelRef = useRef<Novel | null>(null);
+  const activeChapterRef = useRef<Chapter | null>(null);
+  const sleepTimerRef = useRef<SleepTimerState>(sleepTimer);
+  const isPlayingRef = useRef(false);
+  const isFallbackRef = useRef(false);
+  const playSentenceAtIndexRef = useRef<(idx: number) => Promise<void>>(
+    async () => {}
+  );
+
+  useEffect(() => {
+    sentencesRef.current = sentences;
+    sentenceIndexRef.current = currentSentenceIndex;
+    settingsRef.current = settings;
+    activeNovelRef.current = activeNovel;
+    activeChapterRef.current = activeChapter;
+    sleepTimerRef.current = sleepTimer;
+    isPlayingRef.current = isPlaying;
+    isFallbackRef.current = isFallbackMode;
+  }, [
+    sentences,
+    currentSentenceIndex,
+    settings,
+    activeNovel,
+    activeChapter,
+    sleepTimer,
+    isPlaying,
+    isFallbackMode,
+  ]);
+
+  const currentParagraphIndex = useMemo(() => {
+    const s = sentences[currentSentenceIndex];
+    return s ? s.paragraphIndex : 0;
+  }, [sentences, currentSentenceIndex]);
+
+  // Attach persistent <audio> element once on mount
+  useEffect(() => {
+    audioEngine.attachAudioElement(audioRef.current);
+    return () => {
+      audioEngine.stop();
+    };
+  }, []);
+
+  // Load persisted TTS settings from IndexedDB
+  useEffect(() => {
+    let mounted = true;
+    getSettings()
+      .then((readerSettings) => {
+        if (!mounted || !readerSettings?.tts) return;
+        setSettings(readerSettings.tts);
+        void audioEngine.setKeepAwake(readerSettings.tts.keepAwake);
+      })
+      .catch(() => {
+        // Use defaults if DB unavailable
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Sync Media Session metadata whenever active novel/chapter changes
+  useEffect(() => {
+    if (!activeNovel || !activeChapter) return;
+    void audioEngine.updateMediaSessionMetadata({
+      title: activeChapter.title,
+      artist: activeNovel.author || "Truyện Âm",
+      album: activeNovel.title,
+      coverUrl: activeNovel.coverUrl,
+    });
+  }, [activeNovel, activeChapter]);
+
+  const stop = useCallback(() => {
+    audioEngine.stop();
+    setIsPlaying(false);
+    setIsLoading(false);
+    setIsActive(false);
+    setExpanded(false);
+    setSleepTimer(createInitialSleepTimer());
+  }, []);
+
+  const pause = useCallback(() => {
+    audioEngine.pause();
+    setIsPlaying(false);
+    setIsLoading(false);
+  }, []);
+
+  // Sleep Timer 1-second tick interval
+  useEffect(() => {
+    if (sleepTimer.mode !== "duration") return;
+
+    const timer = window.setInterval(() => {
+      const { state: nextState, shouldStop } = tickSleepTimer(
+        sleepTimerRef.current,
+        Date.now()
+      );
+      setSleepTimer(nextState);
+      audioEngine.setVolumeFactor(nextState.volumeFactor);
+
+      if (shouldStop) {
+        audioEngine.pause();
+        audioEngine.setVolumeFactor(1);
+        setIsPlaying(false);
+        setIsLoading(false);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [sleepTimer.mode]);
+
+  const loadChapterState = useCallback(
+    (novel: Novel, chapter: Chapter): TTSSentence[] => {
+      const nextSentences = splitVietnameseSentences(chapter.paragraphs);
+      setActiveNovel(novel);
+      setActiveChapter(chapter);
+      setSentences(nextSentences);
+      setCurrentSentenceIndex(0);
+      setError(null);
+      sentencesRef.current = nextSentences;
+      sentenceIndexRef.current = 0;
+      activeNovelRef.current = novel;
+      activeChapterRef.current = chapter;
+      return nextSentences;
+    },
+    []
+  );
+
+  const handleChapterFinished = useCallback(async () => {
+    if (shouldStopOnChapterEnd(sleepTimerRef.current)) {
+      audioEngine.pause();
+      setIsPlaying(false);
+      setIsLoading(false);
+      setSleepTimer(createInitialSleepTimer());
+      return;
+    }
+
+    const currentChapter = activeChapterRef.current;
+    const currentNovel = activeNovelRef.current;
+    const requester = chapterChangeRef.current;
+
+    if (
+      settingsRef.current.autoAdvanceChapter &&
+      requester &&
+      currentChapter &&
+      currentNovel
+    ) {
+      setIsLoading(true);
+      try {
+        const nextChap = await requester(currentChapter.index + 1);
+        if (nextChap) {
+          audioEngine.clearPrefetchCache();
+          const nextSentences = loadChapterState(currentNovel, nextChap);
+          if (nextSentences.length > 0) {
+            await playSentenceAtIndexRef.current(0);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to clean stop if next chapter cannot be loaded
+      }
+    }
+
+    audioEngine.pause();
+    setIsPlaying(false);
+    setIsLoading(false);
+  }, [loadChapterState]);
+
+  const playSentenceAtIndex = useCallback(
+    async (idx: number) => {
+      const list = sentencesRef.current;
+      if (list.length === 0) {
+        setError("Chương này không có nội dung văn bản để đọc.");
+        setIsPlaying(false);
+        setIsLoading(false);
+        return;
+      }
+
+      if (idx < 0) idx = 0;
+      if (idx >= list.length) {
+        await handleChapterFinished();
+        return;
+      }
+
+      const sentence = list[idx];
+      sentenceIndexRef.current = idx;
+      setCurrentSentenceIndex(idx);
+      setIsActive(true);
+      setIsLoading(true);
+      setError(null);
+
+      if (settingsRef.current.keepAwake) {
+        void audioEngine.setKeepAwake(true);
+      }
+
+      // Prefetch upcoming 1-2 sentences in parallel
+      if (!isFallbackRef.current) {
+        audioEngine.prefetchUpcoming(list, idx, settingsRef.current);
+      }
+
+      await audioEngine.playSentence({
+        sentence,
+        settings: settingsRef.current,
+        forceFallback: isFallbackRef.current,
+        onPlaying: () => {
+          setIsLoading(false);
+          setIsPlaying(true);
+        },
+        onEnded: () => {
+          const nextIdx = sentenceIndexRef.current + 1;
+          void playSentenceAtIndexRef.current(nextIdx);
+        },
+        onFallbackActivated: (notice) => {
+          setIsFallbackMode(true);
+          isFallbackRef.current = true;
+          setFallbackNotice(notice);
+        },
+        onError: (msg) => {
+          setError(msg);
+          setIsLoading(false);
+          setIsPlaying(false);
+        },
+      });
+    },
+    [handleChapterFinished]
+  );
+
+  useEffect(() => {
+    playSentenceAtIndexRef.current = playSentenceAtIndex;
+  }, [playSentenceAtIndex]);
+
+  const loadChapterForTTS = useCallback(
+    (
+      novel: Novel,
+      chapter: Chapter,
+      onRequestChapterChange?: ChapterChangeRequester
+    ) => {
+      if (onRequestChapterChange) {
+        chapterChangeRef.current = onRequestChapterChange;
+      }
+      const isSameChapter =
+        activeNovelRef.current?.id === novel.id &&
+        activeChapterRef.current?.id === chapter.id;
+      if (isSameChapter && sentencesRef.current.length > 0) {
+        return;
+      }
+      audioEngine.clearPrefetchCache();
+      loadChapterState(novel, chapter);
+    },
+    [loadChapterState]
+  );
+
+  const playFromParagraph = useCallback(
+    async (paragraphIndex = 0) => {
+      // Synchronously unlock iOS WebKit audio session inside user tap gesture
+      audioEngine.unlockAudioSession();
+      setIsFallbackMode(false);
+      isFallbackRef.current = false;
+      setFallbackNotice(null);
+
+      const list = sentencesRef.current;
+      if (list.length === 0) return;
+
+      const targetIdx = list.findIndex(
+        (s) => s.paragraphIndex >= paragraphIndex
+      );
+      await playSentenceAtIndex(targetIdx >= 0 ? targetIdx : 0);
+    },
+    [playSentenceAtIndex]
+  );
+
+  const togglePlay = useCallback(async () => {
+    if (isPlayingRef.current) {
+      pause();
+      return;
+    }
+    audioEngine.unlockAudioSession();
+    await playSentenceAtIndex(sentenceIndexRef.current);
+  }, [pause, playSentenceAtIndex]);
+
+  const nextSentence = useCallback(async () => {
+    audioEngine.unlockAudioSession();
+    await playSentenceAtIndex(sentenceIndexRef.current + 1);
+  }, [playSentenceAtIndex]);
+
+  const prevSentence = useCallback(async () => {
+    audioEngine.unlockAudioSession();
+    await playSentenceAtIndex(Math.max(0, sentenceIndexRef.current - 1));
+  }, [playSentenceAtIndex]);
+
+  const jumpToParagraph = useCallback(
+    async (paragraphIndex: number) => {
+      audioEngine.unlockAudioSession();
+      const list = sentencesRef.current;
+      const targetIdx = list.findIndex(
+        (s) => s.paragraphIndex >= paragraphIndex
+      );
+      if (targetIdx >= 0) {
+        await playSentenceAtIndex(targetIdx);
+      }
+    },
+    [playSentenceAtIndex]
+  );
+
+  const switchChapter = useCallback(
+    async (delta: -1 | 1) => {
+      const currentChapter = activeChapterRef.current;
+      const currentNovel = activeNovelRef.current;
+      const requester = chapterChangeRef.current;
+      if (!currentChapter || !currentNovel || !requester) return;
+
+      const targetIndex = currentChapter.index + delta;
+      if (targetIndex < 1) return;
+
+      audioEngine.unlockAudioSession();
+      setIsLoading(true);
+      try {
+        const nextChap = await requester(targetIndex);
+        if (!nextChap) {
+          setIsLoading(false);
+          return;
+        }
+        audioEngine.clearPrefetchCache();
+        loadChapterState(currentNovel, nextChap);
+        await playSentenceAtIndex(0);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Không thể chuyển chương."
+        );
+        setIsLoading(false);
+      }
+    },
+    [loadChapterState, playSentenceAtIndex]
+  );
+
+  const nextChapter = useCallback(() => switchChapter(1), [switchChapter]);
+  const prevChapter = useCallback(() => switchChapter(-1), [switchChapter]);
+
+  // Register Media Session lock-screen & headphone handlers
+  useEffect(() => {
+    audioEngine.registerMediaSessionHandlers({
+      onPlay: () => {
+        void togglePlay();
+      },
+      onPause: () => {
+        pause();
+      },
+      onPrevChapter: () => {
+        void prevChapter();
+      },
+      onNextChapter: () => {
+        void nextChapter();
+      },
+      onPrevParagraph: () => {
+        void jumpToParagraph(Math.max(0, currentParagraphIndex - 1));
+      },
+      onNextParagraph: () => {
+        void jumpToParagraph(currentParagraphIndex + 1);
+      },
+    });
+  }, [
+    togglePlay,
+    pause,
+    prevChapter,
+    nextChapter,
+    jumpToParagraph,
+    currentParagraphIndex,
+  ]);
+
+  const updateSettings = useCallback(
+    async (partial: Partial<TTSSettings>) => {
+      const merged: TTSSettings = { ...settingsRef.current, ...partial };
+      settingsRef.current = merged;
+      setSettings(merged);
+      audioEngine.clearPrefetchCache();
+
+      if (partial.keepAwake !== undefined) {
+        void audioEngine.setKeepAwake(partial.keepAwake);
+      }
+
+      // Reset fallback mode if user explicitly switches provider back
+      if (partial.provider && partial.provider !== "web-speech") {
+        setIsFallbackMode(false);
+        isFallbackRef.current = false;
+        setFallbackNotice(null);
+      }
+
+      try {
+        await saveSettings({ tts: merged });
+      } catch {
+        // Ignore DB persistence errors
+      }
+
+      // If currently playing, re-synthesize current sentence with new voice/speed/pitch
+      if (isPlayingRef.current) {
+        await playSentenceAtIndex(sentenceIndexRef.current);
+      }
+    },
+    [playSentenceAtIndex]
+  );
+
+  const setSleepTimerDuration = useCallback((minutes: number) => {
+    audioEngine.setVolumeFactor(1);
+    setSleepTimer(startDurationTimer(minutes));
+  }, []);
+
+  const setSleepTimerEndOfChapter = useCallback(() => {
+    audioEngine.setVolumeFactor(1);
+    setSleepTimer(startEndOfChapterTimer());
+  }, []);
+
+  const cancelSleepTimer = useCallback(() => {
+    audioEngine.setVolumeFactor(1);
+    setSleepTimer(createInitialSleepTimer());
+  }, []);
+
+  const previewVoice = useCallback(
+    async (voiceId: string, rate?: number, pitch?: number) => {
+      audioEngine.unlockAudioSession();
+      const previewSettings: TTSSettings = {
+        ...settingsRef.current,
+        voiceId,
+        rate: rate ?? settingsRef.current.rate,
+        pitch: pitch ?? settingsRef.current.pitch,
+      };
+      const sampleText =
+        "Xin chào, đây là giọng đọc thử nghiệm trên Truyện Âm.";
+
+      try {
+        const blob = await edgeTTSAdapter.synthesizeToBlob(
+          sampleText,
+          previewSettings
+        );
+        const url = URL.createObjectURL(blob);
+        const audio = audioEngine.getAudioElement();
+        if (audio) {
+          audioEngine.pause();
+          setIsPlaying(false);
+          audio.onended = () => {
+            URL.revokeObjectURL(url);
+          };
+          audio.src = url;
+          await audio.play();
+        } else {
+          URL.revokeObjectURL(url);
+        }
+      } catch {
+        webSpeechFallbackAdapter.speak(sampleText, previewSettings);
+      }
+    },
+    []
+  );
+
+  const value = useMemo<TTSContextValue>(
+    () => ({
+      isPlaying,
+      isLoading,
+      isActive,
+      isFallbackMode,
+      fallbackNotice,
+      error,
+      activeNovel,
+      activeChapter,
+      sentences,
+      currentSentenceIndex,
+      currentParagraphIndex,
+      settings,
+      sleepTimer,
+      isExpanded,
+      loadChapterForTTS,
+      playFromParagraph,
+      togglePlay,
+      pause,
+      stop,
+      nextSentence,
+      prevSentence,
+      jumpToParagraph,
+      nextChapter,
+      prevChapter,
+      updateSettings,
+      setSleepTimerDuration,
+      setSleepTimerEndOfChapter,
+      cancelSleepTimer,
+      setExpanded,
+      previewVoice,
+    }),
+    [
+      isPlaying,
+      isLoading,
+      isActive,
+      isFallbackMode,
+      fallbackNotice,
+      error,
+      activeNovel,
+      activeChapter,
+      sentences,
+      currentSentenceIndex,
+      currentParagraphIndex,
+      settings,
+      sleepTimer,
+      isExpanded,
+      loadChapterForTTS,
+      playFromParagraph,
+      togglePlay,
+      pause,
+      stop,
+      nextSentence,
+      prevSentence,
+      jumpToParagraph,
+      nextChapter,
+      prevChapter,
+      updateSettings,
+      setSleepTimerDuration,
+      setSleepTimerEndOfChapter,
+      cancelSleepTimer,
+      previewVoice,
+    ]
+  );
+
+  return (
+    <TTSContext.Provider value={value}>
+      {/* Single persistent <audio> element for iOS WebKit background playback */}
+      <audio
+        ref={audioRef}
+        playsInline
+        preload="auto"
+        className="hidden"
+        aria-hidden="true"
+      />
+      {children}
+    </TTSContext.Provider>
+  );
+}
+
+export function useTTS(): TTSContextValue {
+  const ctx = useContext(TTSContext);
+  if (!ctx) {
+    throw new Error("useTTS phải được sử dụng bên trong <TTSProvider>.");
+  }
+  return ctx;
+}

@@ -1,0 +1,77 @@
+import type { Metadata, Viewport } from "next";
+import {
+  Literata,
+  Lora,
+  Merriweather,
+  Be_Vietnam_Pro,
+} from "next/font/google";
+import "@/styles/globals.css";
+import { AppProviders } from "@/components/reader/AppProviders";
+
+const literata = Literata({
+  subsets: ["vietnamese", "latin"],
+  variable: "--font-literata",
+  display: "swap",
+});
+
+const lora = Lora({
+  subsets: ["vietnamese", "latin"],
+  variable: "--font-lora",
+  display: "swap",
+});
+
+const merriweather = Merriweather({
+  subsets: ["vietnamese", "latin"],
+  weight: ["400", "700"],
+  variable: "--font-merriweather",
+  display: "swap",
+});
+
+const beVietnamPro = Be_Vietnam_Pro({
+  subsets: ["vietnamese", "latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-be-vietnam",
+  display: "swap",
+});
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#16171A",
+};
+
+export const metadata: Metadata = {
+  title: "Truyện Âm — Đọc & Nghe Truyện Chữ",
+  description:
+    "Ứng dụng đọc và nghe truyện chữ tiếng Việt bảo vệ mắt, tối ưu cho iPhone OLED và Desktop 144Hz.",
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Truyện Âm",
+  },
+  icons: {
+    icon: "/icons/icon-192.png",
+    apple: "/icons/apple-touch-icon.png",
+  },
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html
+      lang="vi"
+      data-reader-theme="soft-dark"
+      suppressHydrationWarning
+      className={`${literata.variable} ${lora.variable} ${merriweather.variable} ${beVietnamPro.variable}`}
+    >
+      <body className="min-h-dvh-safe font-reader-be-vietnam antialiased selection:bg-amber-500/25">
+        <AppProviders>{children}</AppProviders>
+      </body>
+    </html>
+  );
+}

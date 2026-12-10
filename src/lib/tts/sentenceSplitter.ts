@@ -1,0 +1,135 @@
+import type { TTSSentence } from "@/types/novel";
+
+const MAX_SENTENCE_CHARS = 260;
+
+// Common abbreviations that contain a dot and should not trigger a sentence break
+const ABBREVIATION_PATTERN =
+  /(?:TP\.HCM|Tp\.HCM|TP\.|Tp\.|Th\.S|TS\.|PGS\.|GS\.|BS\.|KS\.|CN\.|Mr\.|Mrs\.|Ms\.|Dr\.|Prof\.|St\.|v\.v\.|etc\.|Q\.\d+|P\.\d+)/gi;
+
+const DOT_PLACEHOLDER = "\uE000";
+
+/**
+ * Protects decimal numbers, ellipsis, and common abbreviations from premature
+ * sentence splitting, then restores them afterwards.
+ */
+function protectNonBreakingDots(text: string): string {
+  let out = text;
+  // Protect decimal/version numbers like 1.5, 2.0.1, 100.000
+  out = out.replace(/(\d)\.(\d)/g, `$1${DOT_PLACEHOLDER}$2`);
+  // Protect abbreviations like TP.HCM, Th.S, TS., v.v.
+  out = out.replace(ABBREVIATION_PATTERN, (match) =>
+    match.replace(/\./g, DOT_PLACEHOLDER)
+  );
+  // Protect single-letter initials followed by dot and uppercase letter (e.g. N.V.A)
+  out = out.replace(/\b([A-ZÀ-Ỹ])\.(?=[A-ZÀ-Ỹ])/g, `$1${DOT_PLACEHOLDER}`);
+  return out;
+}
+
+function restoreDots(text: string): string {
+  return text.replace(new RegExp(DOT_PLACEHOLDER, "g"), ".");
+}
+
+/**
+ * Splits a sentence exceeding MAX_SENTENCE_CHARS at natural clause boundaries
+ * (semicolon, comma, colon, dash, or whitespace) while keeping chunks non-empty.
+ */
+function splitLongSentence(sentence: string, maxChars: number): string[] {
+  const trimmed = sentence.trim();
+  if (!trimmed) return [];
+  if (trimmed.length <= maxChars) return [trimmed];
+
+  const chunks: string[] = [];
+  let remaining = trimmed;
+
+  while (remaining.length > maxChars) {
+    const window = remaining.slice(0, maxChars + 1);
+    let splitAt = -1;
+
+    // Prefer splitting after ; : , — – -
+    const clauseMatch = /.*[;:,—–-]\s+/.exec(window);
+    if (clauseMatch && clauseMatch[0].trim().length >= Math.floor(maxChars * 0.3)) {
+      splitAt = clauseMatch[0].length;
+    }
+
+    // Otherwise split at the last whitespace within maxChars
+    if (splitAt <= 0) {
+      const lastSpace = window.lastIndexOf(" ");
+      if (lastSpace > 0) {
+        splitAt = lastSpace + 1;
+      } else {
+        // Hard split if a single continuous token exceeds maxChars
+        splitAt = maxChars;
+      }
+    }
+
+    const head = remaining.slice(0, splitAt).trim();
+    if (head) {
+      chunks.push(head);
+    }
+    remaining = remaining.slice(splitAt).trim();
+  }
+
+  if (remaining) {
+    chunks.push(remaining);
+  }
+
+  return chunks;
+}
+
+/**
+ * Splits Vietnamese prose paragraphs into readable TTS sentences while preserving
+ * punctuation, closing quotes, abbreviations, and numeric decimals.
+ */
+export function splitVietnameseSentences(paragraphs: string[]): TTSSentence[] {
+  const results: TTSSentence[] = [];
+  let globalIndex = 0;
+
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+    const rawParagraph = paragraphs[pIdx];
+    if (!rawParagraph) continue;
+
+    const normalized = rawParagraph.replace(/\s+/g, " ").trim();
+    if (!normalized) continue;
+
+    const protectedText = protectNonBreakingDots(normalized);
+
+    // Match sentences ending with . ! ? … ... optionally followed by closing quotes/brackets
+    const sentenceRegex =
+      /[^.!?…]+(?:(?:\.{3}|[.!?…])+[”"»)'’\]]*)?|(?:\.{3}|[.!?…])+[”"»)'’\]]*/g;
+
+    const rawMatches = protectedText.match(sentenceRegex) ?? [protectedText];
+    const paragraphSentences: string[] = [];
+
+    for (const rawPart of rawMatches) {
+      const restored = restoreDots(rawPart).trim();
+      if (!restored) continue;
+
+      // If a match is only stray closing punctuation, merge it into the previous sentence
+      if (/^[”"»)'’\].,!?…]+$/.test(restored) && paragraphSentences.length > 0) {
+        paragraphSentences[paragraphSentences.length - 1] = `${
+          paragraphSentences[paragraphSentences.length - 1]
+        }${restored}`;
+        continue;
+      }
+
+      const bounded = splitLongSentence(restored, MAX_SENTENCE_CHARS);
+      for (const chunk of bounded) {
+        if (chunk.trim()) {
+          paragraphSentences.push(chunk.trim());
+        }
+      }
+    }
+
+    for (let sIdx = 0; sIdx < paragraphSentences.length; sIdx++) {
+      results.push({
+        globalIndex,
+        paragraphIndex: pIdx,
+        sentenceIndex: sIdx,
+        text: paragraphSentences[sIdx],
+      });
+      globalIndex++;
+    }
+  }
+
+  return results;
+}

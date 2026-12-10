@@ -1,0 +1,170 @@
+import { describe, expect, it } from "vitest";
+import { splitVietnameseSentences } from "@/lib/tts/sentenceSplitter";
+
+function extractWords(text: string): string[] {
+  return text
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0);
+}
+
+describe("splitVietnameseSentences", () => {
+  it("returns an empty array for empty or whitespace-only paragraphs", () => {
+    expect(splitVietnameseSentences([])).toEqual([]);
+    expect(splitVietnameseSentences(["", "   ", "\n\t  "])).toEqual([]);
+  });
+
+  it("preserves Vietnamese diacritics and terminal punctuation (., ?, !, …)", () => {
+    const paragraphs = [
+      "Màn đêm buông xuống Đại Khư. Ngươi có nghe thấy tiếng gió hú không? Cẩn thận đấy! Bóng tối đang tràn về…",
+    ];
+
+    const result = splitVietnameseSentences(paragraphs);
+    expect(result).toHaveLength(4);
+    expect(result.map((s) => s.text)).toEqual([
+      "Màn đêm buông xuống Đại Khư.",
+      "Ngươi có nghe thấy tiếng gió hú không?",
+      "Cẩn thận đấy!",
+      "Bóng tối đang tràn về…",
+    ]);
+    expect(result.map((s) => s.globalIndex)).toEqual([0, 1, 2, 3]);
+    expect(result.map((s) => s.paragraphIndex)).toEqual([0, 0, 0, 0]);
+    expect(result.map((s) => s.sentenceIndex)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("keeps closing quotes (”, \", ») attached to their sentence instead of splitting them away", () => {
+    const paragraphs = [
+      "Lão già khẽ cười: “Tần Mục, ngươi đã sẵn sàng chưa?” Cậu bé gật đầu! \"Ta không sợ bóng tối.\" Hắn thì thầm: «Rồi mọi chuyện sẽ sáng tỏ…» Mọi người lặng im.",
+    ];
+
+    const result = splitVietnameseSentences(paragraphs);
+
+    expect(result.length).toBeGreaterThanOrEqual(4);
+    // No sentence should start with an orphaned closing quote
+    for (const sentence of result) {
+      expect(sentence.text).not.toMatch(/^[”»]/);
+      expect(sentence.text.trim()).not.toBe('"');
+      expect(sentence.text.trim().length).toBeGreaterThan(1);
+    }
+
+    expect(result.some((s) => s.text.includes("chưa?”"))).toBe(true);
+    expect(result.some((s) => s.text.includes('tối."'))).toBe(true);
+    expect(result.some((s) => s.text.includes("tỏ…»"))).toBe(true);
+
+    // Ensure every word is preserved in exact order
+    const originalWords = extractWords(paragraphs[0]);
+    const splitWords = result.flatMap((s) => extractWords(s.text));
+    expect(splitWords).toEqual(originalWords);
+  });
+
+  it("does not split on decimal numbers (1.5, 3.14) or abbreviations (TP.HCM)", () => {
+    const paragraphs = [
+      "Tốc độ tu luyện tăng gấp 1.5 lần so với hôm qua tại TP.HCM. Đỉnh núi cao khoảng 3.14 dặm, khí linh nồng đậm gấp 2.5 lần bình thường!",
+    ];
+
+    const result = splitVietnameseSentences(paragraphs);
+    expect(result).toHaveLength(2);
+    expect(result[0].text).toContain("1.5");
+    expect(result[0].text).toContain("TP.HCM.");
+    expect(result[1].text).toContain("3.14");
+    expect(result[1].text).toContain("2.5");
+  });
+
+  it("maps paragraphIndex, sentenceIndex, and globalIndex accurately across multiple paragraphs including blank ones", () => {
+    const paragraphs = [
+      "Đoạn một câu một. Đoạn một câu hai!",
+      "   ",
+      "Đoạn ba không có dấu chấm cuối",
+      "Đoạn bốn câu một? Đoạn bốn câu hai… Đoạn bốn câu ba.",
+    ];
+
+    const result = splitVietnameseSentences(paragraphs);
+
+    expect(result).toHaveLength(6);
+
+    // Paragraph 0
+    expect(result[0]).toMatchObject({
+      globalIndex: 0,
+      paragraphIndex: 0,
+      sentenceIndex: 0,
+      text: "Đoạn một câu một.",
+    });
+    expect(result[1]).toMatchObject({
+      globalIndex: 1,
+      paragraphIndex: 0,
+      sentenceIndex: 1,
+      text: "Đoạn một câu hai!",
+    });
+
+    // Paragraph 1 is blank and skipped; Paragraph 2 preserves index 2
+    expect(result[2]).toMatchObject({
+      globalIndex: 2,
+      paragraphIndex: 2,
+      sentenceIndex: 0,
+      text: "Đoạn ba không có dấu chấm cuối",
+    });
+
+    // Paragraph 3 preserves index 3 and resets sentenceIndex to 0
+    expect(result[3]).toMatchObject({
+      globalIndex: 3,
+      paragraphIndex: 3,
+      sentenceIndex: 0,
+      text: "Đoạn bốn câu một?",
+    });
+    expect(result[4]).toMatchObject({
+      globalIndex: 4,
+      paragraphIndex: 3,
+      sentenceIndex: 1,
+      text: "Đoạn bốn câu hai…",
+    });
+    expect(result[5]).toMatchObject({
+      globalIndex: 5,
+      paragraphIndex: 3,
+      sentenceIndex: 2,
+      text: "Đoạn bốn câu ba.",
+    });
+  });
+
+  it("splits very long Vietnamese clauses into manageable chunks without dropping a single word", () => {
+    const longClause =
+      "Trong màn sương mù dày đặc phủ kín thung lũng phía tây, từng đợt gió lạnh thổi qua những rặng cổ thụ ngàn năm tuổi, mang theo mùi hương thảo mộc ngai ngái cùng tiếng suối chảy róc rách bên vách đá rêu phong; Tần Mục bước chậm rãi trên con đường mòn nhỏ hẹp, đôi mắt đen láy chăm chú quan sát từng dấu vết mờ nhạt còn sót lại trên mặt đất ẩm ướt, trong lòng không ngừng suy ngẫm về lời căn dặn kỳ lạ của bà Tư trước lúc hoàng hôn buông xuống, đồng thời siết chặt chuôi đao mổ heo lạnh buốt nơi thắt lưng để sẵn sàng ứng phó với mọi biến cố bất ngờ có thể ập đến trong bóng đêm sâu thẳm.";
+
+    expect(longClause.length).toBeGreaterThan(450);
+
+    const result = splitVietnameseSentences([longClause]);
+
+    expect(result.length).toBeGreaterThan(1);
+    for (const chunk of result) {
+      expect(chunk.text.trim().length).toBeGreaterThan(0);
+      expect(chunk.text.length).toBeLessThanOrEqual(360);
+      expect(chunk.paragraphIndex).toBe(0);
+    }
+
+    // Indices are sequential
+    expect(result.map((s) => s.sentenceIndex)).toEqual(
+      result.map((_, idx) => idx),
+    );
+    expect(result.map((s) => s.globalIndex)).toEqual(
+      result.map((_, idx) => idx),
+    );
+
+    // Zero words dropped or reordered
+    const originalWords = extractWords(longClause);
+    const reconstructedWords = result.flatMap((s) => extractWords(s.text));
+    expect(reconstructedWords).toEqual(originalWords);
+  });
+
+  it("splits an extremely long punctuation-free Vietnamese run-on clause without dropping words", () => {
+    const runOn = Array.from(
+      { length: 70 },
+      (_, i) => `linhkhí${i + 1}`,
+    ).join(" ");
+
+    const result = splitVietnameseSentences([runOn]);
+    expect(result.length).toBeGreaterThan(1);
+
+    const originalWords = extractWords(runOn);
+    const reconstructedWords = result.flatMap((s) => extractWords(s.text));
+    expect(reconstructedWords).toEqual(originalWords);
+  });
+});

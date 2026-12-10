@@ -1,0 +1,684 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  BookOpen,
+  Download,
+  Headphones,
+  Library,
+  Palette,
+  Play,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  deleteNovel,
+  ensureSeeded,
+  exportBackup,
+  getAllNovels,
+  getRecentProgress,
+  getSettings,
+  importBackup,
+  saveSettings,
+} from "@/lib/db/database";
+import {
+  READER_THEMES,
+  type BackupPayload,
+  type Novel,
+  type ReaderSettings,
+  type ReaderThemeId,
+  type ReadingProgress,
+} from "@/types/novel";
+
+const THEME_LIST = Object.values(READER_THEMES);
+
+export default function LibraryClient() {
+  const [novels, setNovels] = useState<Novel[]>([]);
+  const [recentItems, setRecentItems] = useState<
+    Array<{ progress: ReadingProgress; novel: Novel }>
+  >([]);
+  const [settings, setSettings] = useState<ReaderSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedGenre, setSelectedGenre] = useState<string>("Tất cả");
+  const [showThemeMenu, setShowThemeMenu] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  }, []);
+
+  const loadLibrary = useCallback(async () => {
+    try {
+      await ensureSeeded();
+      const [allNovels, recent, currentSettings] = await Promise.all([
+        getAllNovels(),
+        getRecentProgress(4),
+        getSettings(),
+      ]);
+      setNovels(allNovels);
+      setRecentItems(recent);
+      setSettings(currentSettings);
+      if (typeof document !== "undefined") {
+        document.documentElement.setAttribute(
+          "data-reader-theme",
+          currentSettings.theme
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLibrary();
+
+    const handleSettingsUpdate = (e: Event) => {
+      const custom = e as CustomEvent<ReaderSettings>;
+      if (custom.detail) {
+        setSettings(custom.detail);
+        document.documentElement.setAttribute(
+          "data-reader-theme",
+          custom.detail.theme
+        );
+      }
+    };
+
+    window.addEventListener("truyenam:settings-updated", handleSettingsUpdate);
+    return () => {
+      window.removeEventListener(
+        "truyenam:settings-updated",
+        handleSettingsUpdate
+      );
+    };
+  }, [loadLibrary]);
+
+  const allGenres = useMemo(() => {
+    const genreSet = new Set<string>();
+    for (const novel of novels) {
+      for (const g of novel.genres) {
+        genreSet.add(g);
+      }
+    }
+    return ["Tất cả", ...Array.from(genreSet)];
+  }, [novels]);
+
+  const filteredNovels = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return novels.filter((novel) => {
+      const matchesGenre =
+        selectedGenre === "Tất cả" || novel.genres.includes(selectedGenre);
+      if (!matchesGenre) return false;
+      if (!q) return true;
+      return (
+        novel.title.toLowerCase().includes(q) ||
+        novel.author.toLowerCase().includes(q) ||
+        novel.genres.some((g) => g.toLowerCase().includes(q))
+      );
+    });
+  }, [novels, searchQuery, selectedGenre]);
+
+  const handleThemeChange = async (themeId: ReaderThemeId) => {
+    const updated = await saveSettings({ theme: themeId });
+    setSettings(updated);
+    document.documentElement.setAttribute("data-reader-theme", themeId);
+    setShowThemeMenu(false);
+    showToast(`Đã chuyển giao diện: ${READER_THEMES[themeId].label}`);
+  };
+
+  const handleExportBackup = async () => {
+    try {
+      const payload = await exportBackup();
+      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `truyen-am-backup-${dateStr}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast("Đã xuất file sao lưu dữ liệu thành công.");
+    } catch {
+      showToast("Không thể xuất file sao lưu.");
+    }
+  };
+
+  const handleRestoreBackup = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    try {
+      const raw = await file.text();
+      const payload = JSON.parse(raw) as BackupPayload;
+      const result = await importBackup(payload);
+      await loadLibrary();
+      showToast(
+        `Đã khôi phục ${result.novelsImported} truyện (${result.chaptersImported} chương).`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "File sao lưu không hợp lệ."
+      );
+    }
+  };
+
+  const handleDeleteNovel = async (novel: Novel) => {
+    if (novel.isSeeded) return;
+    await deleteNovel(novel.id);
+    await loadLibrary();
+    showToast(`Đã xóa "${novel.title}".`);
+  };
+
+  const progressMap = useMemo(() => {
+    const map = new Map<string, ReadingProgress>();
+    for (const item of recentItems) {
+      map.set(item.novel.id, item.progress);
+    }
+    return map;
+  }, [recentItems]);
+
+  return (
+    <div
+      className="min-h-[100dvh] w-full overflow-x-hidden transition-colors duration-200"
+      style={{
+        backgroundColor: "var(--reader-bg, #16171A)",
+        color: "var(--reader-text, #C4C8D0)",
+      }}
+    >
+      {/* Hidden input for quick backup restore */}
+      <input
+        ref={restoreInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={handleRestoreBackup}
+      />
+
+      {/* Sticky Top Header */}
+      <header
+        className="sticky top-0 z-30 border-b backdrop-blur-md"
+        style={{
+          backgroundColor: "color-mix(in srgb, var(--reader-bg, #16171A) 88%, transparent)",
+          borderColor: "var(--reader-border, #2E313B)",
+          paddingTop: "env(safe-area-inset-top)",
+        }}
+      >
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <Link href="/" className="flex items-center gap-2.5">
+            <div
+              className="flex h-9 w-9 items-center justify-center rounded-xl shadow-sm"
+              style={{
+                backgroundColor: "var(--reader-accent, #D99B52)",
+                color: "#FFFFFF",
+              }}
+            >
+              <Headphones className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold leading-tight tracking-tight">
+                Truyện Âm
+              </h1>
+              <p
+                className="text-xs leading-none"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                Đọc & Nghe Offline
+              </p>
+            </div>
+          </Link>
+
+          <div className="flex items-center gap-2">
+            {/* Quick Backup / Restore */}
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              title="Xuất sao lưu JSON"
+              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 sm:inline-flex"
+              style={{
+                backgroundColor: "var(--reader-surface, #1F2127)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Sao lưu</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => restoreInputRef.current?.click()}
+              title="Khôi phục từ file JSON"
+              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 sm:inline-flex"
+              style={{
+                backgroundColor: "var(--reader-surface, #1F2127)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Khôi phục</span>
+            </button>
+
+            {/* Theme Switcher */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowThemeMenu((v) => !v)}
+                aria-label="Đổi màu nền bảo vệ mắt"
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85"
+                style={{
+                  backgroundColor: "var(--reader-surface, #1F2127)",
+                  borderColor: "var(--reader-border, #2E313B)",
+                }}
+              >
+                <Palette className="h-4 w-4" />
+                <span className="hidden sm:inline">
+                  {settings ? READER_THEMES[settings.theme].label : "Giao diện"}
+                </span>
+              </button>
+
+              {showThemeMenu && (
+                <div
+                  className="absolute right-0 mt-2 w-60 rounded-2xl border p-2 shadow-xl"
+                  style={{
+                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                  }}
+                >
+                  <div className="mb-1.5 flex items-center justify-between px-2 py-1">
+                    <span className="text-xs font-semibold uppercase tracking-wider opacity-75">
+                      5 Bảng màu dịu mắt
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowThemeMenu(false)}
+                      className="rounded p-0.5 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="space-y-1">
+                    {THEME_LIST.map((t) => {
+                      const active = settings?.theme === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => void handleThemeChange(t.id)}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)"
+                              : "transparent",
+                          }}
+                        >
+                          <span
+                            className="h-5 w-5 shrink-0 rounded-full border"
+                            style={{
+                              backgroundColor: t.bg,
+                              borderColor: t.accent,
+                            }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold">{t.label}</div>
+                            <div
+                              className="truncate text-[11px]"
+                              style={{ color: "var(--reader-muted, #848B98)" }}
+                            >
+                              {t.isDark ? "Nền tối" : "Nền sáng"}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Studio Link */}
+            <Link
+              href="/studio"
+              className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-transform active:scale-95"
+              style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>AI Studio</span>
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main
+        className="mx-auto max-w-7xl px-4 py-6 sm:px-6"
+        style={{ paddingBottom: "calc(5.5rem + env(safe-area-inset-bottom))" }}
+      >
+        {/* Continue Reading Section */}
+        {recentItems.length > 0 && (
+          <section className="mb-8">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-base font-bold sm:text-lg">
+                <BookOpen
+                  className="h-5 w-5"
+                  style={{ color: "var(--reader-accent, #D99B52)" }}
+                />
+                <span>Đọc tiếp gần đây</span>
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {recentItems.map(({ progress, novel }) => {
+                const percent = Math.min(
+                  100,
+                  Math.max(
+                    5,
+                    Math.round(
+                      ((progress.chapterIndex - 1 + progress.scrollPercent / 100) /
+                        Math.max(1, novel.chapterCount)) *
+                        100
+                    )
+                  )
+                );
+
+                return (
+                  <Link
+                    key={novel.id}
+                    href={`/read/${novel.id}/${progress.chapterIndex}`}
+                    className="group flex items-center gap-3 rounded-2xl border p-3 transition-transform duration-150 hover:-translate-y-0.5"
+                    style={{
+                      backgroundColor: "var(--reader-surface, #1F2127)",
+                      borderColor: "var(--reader-border, #2E313B)",
+                    }}
+                  >
+                    <img
+                      src={novel.coverUrl}
+                      alt={novel.title}
+                      className="h-20 w-14 shrink-0 rounded-lg object-cover shadow-sm"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-sm font-bold">
+                        {novel.title}
+                      </h3>
+                      <p
+                        className="mt-0.5 truncate text-xs"
+                        style={{ color: "var(--reader-muted, #848B98)" }}
+                      >
+                        Chương {progress.chapterIndex} / {novel.chapterCount}
+                      </p>
+
+                      {/* Progress Bar */}
+                      <div
+                        className="mt-2 h-1.5 w-full overflow-hidden rounded-full"
+                        style={{
+                          backgroundColor: "var(--reader-border, #2E313B)",
+                        }}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${percent}%`,
+                            backgroundColor: "var(--reader-accent, #D99B52)",
+                          }}
+                        />
+                      </div>
+
+                      <div
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold"
+                        style={{ color: "var(--reader-accent, #D99B52)" }}
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                        <span>Đọc tiếp</span>
+                      </div>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Search & Genre Filter Bar */}
+        <section className="mb-6 space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <h2 className="flex items-center gap-2 text-base font-bold sm:text-lg">
+              <Library
+                className="h-5 w-5"
+                style={{ color: "var(--reader-accent, #D99B52)" }}
+              />
+              <span>Tủ truyện ({filteredNovels.length})</span>
+            </h2>
+
+            {/* Search Input (>= 16px / text-base to prevent iOS Safari auto-zoom) */}
+            <div className="relative w-full sm:max-w-xs">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm tên truyện, tác giả..."
+                className="w-full rounded-xl border py-2.5 pl-9 pr-3 text-base outline-none transition-colors"
+                style={{
+                  backgroundColor: "var(--reader-surface, #1F2127)",
+                  borderColor: "var(--reader-border, #2E313B)",
+                  color: "var(--reader-text, #C4C8D0)",
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Genre Filter Chips */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {allGenres.map((genre) => {
+              const active = selectedGenre === genre;
+              return (
+                <button
+                  key={genre}
+                  type="button"
+                  onClick={() => setSelectedGenre(genre)}
+                  className="shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--reader-accent, #D99B52)"
+                      : "var(--reader-surface, #1F2127)",
+                    borderColor: active
+                      ? "var(--reader-accent, #D99B52)"
+                      : "var(--reader-border, #2E313B)",
+                    color: active ? "#FFFFFF" : "var(--reader-text, #C4C8D0)",
+                  }}
+                >
+                  {genre}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Novels Grid */}
+        {loading ? (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {[1, 2, 3, 4].map((skeleton) => (
+              <div
+                key={skeleton}
+                className="aspect-[5/7] animate-pulse rounded-2xl border"
+                style={{
+                  backgroundColor: "var(--reader-surface, #1F2127)",
+                  borderColor: "var(--reader-border, #2E313B)",
+                }}
+              />
+            ))}
+          </div>
+        ) : filteredNovels.length === 0 ? (
+          <div
+            className="rounded-2xl border p-8 text-center"
+            style={{
+              backgroundColor: "var(--reader-surface, #1F2127)",
+              borderColor: "var(--reader-border, #2E313B)",
+            }}
+          >
+            <p className="text-sm font-medium">
+              Không tìm thấy bộ truyện nào phù hợp.
+            </p>
+            <Link
+              href="/studio"
+              className="mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
+              style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>Nhập truyện mới từ EPUB / TXT</span>
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
+            {filteredNovels.map((novel) => {
+              const prog = progressMap.get(novel.id);
+              const targetHref = prog
+                ? `/read/${novel.id}/${prog.chapterIndex}`
+                : `/read/${novel.id}`;
+
+              return (
+                <article
+                  key={novel.id}
+                  className="group relative flex flex-col overflow-hidden rounded-2xl border transition-transform duration-150 hover:-translate-y-1"
+                  style={{
+                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                  }}
+                >
+                  <Link href={targetHref} className="block flex-1">
+                    <div className="relative aspect-[5/7] w-full overflow-hidden">
+                      <img
+                        src={novel.coverUrl}
+                        alt={novel.title}
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-2.5 pt-8">
+                        <div className="flex items-center justify-between gap-1 text-[11px] text-white/90">
+                          <span className="rounded-md bg-black/50 px-1.5 py-0.5 backdrop-blur-sm">
+                            {novel.chapterCount} chương
+                          </span>
+                          {prog && (
+                            <span
+                              className="rounded-md px-1.5 py-0.5 font-semibold text-white"
+                              style={{
+                                backgroundColor: "var(--reader-accent, #D99B52)",
+                              }}
+                            >
+                              Ch.{prog.chapterIndex}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-3">
+                      <h3 className="line-clamp-1 text-sm font-bold sm:text-base">
+                        {novel.title}
+                      </h3>
+                      <p
+                        className="mt-0.5 line-clamp-1 text-xs"
+                        style={{ color: "var(--reader-muted, #848B98)" }}
+                      >
+                        {novel.author}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {novel.genres.slice(0, 2).map((g) => (
+                          <span
+                            key={g}
+                            className="rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
+                            style={{
+                              borderColor: "var(--reader-border, #2E313B)",
+                              color: "var(--reader-muted, #848B98)",
+                            }}
+                          >
+                            {g}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </Link>
+
+                  {!novel.isSeeded && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteNovel(novel)}
+                      title="Xóa truyện này"
+                      className="absolute right-2 top-2 rounded-lg bg-black/60 p-1.5 text-white/80 opacity-0 backdrop-blur-sm transition-opacity hover:text-red-400 group-hover:opacity-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        className="fixed inset-x-0 bottom-0 z-30 border-t backdrop-blur-md sm:hidden"
+        style={{
+          backgroundColor: "color-mix(in srgb, var(--reader-surface, #1F2127) 92%, transparent)",
+          borderColor: "var(--reader-border, #2E313B)",
+          paddingBottom: "env(safe-area-inset-bottom)",
+        }}
+      >
+        <div className="grid grid-cols-3 py-1.5">
+          <Link
+            href="/"
+            className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-semibold"
+            style={{ color: "var(--reader-accent, #D99B52)" }}
+          >
+            <Library className="h-5 w-5" />
+            <span>Tủ truyện</span>
+          </Link>
+          <Link
+            href="/studio"
+            className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium"
+            style={{ color: "var(--reader-text, #C4C8D0)" }}
+          >
+            <Sparkles className="h-5 w-5" />
+            <span>AI Studio</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => void handleExportBackup()}
+            className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium"
+            style={{ color: "var(--reader-text, #C4C8D0)" }}
+          >
+            <Download className="h-5 w-5" />
+            <span>Sao lưu</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg sm:bottom-6"
+          style={{
+            backgroundColor: "var(--reader-surface, #1F2127)",
+            borderColor: "var(--reader-accent, #D99B52)",
+            color: "var(--reader-text, #C4C8D0)",
+          }}
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,1039 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  BookPlus,
+  CheckCircle2,
+  Download,
+  FileText,
+  KeyRound,
+  Library,
+  Loader2,
+  Sparkles,
+  Upload,
+  Wand2,
+} from "lucide-react";
+import {
+  addNovelWithChapters,
+  appendChaptersToNovel,
+  ensureSeeded,
+  exportBackup,
+  getAllNovels,
+  getChaptersByNovel,
+  getSettings,
+  importBackup,
+  saveSettings,
+} from "@/lib/db/database";
+import { parseImportedFile } from "@/lib/db/importer";
+import type {
+  AIActionType,
+  AIResponsePayload,
+  BackupPayload,
+  Chapter,
+  Novel,
+  ParsedImportResult,
+  ReaderSettings,
+} from "@/types/novel";
+
+function slugify(input: string): string {
+  return input
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function buildGeneratedCoverSvg(title: string, author: string): string {
+  const safeTitle = title.slice(0, 26).replace(/[<>&"]/g, "");
+  const safeAuthor = author.slice(0, 26).replace(/[<>&"]/g, "");
+  const svg = `
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 560" width="400" height="560">
+  <defs>
+    <linearGradient id="gen-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="55%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="560" fill="url(#gen-bg)"/>
+  <circle cx="200" cy="195" r="95" fill="none" stroke="#F59E0B" stroke-opacity="0.45" stroke-width="2"/>
+  <rect x="24" y="24" width="352" height="512" rx="14" fill="none" stroke="#94A3B8" stroke-opacity="0.35" stroke-width="1.5"/>
+  <text x="200" y="72" text-anchor="middle" fill="#CBD5E1" font-size="13" font-family="serif" letter-spacing="4">TRUYỆN NHẬP NGOẠI</text>
+  <text x="200" y="445" text-anchor="middle" fill="#F8FAFC" font-size="28" font-weight="700" font-family="serif">${safeTitle}</text>
+  <text x="200" y="485" text-anchor="middle" fill="#F59E0B" font-size="16" font-family="serif">${safeAuthor}</text>
+</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg.replace(/\s+/g, " ").trim())}`;
+}
+
+export default function StudioPage() {
+  const [novels, setNovels] = useState<Novel[]>([]);
+  const [settings, setSettings] = useState<ReaderSettings | null>(null);
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
+
+  // Import state
+  const [isDragging, setIsDragging] = useState(false);
+  const [parsingFile, setParsingFile] = useState(false);
+  const [parsedImport, setParsedImport] = useState<ParsedImportResult | null>(
+    null
+  );
+  const [importMode, setImportMode] = useState<"new" | "append">("new");
+  const [targetNovelId, setTargetNovelId] = useState<string>("");
+  const [newTitle, setNewTitle] = useState("");
+  const [newAuthor, setNewAuthor] = useState("");
+  const [newGenres, setNewGenres] = useState("Tiên Hiệp, Huyền Huyễn");
+  const [newDescription, setNewDescription] = useState("");
+  const [aiGeneratingMeta, setAiGeneratingMeta] = useState(false);
+  const [savingImport, setSavingImport] = useState(false);
+
+  // AI Workbench state
+  const [workbenchNovelId, setWorkbenchNovelId] = useState<string>("");
+  const [workbenchChapters, setWorkbenchChapters] = useState<Chapter[]>([]);
+  const [workbenchChapterIndex, setWorkbenchChapterIndex] = useState<number>(1);
+  const [workbenchAction, setWorkbenchAction] =
+    useState<AIActionType>("summarize-chapter");
+  const [workbenchTerm, setWorkbenchTerm] = useState("");
+  const [workbenchResult, setWorkbenchResult] = useState("");
+  const [workbenchLoading, setWorkbenchLoading] = useState(false);
+
+  const [statusMessage, setStatusMessage] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  const refreshData = useCallback(async () => {
+    await ensureSeeded();
+    const [allNovels, currentSettings] = await Promise.all([
+      getAllNovels(),
+      getSettings(),
+    ]);
+    setNovels(allNovels);
+    setSettings(currentSettings);
+    setApiKeyInput(currentSettings.geminiApiKey ?? "");
+
+    if (typeof document !== "undefined") {
+      document.documentElement.setAttribute(
+        "data-reader-theme",
+        currentSettings.theme
+      );
+    }
+
+    if (allNovels.length > 0) {
+      setTargetNovelId((prev) => prev || allNovels[0].id);
+      setWorkbenchNovelId((prev) => prev || allNovels[0].id);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      await ensureSeeded();
+      const [allNovels, currentSettings] = await Promise.all([
+        getAllNovels(),
+        getSettings(),
+      ]);
+      if (cancelled) return;
+
+      setNovels(allNovels);
+      setSettings(currentSettings);
+      setApiKeyInput(currentSettings.geminiApiKey ?? "");
+
+      if (typeof document !== "undefined") {
+        document.documentElement.setAttribute(
+          "data-reader-theme",
+          currentSettings.theme
+        );
+      }
+
+      if (allNovels.length > 0) {
+        setTargetNovelId((prev) => prev || allNovels[0].id);
+        setWorkbenchNovelId((prev) => prev || allNovels[0].id);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!workbenchNovelId) return;
+    void (async () => {
+      const chs = await getChaptersByNovel(workbenchNovelId);
+      setWorkbenchChapters(chs);
+      if (chs.length > 0) {
+        setWorkbenchChapterIndex(chs[0].index);
+      }
+    })();
+  }, [workbenchNovelId]);
+
+  const notify = (type: "success" | "error", text: string) => {
+    setStatusMessage({ type, text });
+  };
+
+  const handleFileProcess = async (file: File) => {
+    setParsingFile(true);
+    setStatusMessage(null);
+
+    try {
+      const result = await parseImportedFile(file);
+      if ("version" in result && result.appName === "Truyện Âm") {
+        const res = await importBackup(result as BackupPayload);
+        await refreshData();
+        notify(
+          "success",
+          `Đã khôi phục bản sao lưu: ${res.novelsImported} truyện (${res.chaptersImported} chương).`
+        );
+        setParsedImport(null);
+      } else {
+        const parsed = result as ParsedImportResult;
+        if (parsed.chapters.length === 0) {
+          notify("error", "Không trích xuất được chương nào từ file này.");
+          return;
+        }
+        setParsedImport(parsed);
+        setNewTitle(parsed.suggestedTitle);
+        setNewAuthor(parsed.suggestedAuthor ?? "Chưa rõ");
+        setNewDescription(
+          parsed.suggestedDescription ??
+            `Truyện được nhập từ file ${parsed.sourceType.toUpperCase()} (${parsed.chapters.length} chương).`
+        );
+        notify(
+          "success",
+          `Đã phân tích ${parsed.chapters.length} chương (lọc ${parsed.removedSpamLines} dòng quảng cáo).`
+        );
+      }
+    } catch (err) {
+      notify(
+        "error",
+        err instanceof Error ? err.message : "Không thể đọc file đã chọn."
+      );
+    } finally {
+      setParsingFile(false);
+    }
+  };
+
+  const handleAiGenerateMetadata = async () => {
+    if (!parsedImport || parsedImport.chapters.length === 0) return;
+    setAiGeneratingMeta(true);
+    setStatusMessage(null);
+
+    try {
+      const sampleText = parsedImport.chapters[0].paragraphs.slice(0, 8).join("\n");
+      const res = await fetch("/api/ai", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(apiKeyInput.trim()
+            ? { "x-gemini-api-key": apiKeyInput.trim() }
+            : {}),
+        },
+        body: JSON.stringify({
+          action: "generate-metadata",
+          novelTitle: newTitle,
+          content: sampleText,
+        }),
+      });
+      const data = (await res.json()) as AIResponsePayload;
+      if (!data.ok || !data.metadata) {
+        notify("error", data.error ?? "AI chưa tạo được metadata.");
+        return;
+      }
+
+      setNewTitle(data.metadata.title || newTitle);
+      setNewAuthor(data.metadata.author || newAuthor);
+      setNewGenres(data.metadata.genres.join(", "));
+      setNewDescription(data.metadata.description);
+      notify("success", "AI đã tự động điền tên truyện, tác giả, thể loại và mô tả.");
+    } catch {
+      notify("error", "Không thể kết nối tới API AI.");
+    } finally {
+      setAiGeneratingMeta(false);
+    }
+  };
+
+  const handleSaveImportedNovel = async () => {
+    if (!parsedImport || parsedImport.chapters.length === 0) return;
+    setSavingImport(true);
+    setStatusMessage(null);
+
+    try {
+      if (importMode === "append") {
+        if (!targetNovelId) {
+          notify("error", "Vui lòng chọn bộ truyện đích.");
+          return;
+        }
+        const addedCount = await appendChaptersToNovel(
+          targetNovelId,
+          parsedImport.chapters
+        );
+        await refreshData();
+        setParsedImport(null);
+        notify("success", `Đã nối thêm ${addedCount} chương mới vào bộ truyện.`);
+      } else {
+        const cleanTitle = newTitle.trim() || "Truyện mới";
+        const cleanAuthor = newAuthor.trim() || "Chưa rõ";
+        const baseSlug = slugify(cleanTitle) || "truyen";
+        const uniqueId = novels.some((n) => n.id === baseSlug)
+          ? `${baseSlug}-${Date.now().toString(36)}`
+          : baseSlug;
+
+        const genres = newGenres
+          .split(",")
+          .map((g) => g.trim())
+          .filter(Boolean);
+
+        await addNovelWithChapters(
+          {
+            id: uniqueId,
+            title: cleanTitle,
+            author: cleanAuthor,
+            genres: genres.length > 0 ? genres : ["Tiên Hiệp"],
+            description:
+              newDescription.trim() || "Truyện đọc offline trên Truyện Âm.",
+            coverUrl: buildGeneratedCoverSvg(cleanTitle, cleanAuthor),
+            coverAccent: "#D99B52",
+            status: "ongoing",
+            isSeeded: false,
+          },
+          parsedImport.chapters
+        );
+        await refreshData();
+        setParsedImport(null);
+        notify(
+          "success",
+          `Đã tạo bộ truyện "${cleanTitle}" (${parsedImport.chapters.length} chương).`
+        );
+      }
+    } catch (err) {
+      notify(
+        "error",
+        err instanceof Error ? err.message : "Lỗi khi lưu truyện vào bộ nhớ."
+      );
+    } finally {
+      setSavingImport(false);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    try {
+      const payload = await exportBackup();
+      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `truyen-am-backup-${dateStr}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notify("success", `Đã tải xuống truyen-am-backup-${dateStr}.json.`);
+    } catch {
+      notify("error", "Không thể xuất file sao lưu.");
+    }
+  };
+
+  const handleSaveApiKey = async () => {
+    setSavingKey(true);
+    try {
+      const updated = await saveSettings({ geminiApiKey: apiKeyInput.trim() });
+      setSettings(updated);
+      notify("success", "Đã lưu Gemini API Key an toàn trên thiết bị.");
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const handleRunWorkbench = async () => {
+    const selectedNovel = novels.find((n) => n.id === workbenchNovelId);
+    const selectedChapter = workbenchChapters.find(
+      (c) => c.index === workbenchChapterIndex
+    );
+    if (!selectedChapter) {
+      notify("error", "Vui lòng chọn chương để chạy trợ lý AI.");
+      return;
+    }
+
+    if (workbenchAction === "explain-term" && !workbenchTerm.trim()) {
+      notify("error", "Hãy nhập thuật ngữ hoặc tên nhân vật cần giải thích.");
+      return;
+    }
+
+    setWorkbenchLoading(true);
+    setWorkbenchResult("");
+    setStatusMessage(null);
+
+    try {
+      const content =
+        workbenchAction === "smooth-convert"
+          ? selectedChapter.paragraphs.slice(0, 4).join("\n\n")
+          : selectedChapter.paragraphs.join("\n\n");
+
+      const res = await fetch("/api/ai", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(apiKeyInput.trim()
+            ? { "x-gemini-api-key": apiKeyInput.trim() }
+            : {}),
+        },
+        body: JSON.stringify({
+          action: workbenchAction,
+          novelTitle: selectedNovel?.title,
+          chapterTitle: selectedChapter.title,
+          content,
+          term: workbenchTerm.trim() || undefined,
+        }),
+      });
+
+      const data = (await res.json()) as AIResponsePayload;
+      if (!data.ok) {
+        notify("error", data.error ?? "AI xử lý thất bại.");
+        return;
+      }
+
+      setWorkbenchResult(data.result ?? "");
+    } catch {
+      notify("error", "Không thể kết nối tới /api/ai.");
+    } finally {
+      setWorkbenchLoading(false);
+    }
+  };
+
+  return (
+    <div
+      className="min-h-[100dvh] w-full overflow-x-hidden transition-colors duration-200"
+      style={{
+        backgroundColor: "var(--reader-bg, #16171A)",
+        color: "var(--reader-text, #C4C8D0)",
+      }}
+    >
+      {/* Header */}
+      <header
+        className="sticky top-0 z-30 border-b backdrop-blur-md"
+        style={{
+          backgroundColor: "color-mix(in srgb, var(--reader-bg, #16171A) 88%, transparent)",
+          borderColor: "var(--reader-border, #2E313B)",
+          paddingTop: "env(safe-area-inset-top)",
+        }}
+      >
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80"
+              style={{
+                backgroundColor: "var(--reader-surface, #1F2127)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+              aria-label="Quay lại tủ truyện"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+            <div>
+              <h1 className="text-base font-bold sm:text-lg">
+                AI Studio — Mở rộng & Đồng bộ
+              </h1>
+              <p
+                className="text-xs"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                Nhập EPUB/TXT, đồng bộ ASUS TUF ↔ iPhone & Trợ lý Gemini
+              </p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main
+        className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6"
+        style={{ paddingBottom: "calc(5.5rem + env(safe-area-inset-bottom))" }}
+      >
+        {statusMessage && (
+          <div
+            className="flex items-start gap-2.5 rounded-2xl border p-3.5 text-sm"
+            style={{
+              backgroundColor: "var(--reader-surface, #1F2127)",
+              borderColor:
+                statusMessage.type === "success"
+                  ? "#10B981"
+                  : "#EF4444",
+            }}
+          >
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0"
+              style={{
+                color: statusMessage.type === "success" ? "#10B981" : "#EF4444",
+              }}
+            />
+            <span>{statusMessage.text}</span>
+          </div>
+        )}
+
+        {/* Section 1: Smart Importer */}
+        <section
+          className="rounded-2xl border p-4 sm:p-6"
+          style={{
+            backgroundColor: "var(--reader-surface, #1F2127)",
+            borderColor: "var(--reader-border, #2E313B)",
+          }}
+        >
+          <div className="mb-4 flex items-center gap-2">
+            <BookPlus
+              className="h-5 w-5"
+              style={{ color: "var(--reader-accent, #D99B52)" }}
+            />
+            <h2 className="text-base font-bold sm:text-lg">
+              1. Nhập truyện thông minh (.EPUB, .TXT, .JSON)
+            </h2>
+          </div>
+
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) void handleFileProcess(file);
+            }}
+            className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-colors"
+            style={{
+              borderColor: isDragging
+                ? "var(--reader-accent, #D99B52)"
+                : "var(--reader-border, #2E313B)",
+              backgroundColor: "var(--reader-bg, #16171A)",
+            }}
+          >
+            {parsingFile ? (
+              <Loader2 className="h-8 w-8 animate-spin" />
+            ) : (
+              <Upload
+                className="h-8 w-8"
+                style={{ color: "var(--reader-accent, #D99B52)" }}
+              />
+            )}
+            <p className="mt-3 text-sm font-semibold">
+              Chọn file từ iPhone Files hoặc kéo thả từ máy tính
+            </p>
+            <p
+              className="mt-1 text-xs"
+              style={{ color: "var(--reader-muted, #848B98)" }}
+            >
+              Hỗ trợ .epub, .txt, .json — tự động tách chương & lọc dòng quảng cáo
+            </p>
+            <input
+              type="file"
+              accept=".epub,.txt,.json,application/epub+zip,text/plain,application/json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) void handleFileProcess(file);
+              }}
+            />
+          </label>
+
+          {/* Parsed Preview & Save Options */}
+          {parsedImport && (
+            <div
+              className="mt-5 space-y-4 rounded-2xl border p-4"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <FileText
+                    className="h-4 w-4"
+                    style={{ color: "var(--reader-accent, #D99B52)" }}
+                  />
+                  <span>
+                    Phát hiện {parsedImport.chapters.length} chương · Đã lọc{" "}
+                    {parsedImport.removedSpamLines} dòng rác
+                  </span>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setImportMode("new")}
+                    className="rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                    style={{
+                      backgroundColor:
+                        importMode === "new"
+                          ? "var(--reader-accent, #D99B52)"
+                          : "transparent",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: importMode === "new" ? "#FFFFFF" : "inherit",
+                    }}
+                  >
+                    Tạo truyện mới
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImportMode("append")}
+                    className="rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                    style={{
+                      backgroundColor:
+                        importMode === "append"
+                          ? "var(--reader-accent, #D99B52)"
+                          : "transparent",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: importMode === "append" ? "#FFFFFF" : "inherit",
+                    }}
+                  >
+                    Thêm vào truyện có sẵn
+                  </button>
+                </div>
+              </div>
+
+              {importMode === "append" ? (
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium">
+                    Chọn bộ truyện muốn nối thêm chương:
+                  </label>
+                  <select
+                    value={targetNovelId}
+                    onChange={(e) => setTargetNovelId(e.target.value)}
+                    className="w-full rounded-xl border px-3 py-2.5 text-base outline-none"
+                    style={{
+                      backgroundColor: "var(--reader-surface, #1F2127)",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: "var(--reader-text, #C4C8D0)",
+                    }}
+                  >
+                    {novels.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.title} ({n.chapterCount} chương hiện tại)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium">
+                        Tên truyện
+                      </label>
+                      <input
+                        type="text"
+                        value={newTitle}
+                        onChange={(e) => setNewTitle(e.target.value)}
+                        className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                        style={{
+                          backgroundColor: "var(--reader-surface, #1F2127)",
+                          borderColor: "var(--reader-border, #2E313B)",
+                          color: "var(--reader-text, #C4C8D0)",
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium">
+                        Tác giả
+                      </label>
+                      <input
+                        type="text"
+                        value={newAuthor}
+                        onChange={(e) => setNewAuthor(e.target.value)}
+                        className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                        style={{
+                          backgroundColor: "var(--reader-surface, #1F2127)",
+                          borderColor: "var(--reader-border, #2E313B)",
+                          color: "var(--reader-text, #C4C8D0)",
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">
+                      Thể loại (phân cách bằng dấu phẩy)
+                    </label>
+                    <input
+                      type="text"
+                      value={newGenres}
+                      onChange={(e) => setNewGenres(e.target.value)}
+                      className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                      style={{
+                        backgroundColor: "var(--reader-surface, #1F2127)",
+                        borderColor: "var(--reader-border, #2E313B)",
+                        color: "var(--reader-text, #C4C8D0)",
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-xs font-medium">Mô tả truyện</label>
+                      <button
+                        type="button"
+                        onClick={() => void handleAiGenerateMetadata()}
+                        disabled={aiGeneratingMeta}
+                        className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
+                        style={{
+                          borderColor: "var(--reader-accent, #D99B52)",
+                          color: "var(--reader-accent, #D99B52)",
+                        }}
+                      >
+                        {aiGeneratingMeta ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Wand2 className="h-3 w-3" />
+                        )}
+                        <span>AI tự tạo mô tả & thể loại</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={newDescription}
+                      onChange={(e) => setNewDescription(e.target.value)}
+                      className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                      style={{
+                        backgroundColor: "var(--reader-surface, #1F2127)",
+                        borderColor: "var(--reader-border, #2E313B)",
+                        color: "var(--reader-text, #C4C8D0)",
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Chapter Preview List */}
+              <div className="max-h-36 overflow-y-auto rounded-xl border p-2.5 text-xs"
+                style={{ borderColor: "var(--reader-border, #2E313B)" }}
+              >
+                {parsedImport.chapters.slice(0, 12).map((ch) => (
+                  <div
+                    key={ch.index}
+                    className="flex items-center justify-between py-1"
+                  >
+                    <span className="truncate font-medium">{ch.title}</span>
+                    <span
+                      className="shrink-0 pl-2"
+                      style={{ color: "var(--reader-muted, #848B98)" }}
+                    >
+                      {ch.wordCount} từ
+                    </span>
+                  </div>
+                ))}
+                {parsedImport.chapters.length > 12 && (
+                  <div
+                    className="pt-1 text-center"
+                    style={{ color: "var(--reader-muted, #848B98)" }}
+                  >
+                    ... và {parsedImport.chapters.length - 12} chương nữa
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleSaveImportedNovel()}
+                disabled={savingImport}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+              >
+                {savingImport ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <BookPlus className="h-4 w-4" />
+                )}
+                <span>
+                  {importMode === "append"
+                    ? `Thêm ${parsedImport.chapters.length} chương vào truyện`
+                    : `Lưu bộ truyện (${parsedImport.chapters.length} chương)`}
+                </span>
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* Section 2: Backup & Sync */}
+        <section
+          className="rounded-2xl border p-4 sm:p-6"
+          style={{
+            backgroundColor: "var(--reader-surface, #1F2127)",
+            borderColor: "var(--reader-border, #2E313B)",
+          }}
+        >
+          <h2 className="mb-2 text-base font-bold sm:text-lg">
+            2. Sao lưu & Chuyển dữ liệu nhanh (ASUS TUF ↔ iPhone)
+          </h2>
+          <p
+            className="mb-4 text-xs sm:text-sm"
+            style={{ color: "var(--reader-muted, #848B98)" }}
+          >
+            Xuất toàn bộ tủ truyện, tiến độ đọc, bookmark và cài đặt giao diện
+            thành 1 file <code>.json</code> để chuyển qua AirDrop / iCloud /
+            Zalo sang thiết bị khác.
+          </p>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => void handleExportBackup()}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition-opacity hover:opacity-85"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <Download
+                className="h-4 w-4"
+                style={{ color: "var(--reader-accent, #D99B52)" }}
+              />
+              <span>Xuất file sao lưu (.json)</span>
+            </button>
+
+            <label
+              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition-opacity hover:opacity-85"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <Upload
+                className="h-4 w-4"
+                style={{ color: "var(--reader-accent, #D99B52)" }}
+              />
+              <span>Nhập file sao lưu (.json)</span>
+              <input
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void handleFileProcess(file);
+                }}
+              />
+            </label>
+          </div>
+        </section>
+
+        {/* Section 3: Gemini API Config & AI Workbench */}
+        <section
+          className="rounded-2xl border p-4 sm:p-6"
+          style={{
+            backgroundColor: "var(--reader-surface, #1F2127)",
+            borderColor: "var(--reader-border, #2E313B)",
+          }}
+        >
+          <div className="mb-4 flex items-center gap-2">
+            <Sparkles
+              className="h-5 w-5"
+              style={{ color: "var(--reader-accent, #D99B52)" }}
+            />
+            <h2 className="text-base font-bold sm:text-lg">
+              3. Cấu hình & Trợ lý AI đọc truyện
+            </h2>
+          </div>
+
+          {/* API Key Input */}
+          <div
+            className="mb-5 rounded-2xl border p-3.5"
+            style={{
+              backgroundColor: "var(--reader-bg, #16171A)",
+              borderColor: "var(--reader-border, #2E313B)",
+            }}
+          >
+            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Gemini API Key (lưu cục bộ trong trình duyệt)</span>
+            </label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="password"
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder="AIzaSy... (hoặc dùng GEMINI_API_KEY trong .env.local)"
+                className="flex-1 rounded-xl border px-3 py-2 text-base outline-none"
+                style={{
+                  backgroundColor: "var(--reader-surface, #1F2127)",
+                  borderColor: "var(--reader-border, #2E313B)",
+                  color: "var(--reader-text, #C4C8D0)",
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveApiKey()}
+                disabled={savingKey}
+                className="rounded-xl px-4 py-2 text-sm font-semibold text-white"
+                style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+              >
+                {savingKey ? "Đang lưu..." : "Lưu khóa API"}
+              </button>
+            </div>
+            {settings?.geminiApiKey && (
+              <p
+                className="mt-1.5 text-xs"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                Đã cấu hình khóa API cá nhân trên thiết bị này.
+              </p>
+            )}
+          </div>
+
+          {/* AI Workbench */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">
+                  Chọn truyện
+                </label>
+                <select
+                  value={workbenchNovelId}
+                  onChange={(e) => setWorkbenchNovelId(e.target.value)}
+                  className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                    color: "var(--reader-text, #C4C8D0)",
+                  }}
+                >
+                  {novels.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium">
+                  Chọn chương
+                </label>
+                <select
+                  value={workbenchChapterIndex}
+                  onChange={(e) =>
+                    setWorkbenchChapterIndex(Number(e.target.value))
+                  }
+                  className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                    color: "var(--reader-text, #C4C8D0)",
+                  }}
+                >
+                  {workbenchChapters.map((ch) => (
+                    <option key={ch.id} value={ch.index}>
+                      {ch.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium">
+                  Tác vụ AI
+                </label>
+                <select
+                  value={workbenchAction}
+                  onChange={(e) =>
+                    setWorkbenchAction(e.target.value as AIActionType)
+                  }
+                  className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                    color: "var(--reader-text, #C4C8D0)",
+                  }}
+                >
+                  <option value="summarize-chapter">Tóm tắt chương</option>
+                  <option value="explain-term">Giải thích thuật ngữ</option>
+                  <option value="smooth-convert">Biên tập mượt văn convert</option>
+                </select>
+              </div>
+            </div>
+
+            {workbenchAction === "explain-term" && (
+              <div>
+                <label className="mb-1 block text-xs font-medium">
+                  Thuật ngữ / Cảnh giới / Nhân vật cần giải thích
+                </label>
+                <input
+                  type="text"
+                  value={workbenchTerm}
+                  onChange={(e) => setWorkbenchTerm(e.target.value)}
+                  placeholder="Ví dụ: Linh Thai bích lũy, Đan Dương Tử, Ly Châu Động Thiên..."
+                  className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                    color: "var(--reader-text, #C4C8D0)",
+                  }}
+                />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleRunWorkbench()}
+              disabled={workbenchLoading}
+              className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+            >
+              {workbenchLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Wand2 className="h-4 w-4" />
+              )}
+              <span>Chạy Trợ lý AI</span>
+            </button>
+
+            {workbenchResult && (
+              <div
+                className="mt-3 whitespace-pre-wrap rounded-2xl border p-4 text-sm leading-relaxed"
+                style={{
+                  backgroundColor: "var(--reader-bg, #16171A)",
+                  borderColor: "var(--reader-border, #2E313B)",
+                }}
+              >
+                {workbenchResult}
+              </div>
+            )}
+          </div>
+        </section>
+      </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        className="fixed inset-x-0 bottom-0 z-30 border-t backdrop-blur-md sm:hidden"
+        style={{
+          backgroundColor: "color-mix(in srgb, var(--reader-surface, #1F2127) 92%, transparent)",
+          borderColor: "var(--reader-border, #2E313B)",
+          paddingBottom: "env(safe-area-inset-bottom)",
+        }}
+      >
+        <div className="grid grid-cols-2 py-1.5">
+          <Link
+            href="/"
+            className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-medium"
+            style={{ color: "var(--reader-text, #C4C8D0)" }}
+          >
+            <Library className="h-5 w-5" />
+            <span>Tủ truyện</span>
+          </Link>
+          <Link
+            href="/studio"
+            className="flex flex-col items-center gap-0.5 py-1 text-[11px] font-semibold"
+            style={{ color: "var(--reader-accent, #D99B52)" }}
+          >
+            <Sparkles className="h-5 w-5" />
+            <span>AI Studio</span>
+          </Link>
+        </div>
+      </nav>
+    </div>
+  );
+}
