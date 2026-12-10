@@ -631,6 +631,8 @@ export function ReaderShell({
   const {
     isActive: isTTSActive,
     loadChapterForTTS,
+    syncChapterOnNavigate,
+    unregisterChapterChangeRequester,
     prewarmChapter,
     playFromParagraph,
     togglePlay,
@@ -738,6 +740,9 @@ export function ReaderShell({
   const navigateToChapter = useCallback(
     (targetIndex: number) => {
       if (targetIndex < 1 || targetIndex > chapters.length) return;
+      if (isTTSActiveRef.current) {
+        audioEngine.unlockAudioSession();
+      }
       router.push(`/read/${novel.id}/${targetIndex}`);
     },
     [chapters.length, novel.id, router]
@@ -752,6 +757,27 @@ export function ReaderShell({
     },
     [novel.id, router]
   );
+
+  // Sync TTS chapter continuously across manual chapter/novel switches and
+  // keep the active chapter-change requester registered while ReaderShell is mounted.
+  useEffect(() => {
+    syncChapterOnNavigate(
+      novel,
+      chapter,
+      handleRequestChapterChangeForTTS,
+      initialParaIndex
+    );
+    return () => {
+      unregisterChapterChangeRequester(handleRequestChapterChangeForTTS);
+    };
+  }, [
+    novel,
+    chapter,
+    handleRequestChapterChangeForTTS,
+    initialParaIndex,
+    syncChapterOnNavigate,
+    unregisterChapterChangeRequester,
+  ]);
 
   const handleStartTTS = useCallback(
     (fromParagraph?: number) => {
@@ -1041,6 +1067,9 @@ export function ReaderShell({
 
   const handleJumpToBookmark = (targetChapterIdx: number, paraIdx: number) => {
     if (targetChapterIdx !== chapter.index) {
+      if (isTTSActiveRef.current) {
+        audioEngine.unlockAudioSession();
+      }
       saveProgress({
         novelId: novel.id,
         chapterIndex: targetChapterIdx,

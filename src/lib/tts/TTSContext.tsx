@@ -20,7 +20,12 @@ import {
   type TTSSentence,
   type TTSSettings,
 } from "@/types/novel";
-import { getSettings, saveSettings } from "@/lib/db/database";
+import {
+  getChapter,
+  getSettings,
+  saveProgress,
+  saveSettings,
+} from "@/lib/db/database";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import {
   groupSentencesForProTTS,
@@ -66,6 +71,18 @@ export interface TTSContextValue {
     novel: Novel,
     chapter: Chapter,
     onRequestChapterChange?: ChapterChangeRequester
+  ) => void;
+  registerChapterChangeRequester: (
+    onRequestChapterChange: ChapterChangeRequester
+  ) => void;
+  unregisterChapterChangeRequester: (
+    onRequestChapterChange: ChapterChangeRequester
+  ) => void;
+  syncChapterOnNavigate: (
+    novel: Novel,
+    chapter: Chapter,
+    onRequestChapterChange: ChapterChangeRequester,
+    startParagraphIndex?: number
   ) => void;
   prewarmChapter: (chapter: Chapter) => void;
   prewarmVoiceForCurrentChunk: (voiceId: string) => void;
@@ -167,6 +184,9 @@ export interface TTSReaderStateValue {
 export interface TTSReaderControlsValue {
   isActive: boolean;
   loadChapterForTTS: TTSContextValue["loadChapterForTTS"];
+  registerChapterChangeRequester: TTSContextValue["registerChapterChangeRequester"];
+  unregisterChapterChangeRequester: TTSContextValue["unregisterChapterChangeRequester"];
+  syncChapterOnNavigate: TTSContextValue["syncChapterOnNavigate"];
   prewarmChapter: TTSContextValue["prewarmChapter"];
   playFromParagraph: TTSContextValue["playFromParagraph"];
   togglePlay: TTSContextValue["togglePlay"];
@@ -209,9 +229,11 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const activeChapterRef = useRef<Chapter | null>(null);
   const sleepTimerRef = useRef<SleepTimerState>(sleepTimer);
   const isPlayingRef = useRef(false);
+  const isLoadingRef = useRef(false);
   const isActiveRef = useRef(false);
   const isFallbackRef = useRef(false);
   const settingsLoadedRef = useRef(false);
+  const lastPrewarmedNextChapterKeyRef = useRef<string | null>(null);
   const chunkProfileRef = useRef<VoiceEngineProfile>(
     getVoiceEngine(DEFAULT_TTS_SETTINGS.voiceId)
   );
@@ -238,6 +260,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     activeChapterRef.current = activeChapter;
     sleepTimerRef.current = sleepTimer;
     isPlayingRef.current = isPlaying;
+    isLoadingRef.current = isLoading;
     isActiveRef.current = isActive;
     isFallbackRef.current = isFallbackMode;
   }, [
@@ -248,6 +271,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     activeChapter,
     sleepTimer,
     isPlaying,
+    isLoading,
     isActive,
     isFallbackMode,
   ]);
@@ -328,6 +352,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const stop = useCallback(() => {
     cancelPendingVoiceSwitch();
     audioEngine.stop();
+    isPlayingRef.current = false;
+    isLoadingRef.current = false;
+    isActiveRef.current = false;
+    lastPrewarmedNextChapterKeyRef.current = null;
     setIsPlaying(false);
     setIsLoading(false);
     setIsActive(false);
@@ -340,6 +368,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const pause = useCallback(() => {
     cancelPendingVoiceSwitch();
     audioEngine.pause();
+    isPlayingRef.current = false;
+    isLoadingRef.current = false;
     setIsPlaying(false);
     setIsLoading(false);
   }, [cancelPendingVoiceSwitch]);
@@ -359,6 +389,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       if (shouldStop) {
         audioEngine.pause();
         audioEngine.setVolumeFactor(1);
+        isPlayingRef.current = false;
+        isLoadingRef.current = false;
         setIsPlaying(false);
         setIsLoading(false);
       }
@@ -396,9 +428,61 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const prewarmNextChapterIfNeeded = useCallback(
+    (idx: number, listLength: number) => {
+      if (listLength === 0 || idx < listLength - 2) return;
+      if (isFallbackRef.current) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
+      const currentSettings = settingsRef.current;
+      if (!currentSettings.autoAdvanceChapter) return;
+      if (currentSettings.provider === "web-speech") return;
+      if (sleepTimerRef.current.mode === "end-of-chapter") return;
+      if (isGeminiVoice(currentSettings.voiceId)) return;
+
+      const currentNovel = activeNovelRef.current;
+      const currentChapter = activeChapterRef.current;
+      if (!currentNovel || !currentChapter) return;
+
+      const nextIndex = currentChapter.index + 1;
+      const prewarmKey = `${currentNovel.id}:${nextIndex}:${currentSettings.provider}:${currentSettings.voiceId}:${currentSettings.rate.toFixed(2)}:${currentSettings.pitch}`;
+      if (lastPrewarmedNextChapterKeyRef.current === prewarmKey) return;
+      lastPrewarmedNextChapterKeyRef.current = prewarmKey;
+
+      void getChapter(currentNovel.id, nextIndex)
+        .then((nextChap) => {
+          if (!nextChap) return;
+          const latestSettings = settingsRef.current;
+          if (
+            !latestSettings.autoAdvanceChapter ||
+            latestSettings.provider === "web-speech" ||
+            sleepTimerRef.current.mode === "end-of-chapter" ||
+            isGeminiVoice(latestSettings.voiceId)
+          ) {
+            return;
+          }
+          const nextChunks = buildChunksForChapter(
+            nextChap,
+            latestSettings.voiceId
+          );
+          const firstChunk = nextChunks[0];
+          if (!firstChunk) return;
+          return audioEngine.prewarmSentence(firstChunk, latestSettings);
+        })
+        .catch(() => {
+          if (lastPrewarmedNextChapterKeyRef.current === prewarmKey) {
+            lastPrewarmedNextChapterKeyRef.current = null;
+          }
+        });
+    },
+    []
+  );
+
   const handleChapterFinished = useCallback(async () => {
     if (shouldStopOnChapterEnd(sleepTimerRef.current)) {
       audioEngine.pause();
+      isPlayingRef.current = false;
+      isLoadingRef.current = false;
       setIsPlaying(false);
       setIsLoading(false);
       setSleepTimer(createInitialSleepTimer());
@@ -411,16 +495,33 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
     if (
       settingsRef.current.autoAdvanceChapter &&
-      requester &&
       currentChapter &&
       currentNovel
     ) {
+      const targetIndex = currentChapter.index + 1;
+      isLoadingRef.current = true;
       setIsLoading(true);
       try {
-        const nextChap = await requester(currentChapter.index + 1);
+        let nextChap: Chapter | null | undefined = requester
+          ? await requester(targetIndex)
+          : null;
+        if (!nextChap || nextChap.novelId !== currentNovel.id) {
+          nextChap = await getChapter(currentNovel.id, targetIndex);
+        }
         if (nextChap) {
-          audioEngine.clearPrefetchCache();
           const nextSentences = loadChapterState(currentNovel, nextChap);
+          audioEngine.clearPendingPrefetches(
+            nextSentences[0]
+              ? { sentence: nextSentences[0], settings: settingsRef.current }
+              : undefined
+          );
+          void saveProgress({
+            novelId: currentNovel.id,
+            chapterIndex: nextChap.index,
+            paragraphIndex: 0,
+            scrollPercent: 0,
+            lastReadAt: Date.now(),
+          }).catch(() => {});
           if (nextSentences.length > 0) {
             await playSentenceAtIndexRef.current(0);
             return;
@@ -432,6 +533,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     }
 
     audioEngine.pause();
+    isPlayingRef.current = false;
+    isLoadingRef.current = false;
     setIsPlaying(false);
     setIsLoading(false);
   }, [loadChapterState]);
@@ -442,6 +545,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       const list = sentencesRef.current;
       if (list.length === 0) {
         setError("Chương này không có nội dung văn bản để đọc.");
+        isPlayingRef.current = false;
+        isLoadingRef.current = false;
         setIsPlaying(false);
         setIsLoading(false);
         return;
@@ -456,10 +561,12 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       const sentence = list[idx];
       sentenceIndexRef.current = idx;
       setCurrentSentenceIndex(idx);
+      isActiveRef.current = true;
       setIsActive(true);
       const hasReady =
         !isFallbackRef.current &&
         audioEngine.hasReadyAudio(sentence, settingsRef.current);
+      isLoadingRef.current = true;
       if (!hasReady) {
         setIsLoading(true);
       }
@@ -471,9 +578,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
       const isPro = isGeminiVoice(settingsRef.current.voiceId);
 
-      // Edge TTS prefetches immediately; Gemini Pro waits until current chunk starts playing to avoid parallel 429 bursts
+      // Edge/TikTok TTS prefetches immediately; Gemini Pro waits until current chunk starts playing to avoid parallel 429 bursts
       if (!isFallbackRef.current && !isPro) {
         audioEngine.prefetchUpcoming(list, idx, settingsRef.current);
+        prewarmNextChapterIfNeeded(idx, list.length);
       }
 
       await audioEngine.playSentence({
@@ -481,6 +589,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         settings: settingsRef.current,
         forceFallback: isFallbackRef.current,
         onPlaying: () => {
+          isLoadingRef.current = false;
+          isPlayingRef.current = true;
           setIsLoading(false);
           setIsPlaying(true);
           if (!isFallbackRef.current && isPro) {
@@ -506,17 +616,35 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         },
         onError: (msg) => {
           setError(msg);
+          isLoadingRef.current = false;
+          isPlayingRef.current = false;
           setIsLoading(false);
           setIsPlaying(false);
         },
       });
     },
-    [cancelPendingVoiceSwitch, handleChapterFinished]
+    [cancelPendingVoiceSwitch, handleChapterFinished, prewarmNextChapterIfNeeded]
   );
 
   useEffect(() => {
     playSentenceAtIndexRef.current = playSentenceAtIndex;
   }, [playSentenceAtIndex]);
+
+  const registerChapterChangeRequester = useCallback(
+    (onRequestChapterChange: ChapterChangeRequester) => {
+      chapterChangeRef.current = onRequestChapterChange;
+    },
+    []
+  );
+
+  const unregisterChapterChangeRequester = useCallback(
+    (onRequestChapterChange: ChapterChangeRequester) => {
+      if (chapterChangeRef.current === onRequestChapterChange) {
+        chapterChangeRef.current = null;
+      }
+    },
+    []
+  );
 
   const loadChapterForTTS = useCallback(
     (
@@ -534,8 +662,12 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       cancelPendingVoiceSwitch();
-      audioEngine.clearPrefetchCache();
-      loadChapterState(novel, chapter);
+      const nextSentences = loadChapterState(novel, chapter);
+      audioEngine.clearPendingPrefetches(
+        nextSentences[0]
+          ? { sentence: nextSentences[0], settings: settingsRef.current }
+          : undefined
+      );
     },
     [cancelPendingVoiceSwitch, loadChapterState]
   );
@@ -555,6 +687,61 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       await playSentenceAtIndex(targetIdx);
     },
     [playSentenceAtIndex]
+  );
+
+  const syncChapterOnNavigate = useCallback(
+    (
+      novel: Novel,
+      chapter: Chapter,
+      onRequestChapterChange: ChapterChangeRequester,
+      startParagraphIndex = 0
+    ) => {
+      chapterChangeRef.current = onRequestChapterChange;
+
+      if (!isActiveRef.current) {
+        return;
+      }
+
+      // Strict guard: if auto-advance or Media Session already switched TTS to
+      // this exact chapter before ReaderShell mounted, do NOT restart chunk 0.
+      if (
+        activeNovelRef.current?.id === novel.id &&
+        activeChapterRef.current?.id === chapter.id
+      ) {
+        return;
+      }
+
+      const shouldContinuePlaying = isPlayingRef.current || isLoadingRef.current;
+
+      cancelPendingVoiceSwitch();
+      const nextSentences = loadChapterState(novel, chapter);
+      const targetIdx =
+        nextSentences.length > 0
+          ? findChunkIndexForParagraph(nextSentences, startParagraphIndex)
+          : 0;
+      const targetSentence = nextSentences[targetIdx];
+
+      audioEngine.clearPendingPrefetches(
+        targetSentence
+          ? { sentence: targetSentence, settings: settingsRef.current }
+          : undefined
+      );
+
+      if (shouldContinuePlaying) {
+        void saveProgress({
+          novelId: novel.id,
+          chapterIndex: chapter.index,
+          paragraphIndex: startParagraphIndex,
+          scrollPercent: 0,
+          lastReadAt: Date.now(),
+        }).catch(() => {});
+        void playFromParagraph(startParagraphIndex);
+      } else if (targetIdx > 0) {
+        sentenceIndexRef.current = targetIdx;
+        setCurrentSentenceIndex(targetIdx);
+      }
+    },
+    [cancelPendingVoiceSwitch, loadChapterState, playFromParagraph]
   );
 
   const togglePlay = useCallback(async () => {
@@ -592,26 +779,45 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       const currentChapter = activeChapterRef.current;
       const currentNovel = activeNovelRef.current;
       const requester = chapterChangeRef.current;
-      if (!currentChapter || !currentNovel || !requester) return;
+      if (!currentChapter || !currentNovel) return;
 
       const targetIndex = currentChapter.index + delta;
       if (targetIndex < 1) return;
 
       audioEngine.unlockAudioSession();
+      isLoadingRef.current = true;
       setIsLoading(true);
       try {
-        const nextChap = await requester(targetIndex);
+        let nextChap: Chapter | null | undefined = requester
+          ? await requester(targetIndex)
+          : null;
+        if (!nextChap || nextChap.novelId !== currentNovel.id) {
+          nextChap = await getChapter(currentNovel.id, targetIndex);
+        }
         if (!nextChap) {
+          isLoadingRef.current = false;
           setIsLoading(false);
           return;
         }
-        audioEngine.clearPrefetchCache();
-        loadChapterState(currentNovel, nextChap);
+        const nextSentences = loadChapterState(currentNovel, nextChap);
+        audioEngine.clearPendingPrefetches(
+          nextSentences[0]
+            ? { sentence: nextSentences[0], settings: settingsRef.current }
+            : undefined
+        );
+        void saveProgress({
+          novelId: currentNovel.id,
+          chapterIndex: nextChap.index,
+          paragraphIndex: 0,
+          scrollPercent: 0,
+          lastReadAt: Date.now(),
+        }).catch(() => {});
         await playSentenceAtIndex(0);
       } catch (err) {
         setError(
           err instanceof Error ? err.message : "Không thể chuyển chương."
         );
+        isLoadingRef.current = false;
         setIsLoading(false);
       }
     },
@@ -833,10 +1039,13 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
               if (token === switchTokenRef.current) {
                 setIsSwitchingVoice(false);
               }
+              isLoadingRef.current = false;
+              isPlayingRef.current = true;
               setIsLoading(false);
               setIsPlaying(true);
               if (!isFallbackRef.current) {
                 audioEngine.prefetchUpcoming(targetChunks, targetIdx, merged);
+                prewarmNextChapterIfNeeded(targetIdx, targetChunks.length);
               }
             },
             onEnded: () => {
@@ -857,6 +1066,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
             },
             onError: (msg) => {
               setError(msg);
+              isLoadingRef.current = false;
+              isPlayingRef.current = false;
               setIsLoading(false);
               setIsPlaying(false);
             },
@@ -919,7 +1130,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         await playSentenceAtIndex(sentenceIndexRef.current);
       }
     },
-    [playSentenceAtIndex, resolveVoiceSwitchTarget]
+    [playSentenceAtIndex, prewarmNextChapterIfNeeded, resolveVoiceSwitchTarget]
   );
 
   const setSleepTimerDuration = useCallback((minutes: number) => {
@@ -994,6 +1205,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
       await audioEngine.playPreview(sampleText, previewSettings, () => {
         cancelPendingVoiceSwitch();
+        isPlayingRef.current = false;
+        isLoadingRef.current = false;
         setIsPlaying(false);
         setIsLoading(false);
       });
@@ -1020,6 +1233,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       settings,
       isExpanded,
       loadChapterForTTS,
+      registerChapterChangeRequester,
+      unregisterChapterChangeRequester,
+      syncChapterOnNavigate,
       prewarmChapter,
       prewarmVoiceForCurrentChunk,
       playFromParagraph,
@@ -1056,6 +1272,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       settings,
       isExpanded,
       loadChapterForTTS,
+      registerChapterChangeRequester,
+      unregisterChapterChangeRequester,
+      syncChapterOnNavigate,
       prewarmChapter,
       prewarmVoiceForCurrentChunk,
       playFromParagraph,
@@ -1115,11 +1334,23 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     () => ({
       isActive,
       loadChapterForTTS,
+      registerChapterChangeRequester,
+      unregisterChapterChangeRequester,
+      syncChapterOnNavigate,
       prewarmChapter,
       playFromParagraph,
       togglePlay,
     }),
-    [isActive, loadChapterForTTS, prewarmChapter, playFromParagraph, togglePlay]
+    [
+      isActive,
+      loadChapterForTTS,
+      registerChapterChangeRequester,
+      unregisterChapterChangeRequester,
+      syncChapterOnNavigate,
+      prewarmChapter,
+      playFromParagraph,
+      togglePlay,
+    ]
   );
 
   return (
