@@ -250,6 +250,7 @@ export function ReaderShell({
   const {
     isActive: isTTSActive,
     loadChapterForTTS,
+    prewarmChapter,
     playFromParagraph,
     togglePlay,
   } = useTTSReaderControls();
@@ -295,6 +296,16 @@ export function ReaderShell({
   useEffect(() => {
     isTTSActiveRef.current = isTTSActive;
   }, [isTTSActive]);
+
+  // Pre-warm chunk 0 silently 800ms after chapter mount (unlimited Edge voices only)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      prewarmChapter(chapter);
+    }, 800);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [chapter, prewarmChapter]);
 
   const registerParagraphRef = useCallback(
     (idx: number, el: HTMLParagraphElement | null) => {

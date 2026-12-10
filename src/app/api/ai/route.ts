@@ -3,6 +3,7 @@ import { runGeminiAction } from "@/lib/ai/geminiClient";
 import type { AIActionType, AIRequestPayload, AIResponsePayload } from "@/types/novel";
 
 export const maxDuration = 60;
+export const preferredRegion = "sin1";
 
 const VALID_ACTIONS = new Set<AIActionType>([
   "generate-metadata",

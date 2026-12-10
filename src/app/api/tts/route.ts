@@ -13,6 +13,7 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+export const preferredRegion = "sin1";
 
 const VOICE_MAP = new Map<string, TTSVoiceOption>(
   VIETNAMESE_NEURAL_VOICES.map((v) => [v.id, v])
@@ -23,6 +24,7 @@ const MAX_TEXT_LENGTH = 2000;
 const CACHE_MAX_ENTRIES = 160;
 const EDGE_FIRST_BYTE_TIMEOUT_MS = 3200;
 const EDGE_TOTAL_TIMEOUT_MS = 9000;
+const EDGE_TIKTOK_HEDGE_DELAY_MS = 1400;
 const EDGE_FAILURE_COOLDOWN_MS = 60 * 1000;
 const GEMINI_429_COOLDOWN_MS = 5 * 60 * 1000;
 
@@ -329,9 +331,16 @@ async function runHedgedEdgeWave(
   voice: string,
   rate: number,
   pitch: number,
-  concurrency: number
+  concurrency: number,
+  externalSignal?: AbortSignal
 ): Promise<Buffer> {
+  if (externalSignal?.aborted) {
+    throw new Error("Hedged Edge TTS aborted");
+  }
   const waveController = new AbortController();
+  const onExternalAbort = () => waveController.abort();
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+
   const legs = Array.from({ length: concurrency }, () =>
     synthesizeEdgeTTSLeg(text, voice, rate, pitch, waveController.signal)
   );
@@ -347,6 +356,8 @@ async function runHedgedEdgeWave(
       throw first instanceof Error ? first : new Error(String(first));
     }
     throw err instanceof Error ? err : new Error("Hedged Edge TTS failed");
+  } finally {
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -354,54 +365,86 @@ async function synthesizeEdgeTTSHedged(
   text: string,
   voice: string,
   rate: number,
-  pitch: number
+  pitch: number,
+  externalSignal?: AbortSignal
 ): Promise<Buffer> {
   // Single 3-way parallel hedged wave with 3.2s first-byte cutoff:
   // ~600-900ms when healthy, <=3.2s worst-case cold fail during Edge WS drop storms
-  return await runHedgedEdgeWave(text, voice, rate, pitch, 3);
+  return await runHedgedEdgeWave(text, voice, rate, pitch, 3, externalSignal);
 }
 
 // ---------------------------------------------------------------------------
 // 3. Server Fallback Tiers: TikTok TTS (BV074/BV075) -> Google Translate gtx
 // ---------------------------------------------------------------------------
 
+async function synthesizeTikTokChunk(
+  chunk: string,
+  voice: string,
+  externalSignal?: AbortSignal
+): Promise<Buffer> {
+  if (externalSignal?.aborted) {
+    throw new Error("TikTok TTS aborted");
+  }
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(
+      "https://tiktok-tts.weilnet.workers.dev/api/generation",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: chunk, voice }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`TikTok TTS HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as {
+      success?: boolean;
+      data?: string;
+      error?: string;
+    };
+    if (!json.data) {
+      throw new Error(json.error || "TikTok TTS empty payload");
+    }
+    return Buffer.from(json.data, "base64");
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
+}
+
 async function synthesizeTikTokTTS(
   text: string,
-  gender: "female" | "male"
+  gender: "female" | "male",
+  externalSignal?: AbortSignal
 ): Promise<Buffer> {
   const voice = gender === "male" ? "BV075_streaming" : "BV074_streaming";
   const chunks = splitShortChunks(text, 200);
-  const buffers: Buffer[] = [];
-
-  for (const chunk of chunks) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    try {
-      const res = await fetch(
-        "https://tiktok-tts.weilnet.workers.dev/api/generation",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: chunk, voice }),
-          signal: controller.signal,
-        }
-      );
-      if (!res.ok) {
-        throw new Error(`TikTok TTS HTTP ${res.status}`);
-      }
-      const json = (await res.json()) as {
-        success?: boolean;
-        data?: string;
-        error?: string;
-      };
-      if (!json.data) {
-        throw new Error(json.error || "TikTok TTS empty payload");
-      }
-      buffers.push(Buffer.from(json.data, "base64"));
-    } finally {
-      clearTimeout(timer);
-    }
+  if (chunks.length === 0) {
+    throw new Error("TikTok TTS returned empty audio");
   }
+
+  // Synthesize up to 4 short chunks concurrently (preserving order) for 1-RTT latency
+  const buffers =
+    chunks.length <= 4
+      ? await Promise.all(
+          chunks.map((chunk) =>
+            synthesizeTikTokChunk(chunk, voice, externalSignal)
+          )
+        )
+      : await (async () => {
+          const ordered: Buffer[] = [];
+          for (const chunk of chunks) {
+            ordered.push(
+              await synthesizeTikTokChunk(chunk, voice, externalSignal)
+            );
+          }
+          return ordered;
+        })();
 
   const combined = Buffer.concat(buffers);
   if (combined.length === 0) {
@@ -451,6 +494,150 @@ interface EdgeChainResult {
   fallbackHeader?: string;
 }
 
+function getFreshFallbackCache(key: string): EdgeChainResult | null {
+  const hit = fallbackCache.get(key);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    fallbackCache.delete(key);
+    return null;
+  }
+  return {
+    buffer: hit.buffer,
+    engine: hit.engine,
+    fallbackHeader: hit.fallbackHeader,
+  };
+}
+
+function setFallbackCacheEntry(
+  key: string,
+  buffer: Buffer,
+  engine: "tiktok" | "gtranslate",
+  fallbackHeader: string
+): void {
+  if (fallbackCache.size >= 48) {
+    const oldest = fallbackCache.keys().next().value;
+    if (oldest !== undefined) fallbackCache.delete(oldest);
+  }
+  fallbackCache.set(key, {
+    buffer,
+    engine,
+    fallbackHeader,
+    expiresAt: Date.now() + EDGE_FAILURE_COOLDOWN_MS,
+  });
+}
+
+async function synthesizeEdgeStaggeredWithTikTok(
+  text: string,
+  voice: string,
+  gender: "female" | "male",
+  rate: number,
+  pitch: number,
+  cacheKey: string,
+  fallbackKey: string
+): Promise<EdgeChainResult> {
+  const edgeController = new AbortController();
+  const tiktokController = new AbortController();
+  let edgeAbortedByWinner = false;
+  let delayTimer: ReturnType<typeof setTimeout> | null = null;
+  let triggerTikTokNow: (() => void) | null = null;
+
+  const clearDelayTimer = () => {
+    if (delayTimer) {
+      clearTimeout(delayTimer);
+      delayTimer = null;
+    }
+  };
+
+  // Start 3-way Edge WS race immediately at t=0
+  const edgePromise: Promise<EdgeChainResult> = synthesizeEdgeTTSHedged(
+    text,
+    voice,
+    rate,
+    pitch,
+    edgeController.signal
+  ).then(
+    (edgeBuf) => {
+      edgeCooldownUntil = 0;
+      setCachedAudio(cacheKey, { buffer: edgeBuf, engine: "edge" });
+      return { buffer: edgeBuf, engine: "edge" as const };
+    },
+    (err) => {
+      // Trip 60s circuit breaker when all 3 Edge legs fail on their own
+      if (!edgeAbortedByWinner) {
+        edgeCooldownUntil = Date.now() + EDGE_FAILURE_COOLDOWN_MS;
+      }
+      // If Edge fails before 1400ms, wake the TikTok leg immediately
+      triggerTikTokNow?.();
+      throw err;
+    }
+  );
+
+  // Staggered TikTok leg: starts after 1400ms (or immediately if Edge already failed)
+  const tiktokStaggeredPromise: Promise<EdgeChainResult> = new Promise<void>(
+    (resolve, reject) => {
+      const onAbort = () => reject(new Error("TikTok leg aborted"));
+      if (tiktokController.signal.aborted) {
+        onAbort();
+        return;
+      }
+      tiktokController.signal.addEventListener("abort", onAbort, {
+        once: true,
+      });
+      triggerTikTokNow = () => {
+        clearDelayTimer();
+        tiktokController.signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      delayTimer = setTimeout(() => {
+        delayTimer = null;
+        tiktokController.signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, EDGE_TIKTOK_HEDGE_DELAY_MS);
+    }
+  ).then(async () => {
+    if (tiktokController.signal.aborted) {
+      throw new Error("TikTok leg aborted");
+    }
+    const cachedFallback = getFreshFallbackCache(fallbackKey);
+    if (cachedFallback && cachedFallback.engine === "tiktok") {
+      return cachedFallback;
+    }
+    const tiktokBuf = await synthesizeTikTokTTS(
+      text,
+      gender,
+      tiktokController.signal
+    );
+    setFallbackCacheEntry(fallbackKey, tiktokBuf, "tiktok", "tiktok-tts");
+    return {
+      buffer: tiktokBuf,
+      engine: "tiktok" as const,
+      fallbackHeader: "tiktok-tts",
+    };
+  });
+
+  // Prevent unhandled rejection from the losing leg after Promise.any settles
+  edgePromise.catch(() => {});
+  tiktokStaggeredPromise.catch(() => {});
+
+  try {
+    const winner = await Promise.any([edgePromise, tiktokStaggeredPromise]);
+    clearDelayTimer();
+    if (winner.engine === "edge") {
+      tiktokController.abort();
+    } else {
+      // Cleanly close losing Edge WS sockets when TikTok wins first
+      edgeAbortedByWinner = true;
+      edgeController.abort();
+    }
+    return winner;
+  } catch (err) {
+    clearDelayTimer();
+    edgeController.abort();
+    tiktokController.abort();
+    throw err;
+  }
+}
+
 async function synthesizeFastEdgeChain(
   text: string,
   voice: string,
@@ -472,71 +659,50 @@ async function synthesizeFastEdgeChain(
       return { buffer: azureBuf, engine: "azure" };
     }
   } catch {
-    // Fall through to Hedged Edge WS
+    // Fall through to Staggered Edge + TikTok race
   }
 
-  // Tier 1: Hedged Parallel Edge Neural WS (3-way single wave, 48kbps MP3) with 60s circuit breaker
+  const fallbackKey = `${gender}|${text}`;
+
+  // Tier 1 + Staggered Tier 2: Start 3-way Edge WS at t=0; if not resolved in 1400ms,
+  // launch TikTok in parallel and resolve with whichever succeeds first.
   const now = Date.now();
   if (now >= edgeCooldownUntil) {
     try {
-      const edgeBuf = await synthesizeEdgeTTSHedged(text, voice, rate, pitch);
-      edgeCooldownUntil = 0;
-      setCachedAudio(cacheKey, { buffer: edgeBuf, engine: "edge" });
-      return { buffer: edgeBuf, engine: "edge" };
+      return await synthesizeEdgeStaggeredWithTikTok(
+        text,
+        voice,
+        gender,
+        rate,
+        pitch,
+        cacheKey,
+        fallbackKey
+      );
     } catch {
-      // Edge vi-VN WS drop storm detected: skip Edge in 0ms for 60s, then auto re-probe
-      edgeCooldownUntil = Date.now() + EDGE_FAILURE_COOLDOWN_MS;
+      // Both Edge and TikTok failed -> fall through to Google Translate gtx
     }
-  }
-
-  // Short-TTL fallback cache (avoids redundant TikTok/Google round-trips during cooldown)
-  const fallbackKey = `${gender}|${text}`;
-  const fallbackHit = fallbackCache.get(fallbackKey);
-  if (fallbackHit && fallbackHit.expiresAt > Date.now()) {
-    return {
-      buffer: fallbackHit.buffer,
-      engine: fallbackHit.engine,
-      fallbackHeader: fallbackHit.fallbackHeader,
-    };
-  }
-  if (fallbackHit) {
-    fallbackCache.delete(fallbackKey);
-  }
-
-  // Tier 2: TikTok weilnet Northern VN backup (BV074/BV075)
-  try {
-    const tiktokBuf = await synthesizeTikTokTTS(text, gender);
-    if (fallbackCache.size >= 48) {
-      const oldest = fallbackCache.keys().next().value;
-      if (oldest !== undefined) fallbackCache.delete(oldest);
+  } else {
+    // Edge cooldown active (60s): check short-TTL fallback cache then TikTok directly
+    const fallbackHit = getFreshFallbackCache(fallbackKey);
+    if (fallbackHit) {
+      return fallbackHit;
     }
-    fallbackCache.set(fallbackKey, {
-      buffer: tiktokBuf,
-      engine: "tiktok",
-      fallbackHeader: "tiktok-tts",
-      expiresAt: Date.now() + EDGE_FAILURE_COOLDOWN_MS,
-    });
-    return {
-      buffer: tiktokBuf,
-      engine: "tiktok",
-      fallbackHeader: "tiktok-tts",
-    };
-  } catch {
-    // Fall through to emergency Google Translate gtx
+    try {
+      const tiktokBuf = await synthesizeTikTokTTS(text, gender);
+      setFallbackCacheEntry(fallbackKey, tiktokBuf, "tiktok", "tiktok-tts");
+      return {
+        buffer: tiktokBuf,
+        engine: "tiktok",
+        fallbackHeader: "tiktok-tts",
+      };
+    } catch {
+      // Fall through to emergency Google Translate gtx
+    }
   }
 
   // Tier 3: Emergency Google Translate gtx (<300ms)
   const gtxBuf = await synthesizeGoogleTranslateTTS(text);
-  if (fallbackCache.size >= 48) {
-    const oldest = fallbackCache.keys().next().value;
-    if (oldest !== undefined) fallbackCache.delete(oldest);
-  }
-  fallbackCache.set(fallbackKey, {
-    buffer: gtxBuf,
-    engine: "gtranslate",
-    fallbackHeader: "gtranslate-tts",
-    expiresAt: Date.now() + EDGE_FAILURE_COOLDOWN_MS,
-  });
+  setFallbackCacheEntry(fallbackKey, gtxBuf, "gtranslate", "gtranslate-tts");
   return {
     buffer: gtxBuf,
     engine: "gtranslate",

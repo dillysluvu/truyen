@@ -65,6 +65,7 @@ export interface TTSContextValue {
     chapter: Chapter,
     onRequestChapterChange?: ChapterChangeRequester
   ) => void;
+  prewarmChapter: (chapter: Chapter) => void;
   playFromParagraph: (paragraphIndex?: number) => Promise<void>;
   togglePlay: () => Promise<void>;
   pause: () => void;
@@ -135,6 +136,7 @@ export interface TTSReaderStateValue {
 export interface TTSReaderControlsValue {
   isActive: boolean;
   loadChapterForTTS: TTSContextValue["loadChapterForTTS"];
+  prewarmChapter: TTSContextValue["prewarmChapter"];
   playFromParagraph: TTSContextValue["playFromParagraph"];
   togglePlay: TTSContextValue["togglePlay"];
 }
@@ -175,7 +177,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const activeChapterRef = useRef<Chapter | null>(null);
   const sleepTimerRef = useRef<SleepTimerState>(sleepTimer);
   const isPlayingRef = useRef(false);
+  const isActiveRef = useRef(false);
   const isFallbackRef = useRef(false);
+  const settingsLoadedRef = useRef(false);
   const chunkedForGeminiRef = useRef<boolean>(
     isGeminiVoice(DEFAULT_TTS_SETTINGS.voiceId)
   );
@@ -202,6 +206,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     activeChapterRef.current = activeChapter;
     sleepTimerRef.current = sleepTimer;
     isPlayingRef.current = isPlaying;
+    isActiveRef.current = isActive;
     isFallbackRef.current = isFallbackMode;
   }, [
     sentences,
@@ -211,6 +216,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     activeChapter,
     sleepTimer,
     isPlaying,
+    isActive,
     isFallbackMode,
   ]);
 
@@ -249,6 +255,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {
         // Use defaults if DB unavailable
+      })
+      .finally(() => {
+        settingsLoadedRef.current = true;
       });
 
     const onSettingsUpdated = (event: Event) => {
@@ -833,6 +842,23 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     setSleepTimer(createInitialSleepTimer());
   }, []);
 
+  const prewarmChapter = useCallback((chapter: Chapter) => {
+    if (isActiveRef.current) return;
+    if (!settingsLoadedRef.current) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
+    const currentSettings = settingsRef.current;
+    if (currentSettings.provider === "web-speech") return;
+    // Never auto-prewarm Gemini Pro voices on page load to protect 10 RPD quota
+    if (isGeminiVoice(currentSettings.voiceId)) return;
+
+    const chunks = buildChunksForChapter(chapter, currentSettings.voiceId);
+    const firstChunk = chunks[0];
+    if (!firstChunk) return;
+
+    void audioEngine.prewarmSentence(firstChunk, currentSettings);
+  }, []);
+
   const previewVoice = useCallback(
     async (voiceId: string, rate?: number, pitch?: number) => {
       audioEngine.unlockAudioSession();
@@ -872,6 +898,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       settings,
       isExpanded,
       loadChapterForTTS,
+      prewarmChapter,
       playFromParagraph,
       togglePlay,
       pause,
@@ -905,6 +932,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       settings,
       isExpanded,
       loadChapterForTTS,
+      prewarmChapter,
       playFromParagraph,
       togglePlay,
       pause,
@@ -955,10 +983,11 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     () => ({
       isActive,
       loadChapterForTTS,
+      prewarmChapter,
       playFromParagraph,
       togglePlay,
     }),
-    [isActive, loadChapterForTTS, playFromParagraph, togglePlay]
+    [isActive, loadChapterForTTS, prewarmChapter, playFromParagraph, togglePlay]
   );
 
   return (

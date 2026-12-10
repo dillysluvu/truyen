@@ -24,6 +24,26 @@ const EDGE_PREFETCH_AHEAD_COUNT = 2;
 const GEMINI_PREFETCH_AHEAD_COUNT = 1;
 const BLOB_LRU_MAX_ENTRIES = 20;
 const PREVIEW_CACHE_MAX_ENTRIES = 8;
+const PERSISTENT_CACHE_NAME = "truyen-am-tts-v1";
+const PERSISTENT_CACHE_MAX_ENTRIES = 60;
+
+/**
+ * Deterministic compact 64-bit hex fingerprint (dual FNV-1a) for Cache API URLs.
+ */
+function hashCacheString(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0)
+    .toString(16)
+    .padStart(8, "0")}-${input.length}`;
+}
 
 function isGeminiVoiceId(voiceId: string): boolean {
   return (
@@ -247,11 +267,114 @@ export class AudioEngine {
     return `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.globalIndex}|${sentence.text}`;
   }
 
+  private buildPersistentCacheUrl(
+    sentence: TTSSentence,
+    settings: TTSSettings
+  ): string {
+    const isGemini = isGeminiVoiceId(settings.voiceId);
+    const tuning = isGemini
+      ? `gem|${settings.narrationStyle ?? "natural"}`
+      : `${settings.rate.toFixed(2)}|${settings.pitch}`;
+    const raw = `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.text}`;
+    return `/__tts_cache__/v1/${hashCacheString(raw)}`;
+  }
+
+  private async openPersistentCache(): Promise<Cache | null> {
+    if (
+      typeof window === "undefined" ||
+      !("caches" in window) ||
+      typeof window.caches?.open !== "function"
+    ) {
+      return null;
+    }
+    try {
+      return await window.caches.open(PERSISTENT_CACHE_NAME);
+    } catch {
+      // Safari Private Mode or restricted contexts throw SecurityError
+      return null;
+    }
+  }
+
+  private async readPersistentCache(
+    sentence: TTSSentence,
+    settings: TTSSettings
+  ): Promise<CachedAudioEntry | null> {
+    try {
+      const cache = await this.openPersistentCache();
+      if (!cache) return null;
+      const cacheUrl = this.buildPersistentCacheUrl(sentence, settings);
+      const res = await cache.match(cacheUrl);
+      if (!res) return null;
+      const blob = await res.blob();
+      if (blob.size === 0) return null;
+      const fellBackFromPro = res.headers.get("X-TTS-Fell-Back-Pro") === "1";
+      const clientSideRateHeader = res.headers.get("X-TTS-Client-Rate");
+      const clientSideRate =
+        clientSideRateHeader !== null
+          ? clientSideRateHeader === "1"
+          : isGeminiVoiceId(settings.voiceId);
+      return {
+        url: URL.createObjectURL(blob),
+        fellBackFromPro,
+        clientSideRate,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async writePersistentCache(
+    sentence: TTSSentence,
+    settings: TTSSettings,
+    blob: Blob,
+    meta: { fellBackFromPro: boolean; clientSideRate: boolean }
+  ): Promise<void> {
+    if (blob.size === 0) return;
+    try {
+      const cache = await this.openPersistentCache();
+      if (!cache) return;
+      const cacheUrl = this.buildPersistentCacheUrl(sentence, settings);
+      const response = new Response(blob, {
+        headers: {
+          "Content-Type": blob.type || "audio/mpeg",
+          "X-TTS-Fell-Back-Pro": meta.fellBackFromPro ? "1" : "0",
+          "X-TTS-Client-Rate": meta.clientSideRate ? "1" : "0",
+        },
+      });
+      await cache.put(cacheUrl, response);
+
+      // Cap persistent Cache API store at PERSISTENT_CACHE_MAX_ENTRIES (~60)
+      const keys = await cache.keys();
+      if (keys.length > PERSISTENT_CACHE_MAX_ENTRIES) {
+        const overflow = keys.length - PERSISTENT_CACHE_MAX_ENTRIES;
+        await Promise.all(
+          keys.slice(0, overflow).map((req) => cache.delete(req))
+        );
+      }
+    } catch {
+      // Ignore quota / Safari private mode errors
+    }
+  }
+
   private async fetchSentenceObjectUrl(
     sentence: TTSSentence,
     settings: TTSSettings,
     signal: AbortSignal
   ): Promise<CachedAudioEntry> {
+    // 1. Check browser Cache API first (0ms across chapter revisits & page reloads)
+    const diskHit = await this.readPersistentCache(sentence, settings);
+    if (diskHit) {
+      if (signal.aborted) {
+        try {
+          URL.revokeObjectURL(diskHit.url);
+        } catch {
+          // ignore
+        }
+        throw new DOMException("Aborted", "AbortError");
+      }
+      return diskHit;
+    }
+
     const useEdge =
       settings.provider === "web-speech" || settings.provider === "edge-tts";
     let fellBackFromPro = false;
@@ -279,6 +402,15 @@ export class AudioEngine {
           settings,
           signal
         );
+
+    // 2. Persist audio blob asynchronously to Cache API for instant replay
+    if (!signal.aborted) {
+      void this.writePersistentCache(sentence, settings, blob, {
+        fellBackFromPro,
+        clientSideRate,
+      });
+    }
+
     return { url: URL.createObjectURL(blob), fellBackFromPro, clientSideRate };
   }
 
@@ -353,6 +485,66 @@ export class AudioEngine {
     if (this.blobLruCache.has(key)) return true;
     const prefetched = this.prefetchCache.get(key);
     return Boolean(prefetched && prefetched.url);
+  }
+
+  /**
+   * Silently pre-warms a single sentence into both the in-memory Blob LRU cache
+   * and browser Cache API without touching <audio> or altering playback state.
+   * Joining prefetchCache ensures pressing Play mid-prewarm reuses the in-flight request.
+   */
+  async prewarmSentence(
+    sentence: TTSSentence,
+    settings: TTSSettings
+  ): Promise<void> {
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.onLine === false
+    ) {
+      return;
+    }
+    if (settings.provider === "web-speech") {
+      return;
+    }
+
+    const key = this.buildCacheKey(sentence, settings);
+    if (this.blobLruCache.has(key) || this.prefetchCache.has(key)) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const entry: PrefetchEntry = {
+      url: "",
+      fellBackFromPro: false,
+      clientSideRate: isGeminiVoiceId(settings.voiceId),
+      controller,
+      promise: this.fetchSentenceObjectUrl(
+        sentence,
+        settings,
+        controller.signal
+      ).then((res) => {
+        this.prefetchCache.delete(key);
+        if (controller.signal.aborted) {
+          try {
+            URL.revokeObjectURL(res.url);
+          } catch {
+            // ignore
+          }
+          return res;
+        }
+        entry.url = res.url;
+        entry.fellBackFromPro = res.fellBackFromPro;
+        entry.clientSideRate = res.clientSideRate;
+        this.putCachedBlob(key, res);
+        return res;
+      }),
+    };
+
+    this.prefetchCache.set(key, entry);
+    try {
+      await entry.promise;
+    } catch {
+      this.prefetchCache.delete(key);
+    }
   }
 
   /**
