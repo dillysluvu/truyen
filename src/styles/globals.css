@@ -2,7 +2,7 @@
 @plugin "@tailwindcss/typography";
 
 /* ==========================================================================
-   Truyện Âm PWA — Eye-Care Themes & Ergonomic Styles
+   Mặc Thanh PWA — Thư Các Hiện Đại Eye-Care Themes & Ergonomic Styles
    Optimized for:
    - iPhone 11 Pro Max (414x896, iOS 27 Safari / PWA, OLED)
    - ASUS TUF F15 (1920x1080 @ 144Hz)
@@ -11,62 +11,72 @@
 :root,
 [data-reader-theme="soft-dark"] {
   color-scheme: dark;
-  --reader-bg: #16171a;
-  --reader-text: #c4c8d0;
-  --reader-muted: #848b98;
-  --reader-surface: #1f2127;
-  --reader-border: #2e313b;
-  --reader-accent: #d99b52;
-  --reader-highlight-bg: rgba(217, 155, 82, 0.14);
-  --reader-highlight-border: rgba(217, 155, 82, 0.45);
+  --reader-bg: #121418;
+  --reader-text: #d4d7df;
+  --reader-muted: #8a909e;
+  --reader-surface: #1a1d24;
+  --reader-surface-elevated: #222630;
+  --reader-border: #2a2f3a;
+  --reader-accent: #cfa25f;
+  --reader-accent-soft: rgba(207, 162, 95, 0.14);
+  --reader-highlight-bg: rgba(207, 162, 95, 0.14);
+  --reader-highlight-border: rgba(207, 162, 95, 0.45);
 }
 
 [data-reader-theme="oled-black"] {
   color-scheme: dark;
   --reader-bg: #000000;
-  --reader-text: #9da1a8;
-  --reader-muted: #696e77;
-  --reader-surface: #0f1013;
-  --reader-border: #202228;
-  --reader-accent: #c8914b;
-  --reader-highlight-bg: rgba(200, 145, 75, 0.14);
-  --reader-highlight-border: rgba(200, 145, 75, 0.45);
+  --reader-text: #a7acb5;
+  --reader-muted: #6e7480;
+  --reader-surface: #0d0e12;
+  --reader-surface-elevated: #15171e;
+  --reader-border: #1f222a;
+  --reader-accent: #c69956;
+  --reader-accent-soft: rgba(198, 153, 86, 0.14);
+  --reader-highlight-bg: rgba(198, 153, 86, 0.14);
+  --reader-highlight-border: rgba(198, 153, 86, 0.45);
 }
 
 [data-reader-theme="sepia"] {
   color-scheme: light;
-  --reader-bg: #f4ecd8;
-  --reader-text: #433422;
-  --reader-muted: #7a664c;
-  --reader-surface: #ece1c6;
-  --reader-border: #d9c9a5;
-  --reader-accent: #9a5b25;
-  --reader-highlight-bg: rgba(154, 91, 37, 0.12);
-  --reader-highlight-border: rgba(154, 91, 37, 0.4);
+  --reader-bg: #f3ebd8;
+  --reader-text: #3c2f1e;
+  --reader-muted: #78654c;
+  --reader-surface: #e9dec4;
+  --reader-surface-elevated: #f8f2e4;
+  --reader-border: #d7c7a3;
+  --reader-accent: #8f5422;
+  --reader-accent-soft: rgba(143, 84, 34, 0.12);
+  --reader-highlight-bg: rgba(143, 84, 34, 0.12);
+  --reader-highlight-border: rgba(143, 84, 34, 0.4);
 }
 
 [data-reader-theme="matcha"] {
   color-scheme: light;
-  --reader-bg: #e8f0e5;
-  --reader-text: #263326;
-  --reader-muted: #536954;
-  --reader-surface: #dce7d8;
-  --reader-border: #c1d3bc;
-  --reader-accent: #2e6b42;
-  --reader-highlight-bg: rgba(46, 107, 66, 0.12);
-  --reader-highlight-border: rgba(46, 107, 66, 0.4);
+  --reader-bg: #e7efe5;
+  --reader-text: #233024;
+  --reader-muted: #506652;
+  --reader-surface: #dae6d7;
+  --reader-surface-elevated: #eff5ed;
+  --reader-border: #bfd1ba;
+  --reader-accent: #2c6b49;
+  --reader-accent-soft: rgba(44, 107, 73, 0.12);
+  --reader-highlight-bg: rgba(44, 107, 73, 0.12);
+  --reader-highlight-border: rgba(44, 107, 73, 0.4);
 }
 
 [data-reader-theme="warm-light"] {
   color-scheme: light;
-  --reader-bg: #faf9f6;
-  --reader-text: #222222;
-  --reader-muted: #666560;
-  --reader-surface: #f1efe9;
-  --reader-border: #e2dfd7;
-  --reader-accent: #b45309;
-  --reader-highlight-bg: rgba(180, 83, 9, 0.1);
-  --reader-highlight-border: rgba(180, 83, 9, 0.35);
+  --reader-bg: #faf8f4;
+  --reader-text: #1f1e1c;
+  --reader-muted: #68655e;
+  --reader-surface: #f0ede6;
+  --reader-surface-elevated: #ffffff;
+  --reader-border: #e2ddd3;
+  --reader-accent: #9e5a1a;
+  --reader-accent-soft: rgba(158, 90, 26, 0.11);
+  --reader-highlight-bg: rgba(158, 90, 26, 0.1);
+  --reader-highlight-border: rgba(158, 90, 26, 0.36);
 }
 
 /* Base layout & horizontal overflow prevention */
@@ -153,6 +163,28 @@ textarea {
 .gpu-progress-fill {
   transform-origin: left center;
   will-change: transform;
+}
+
+/* Hardcover book-spine crease & inner highlight border */
+.book-cover-frame {
+  position: relative;
+  overflow: hidden;
+}
+
+.book-cover-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.34) 0%,
+    rgba(255, 255, 255, 0.14) 3.5%,
+    rgba(0, 0, 0, 0.16) 6.5%,
+    transparent 13%
+  );
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 /* Vietnamese font family utilities */

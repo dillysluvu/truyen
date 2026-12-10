@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" fill="none">
+  <defs>
+    <linearGradient id="mt-seal-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E222B"/>
+      <stop offset="55%" stop-color="#14171D"/>
+      <stop offset="100%" stop-color="#0E1014"/>
+    </linearGradient>
+    <radialGradient id="mt-seal-glow" cx="50%" cy="32%" r="58%">
+      <stop offset="0%" stop-color="#CFA25F" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#CFA25F" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mt-brass" gradientUnits="userSpaceOnUse" x1="24" y1="6" x2="24" y2="42">
+      <stop offset="0%" stop-color="#E8C68A"/>
+      <stop offset="52%" stop-color="#CFA25F"/>
+      <stop offset="100%" stop-color="#AD7E3B"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="46" height="46" rx="10" fill="url(#mt-seal-bg)"/>
+  <rect x="1" y="1" width="46" height="46" rx="10" fill="url(#mt-seal-glow)"/>
+  <rect x="1" y="1" width="46" height="46" rx="10" stroke="url(#mt-brass)" stroke-opacity="0.54" stroke-width="1.25"/>
+  <rect x="4.5" y="4.5" width="39" height="39" rx="7.2" stroke="url(#mt-brass)" stroke-opacity="0.24" stroke-width="0.9"/>
+
+  <circle cx="24" cy="10.2" r="1.65" fill="url(#mt-brass)"/>
+
+  <path d="M 14.45 17.95 A 13.5 13.5 0 0 1 33.55 17.95" stroke="url(#mt-brass)" stroke-opacity="0.62" stroke-width="1.95" stroke-linecap="round"/>
+  <path d="M 17.3 20.8 A 9.5 9.5 0 0 1 30.7 20.8" stroke="url(#mt-brass)" stroke-opacity="0.84" stroke-width="2.05" stroke-linecap="round"/>
+  <path d="M 20.1 23.6 A 5.5 5.5 0 0 1 27.9 23.6" stroke="url(#mt-brass)" stroke-width="2.15" stroke-linecap="round"/>
+
+  <path d="M 24 29.2 C 20.5 26.8 15.2 26.4 11.2 27.4 L 11.2 35.4 C 15.2 34.4 20.5 34.8 24 36.8 C 27.5 34.8 32.8 34.4 36.8 35.4 L 36.8 27.4 C 32.8 26.4 27.5 26.8 24 29.2 Z" fill="#CFA25F" fill-opacity="0.18" stroke="url(#mt-brass)" stroke-width="1.85" stroke-linejoin="round"/>
+  <path d="M 24 29.2 L 24 36.8" stroke="url(#mt-brass)" stroke-width="1.55" stroke-linecap="round"/>
+  <path d="M 9.6 38.2 C 14.4 37.3 19.6 37.8 24 39.6 C 28.4 37.8 33.6 37.3 38.4 38.2" stroke="url(#mt-brass)" stroke-opacity="0.76" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

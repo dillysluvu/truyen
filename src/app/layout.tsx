@@ -38,21 +38,24 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#16171A",
+  themeColor: "#121418",
 };
 
 export const metadata: Metadata = {
-  title: "Truyện Âm — Đọc & Nghe Truyện Chữ",
+  title: "Mặc Thanh — Thư Các Đọc & Nghe Truyện Chữ",
   description:
-    "Ứng dụng đọc và nghe truyện chữ tiếng Việt bảo vệ mắt, tối ưu cho iPhone OLED và Desktop 144Hz.",
+    "Thư các đọc và nghe truyện chữ tiếng Việt bảo vệ mắt, tối ưu cho iPhone OLED và Desktop 144Hz.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Truyện Âm",
+    title: "Mặc Thanh",
   },
   icons: {
-    icon: "/icons/icon-192.png",
+    icon: [
+      { url: "/favicon.svg", type: "image/svg+xml" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
     apple: "/icons/apple-touch-icon.png",
   },
 };

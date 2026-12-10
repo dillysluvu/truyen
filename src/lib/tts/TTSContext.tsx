@@ -439,7 +439,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     if (!activeNovel || !activeChapter) return;
     void audioEngine.updateMediaSessionMetadata({
       title: activeChapter.title,
-      artist: activeNovel.author || "Truyện Âm",
+      artist: activeNovel.author || "Mặc Thanh",
       album: activeNovel.title,
       coverUrl: activeNovel.coverUrl,
     });

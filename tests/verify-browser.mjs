@@ -170,7 +170,7 @@ function isValidMp3Header(bytes) {
 
 async function runTtsApiCheck() {
   const sampleText = encodeURIComponent(
-    "Xin chào, đây là kiểm thử giọng đọc tiếng Việt của Truyện Âm.",
+    "Xin chào, đây là kiểm thử giọng đọc tiếng Việt của Mặc Thanh.",
   );
   const url = `${BASE_URL}/api/tts?text=${sampleText}&voice=vi-VN-HoaiMyNeural&rate=1&pitch=0`;
 

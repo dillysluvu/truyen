@@ -1,5 +1,5 @@
 /**
- * Shared Domain Models & Cross-Module Contracts for Truyện Âm PWA
+ * Shared Domain Models & Cross-Module Contracts for Mặc Thanh PWA
  * Owned by Coordinator. Workers MUST treat this file as read-only unless
  * explicitly coordinated on the swarm board.
  */
@@ -29,6 +29,7 @@ export interface ReaderThemeSpec {
   text: string;
   muted: string;
   surface: string;
+  surfaceElevated: string;
   border: string;
   accent: string;
   isDark: boolean;
@@ -37,62 +38,67 @@ export interface ReaderThemeSpec {
 export const READER_THEMES: Record<ReaderThemeId, ReaderThemeSpec> = {
   sepia: {
     id: "sepia",
-    label: "Giấy cũ",
+    label: "Giấy Cổ",
     description: "Tông giấy cổ ấm mắt, phù hợp đọc lâu ban ngày",
-    bg: "#F4ECD8",
-    text: "#433422",
-    muted: "#7A664C",
-    surface: "#ECE1C6",
-    border: "#D9C9A5",
-    accent: "#9A5B25",
+    bg: "#F3EBD8",
+    text: "#3C2F1E",
+    muted: "#78654C",
+    surface: "#E9DEC4",
+    surfaceElevated: "#F8F2E4",
+    border: "#D7C7A3",
+    accent: "#8F5422",
     isDark: false,
   },
   matcha: {
     id: "matcha",
-    label: "Xanh dịu mắt",
-    description: "Sắc xanh matcha nhẹ giúp giảm mỏi điều tiết mắt",
-    bg: "#E8F0E5",
-    text: "#263326",
-    muted: "#536954",
-    surface: "#DCE7D8",
-    border: "#C1D3BC",
-    accent: "#2E6B42",
+    label: "Trúc Diệp",
+    description: "Sắc xanh trúc dịu nhẹ giúp giảm mỏi điều tiết mắt",
+    bg: "#E7EFE5",
+    text: "#233024",
+    muted: "#506652",
+    surface: "#DAE6D7",
+    surfaceElevated: "#EFF5ED",
+    border: "#BFD1BA",
+    accent: "#2C6B49",
     isDark: false,
   },
   "warm-light": {
     id: "warm-light",
-    label: "Sáng ấm",
-    description: "Nền sáng tinh gọn không chói gắt",
-    bg: "#FAF9F6",
-    text: "#222222",
-    muted: "#666560",
-    surface: "#F1EFE9",
-    border: "#E2DFD7",
-    accent: "#B45309",
+    label: "Giấy Sáng",
+    description: "Nền giấy sáng tinh gọn, tương phản thanh lịch không chói gắt",
+    bg: "#FAF8F4",
+    text: "#1F1E1C",
+    muted: "#68655E",
+    surface: "#F0EDE6",
+    surfaceElevated: "#FFFFFF",
+    border: "#E2DDD3",
+    accent: "#9E5A1A",
     isDark: false,
   },
   "soft-dark": {
     id: "soft-dark",
-    label: "Tối dịu OLED",
+    label: "Mực Đêm",
     description: "Khuyến nghị ban đêm trên iPhone OLED, chống bóng mờ tím khi cuộn",
-    bg: "#16171A",
-    text: "#C4C8D0",
-    muted: "#848B98",
-    surface: "#1F2127",
-    border: "#2E313B",
-    accent: "#D99B52",
+    bg: "#121418",
+    text: "#D4D7DF",
+    muted: "#8A909E",
+    surface: "#1A1D24",
+    surfaceElevated: "#222630",
+    border: "#2A2F3A",
+    accent: "#CFA25F",
     isDark: true,
   },
   "oled-black": {
     id: "oled-black",
-    label: "Tối sâu OLED",
+    label: "Huyền Mặc OLED",
     description: "Nền đen thuần tiết kiệm pin OLED, chữ xám dịu không lóa",
     bg: "#000000",
-    text: "#9DA1A8",
-    muted: "#696E77",
-    surface: "#0F1013",
-    border: "#202228",
-    accent: "#C8914B",
+    text: "#A7ACB5",
+    muted: "#6E7480",
+    surface: "#0D0E12",
+    surfaceElevated: "#15171E",
+    border: "#1F222A",
+    accent: "#C69956",
     isDark: true,
   },
 };
@@ -202,7 +208,7 @@ export interface Bookmark {
 export interface BackupPayload {
   version: 1;
   exportedAt: number;
-  appName: "Truyện Âm";
+  appName: "Mặc Thanh" | "Truyện Âm";
   novels: Novel[];
   chapters: Chapter[];
   progress: ReadingProgress[];

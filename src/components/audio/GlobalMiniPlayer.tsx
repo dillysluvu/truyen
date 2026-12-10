@@ -42,12 +42,15 @@ export function GlobalMiniPlayer() {
       className="fixed inset-x-3 bottom-[calc(64px+env(safe-area-inset-bottom))] z-40 sm:inset-x-auto sm:bottom-4 sm:left-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2"
     >
       <div
-        className="flex items-center gap-2.5 rounded-2xl border px-3 py-2 shadow-xl"
+        className="flex items-center gap-2.5 rounded-2xl border px-3 py-2 shadow-2xl"
         style={{
-          backgroundColor: "var(--reader-surface, #1F2127)",
-          borderColor: "var(--reader-border, #2E313B)",
-          color: "var(--reader-text, #E5E7EB)",
-          boxShadow: "0 12px 32px -8px rgba(0, 0, 0, 0.48)",
+          backgroundColor:
+            "var(--reader-surface-elevated, var(--reader-surface, #222630))",
+          borderColor:
+            "color-mix(in srgb, var(--reader-accent, #CFA25F) 34%, var(--reader-border, #2A2F3A))",
+          color: "var(--reader-text, #D4D7DF)",
+          boxShadow:
+            "0 14px 36px -10px rgba(0, 0, 0, 0.56), 0 0 0 1px color-mix(in srgb, var(--reader-accent, #CFA25F) 12%, transparent)",
         }}
       >
         {/* Play / Pause */}
@@ -57,16 +60,18 @@ export function GlobalMiniPlayer() {
           aria-label={isPlaying ? "Tạm dừng" : "Phát"}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95"
           style={{
-            backgroundColor: "var(--reader-accent, #D99B52)",
-            color: "#16171A",
+            backgroundColor: "var(--reader-accent, #CFA25F)",
+            color: "var(--reader-bg, #121418)",
+            boxShadow:
+              "0 6px 16px -6px color-mix(in srgb, var(--reader-accent, #CFA25F) 65%, transparent)",
           }}
         >
           {isLoading ? (
             <Loader2 className="h-4.5 w-4.5 animate-spin" />
           ) : isPlaying ? (
-            <Pause className="h-4.5 w-4.5" />
+            <Pause className="h-4.5 w-4.5 fill-current" />
           ) : (
-            <Play className="h-4.5 w-4.5 translate-x-0.5" />
+            <Play className="h-4.5 w-4.5 translate-x-0.5 fill-current" />
           )}
         </button>
 
@@ -74,23 +79,29 @@ export function GlobalMiniPlayer() {
         <Link
           href={targetHref}
           data-testid="global-mini-player-link"
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1 transition-opacity hover:opacity-90"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-0.5 transition-opacity hover:opacity-90"
         >
           {activeNovel.coverUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={activeNovel.coverUrl}
-              alt={activeNovel.title}
-              className="h-9 w-7 shrink-0 rounded border object-cover"
-              style={{ borderColor: "var(--reader-border, #2E313B)" }}
-            />
+            <div
+              className="book-cover-frame h-10 w-7 shrink-0 rounded-r-[4px] rounded-l-[2px] border shadow-xs"
+              style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={activeNovel.coverUrl}
+                alt={activeNovel.title}
+                className="h-full w-full object-cover"
+              />
+            </div>
           ) : (
             <div
-              className="flex h-9 w-7 shrink-0 items-center justify-center rounded"
+              className="flex h-10 w-7 shrink-0 items-center justify-center rounded-r-[4px] rounded-l-[2px] border"
               style={{
                 backgroundColor:
-                  "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)",
-                color: "var(--reader-accent, #D99B52)",
+                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))",
+                borderColor:
+                  "color-mix(in srgb, var(--reader-accent, #CFA25F) 28%, transparent)",
+                color: "var(--reader-accent, #CFA25F)",
               }}
             >
               <Volume2 className="h-4 w-4" />
@@ -99,13 +110,13 @@ export function GlobalMiniPlayer() {
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-xs font-semibold leading-tight sm:text-sm">
+              <span className="font-reader-literata truncate text-xs font-bold leading-snug tracking-tight sm:text-sm">
                 {activeNovel.title}
               </span>
               {isSwitchingVoice && (
                 <span
                   className="shrink-0 text-[10px] font-medium"
-                  style={{ color: "var(--reader-accent, #D99B52)" }}
+                  style={{ color: "var(--reader-accent, #CFA25F)" }}
                 >
                   Đang chuyển…
                 </span>
@@ -113,7 +124,7 @@ export function GlobalMiniPlayer() {
             </div>
             <p
               className="truncate text-[11px] leading-tight sm:text-xs"
-              style={{ color: "var(--reader-muted, #9CA3AF)" }}
+              style={{ color: "var(--reader-muted, #8A909E)" }}
             >
               {activeChapter.title}
             </p>
@@ -127,7 +138,7 @@ export function GlobalMiniPlayer() {
           aria-label="Tắt trình phát"
           title="Tắt trình phát"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-opacity hover:opacity-80 active:opacity-60"
-          style={{ color: "var(--reader-muted, #9CA3AF)" }}
+          style={{ color: "var(--reader-muted, #8A909E)" }}
         >
           <X className="h-4.5 w-4.5" />
         </button>

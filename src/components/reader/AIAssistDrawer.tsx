@@ -374,7 +374,7 @@ export function AIAssistDrawer({
       aria-label="Trợ lý AI đọc truyện"
     >
       <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+        className="fixed inset-0 bg-black/60"
         onClick={onClose}
       />
 
@@ -388,19 +388,36 @@ export function AIAssistDrawer({
       >
         {/* Header */}
         <div
-          className="safe-top flex items-center justify-between border-b px-4 pb-3 pt-3"
+          className="safe-top flex items-center justify-between border-b px-4 pb-3.5 pt-3.5"
           style={{ borderColor: "var(--reader-border)" }}
         >
-          <div className="flex items-center gap-2 font-semibold">
-            <Sparkles className="h-4 w-4" style={{ color: "var(--reader-accent)" }} />
-            <span>Trợ lý AI Gemini</span>
+          <div className="flex items-center gap-2.5">
+            <span
+              className="flex h-8 w-8 items-center justify-center rounded-xl border"
+              style={{
+                backgroundColor:
+                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
+                borderColor:
+                  "color-mix(in srgb, var(--reader-accent) 28%, transparent)",
+                color: "var(--reader-accent)",
+              }}
+            >
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <h2 className="font-reader-literata text-base font-bold tracking-tight">
+              Trợ lý AI Gemini
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Đóng Trợ lý AI"
-            className="flex h-9 w-9 items-center justify-center rounded-xl transition hover:opacity-80"
-            style={{ backgroundColor: "var(--reader-bg)" }}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95"
+            style={{
+              backgroundColor:
+                "var(--reader-surface-elevated, var(--reader-bg))",
+              borderColor: "var(--reader-border)",
+            }}
           >
             <X className="h-4 w-4" />
           </button>
@@ -413,14 +430,24 @@ export function AIAssistDrawer({
               type="button"
               onClick={handleSummarize}
               disabled={loadingAction !== null}
-              className="flex min-h-[46px] w-full items-center justify-between rounded-2xl border px-4 py-3 text-left text-sm font-medium transition hover:opacity-90 disabled:opacity-60"
+              className="flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left text-sm font-medium transition hover:opacity-90 active:scale-[0.99] disabled:opacity-60"
               style={{
-                backgroundColor: "var(--reader-bg)",
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-bg))",
                 borderColor: "var(--reader-border)",
               }}
             >
               <span className="flex items-center gap-2.5">
-                <BookText className="h-4 w-4" style={{ color: "var(--reader-accent)" }} />
+                <span
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                  style={{
+                    backgroundColor:
+                      "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
+                    color: "var(--reader-accent)",
+                  }}
+                >
+                  <BookText className="h-4 w-4" />
+                </span>
                 <span>
                   {previousChapter
                     ? `Tóm tắt chương trước (Ch. ${previousChapter.index})`
@@ -436,14 +463,24 @@ export function AIAssistDrawer({
               type="button"
               onClick={handleSmoothConvert}
               disabled={loadingAction !== null}
-              className="flex min-h-[46px] w-full items-center justify-between rounded-2xl border px-4 py-3 text-left text-sm font-medium transition hover:opacity-90 disabled:opacity-60"
+              className="flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left text-sm font-medium transition hover:opacity-90 active:scale-[0.99] disabled:opacity-60"
               style={{
-                backgroundColor: "var(--reader-bg)",
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-bg))",
                 borderColor: "var(--reader-border)",
               }}
             >
               <span className="flex items-center gap-2.5">
-                <Wand2 className="h-4 w-4" style={{ color: "var(--reader-accent)" }} />
+                <span
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                  style={{
+                    backgroundColor:
+                      "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
+                    color: "var(--reader-accent)",
+                  }}
+                >
+                  <Wand2 className="h-4 w-4" />
+                </span>
                 <span>AI Biên tập mượt văn convert</span>
               </span>
               {loadingAction === "smooth-convert" && (
@@ -455,8 +492,11 @@ export function AIAssistDrawer({
               <button
                 type="button"
                 onClick={() => onToggleSmoothedView(!useSmoothedView)}
-                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-white transition"
-                style={{ backgroundColor: "var(--reader-accent)" }}
+                className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition active:scale-[0.99]"
+                style={{
+                  backgroundColor: "var(--reader-accent)",
+                  color: "var(--reader-bg)",
+                }}
               >
                 {useSmoothedView ? (
                   <>
@@ -476,13 +516,16 @@ export function AIAssistDrawer({
           {/* Explain term / character / realm */}
           <form
             onSubmit={handleExplainTerm}
-            className="space-y-2 rounded-2xl border p-3.5"
+            className="space-y-2.5 rounded-2xl border p-3.5"
             style={{
               backgroundColor: "var(--reader-bg)",
               borderColor: "var(--reader-border)",
             }}
           >
-            <label className="block text-xs font-semibold uppercase tracking-wide opacity-75">
+            <label
+              className="block text-xs font-semibold"
+              style={{ color: "var(--reader-muted)" }}
+            >
               Giải thích nhân vật / Cảnh giới / Thuật ngữ
             </label>
             <div className="flex gap-2">
@@ -493,15 +536,19 @@ export function AIAssistDrawer({
                 placeholder="VD: Trúc Cơ, Tần Mục, Kiếm Ý..."
                 className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-base outline-none placeholder:opacity-50"
                 style={{
-                  backgroundColor: "var(--reader-surface)",
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-surface))",
                   borderColor: "var(--reader-border)",
                 }}
               />
               <button
                 type="submit"
                 disabled={loadingAction !== null || !term.trim()}
-                className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold text-white disabled:opacity-50"
-                style={{ backgroundColor: "var(--reader-accent)" }}
+                className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-opacity hover:opacity-90 active:scale-95 disabled:opacity-50"
+                style={{
+                  backgroundColor: "var(--reader-accent)",
+                  color: "var(--reader-bg)",
+                }}
               >
                 {loadingAction === "explain-term" ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -516,7 +563,7 @@ export function AIAssistDrawer({
           {/* Saved Novel Glossary */}
           {glossary.length > 0 && (
             <div
-              className="rounded-2xl border p-3"
+              className="rounded-2xl border p-3.5"
               style={{
                 backgroundColor: "var(--reader-bg)",
                 borderColor: "var(--reader-border)",
@@ -525,7 +572,7 @@ export function AIAssistDrawer({
               <button
                 type="button"
                 onClick={() => setGlossaryExpanded((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold uppercase tracking-wide"
+                className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold"
                 style={{ color: "var(--reader-muted)" }}
                 aria-expanded={glossaryExpanded}
               >
@@ -552,7 +599,8 @@ export function AIAssistDrawer({
                         key={entry.id}
                         className="inline-flex max-w-full items-center rounded-full border text-xs transition"
                         style={{
-                          backgroundColor: "var(--reader-surface)",
+                          backgroundColor:
+                            "var(--reader-surface-elevated, var(--reader-surface))",
                           borderColor: "var(--reader-border)",
                         }}
                       >
@@ -602,7 +650,7 @@ export function AIAssistDrawer({
                 style={{ borderColor: "var(--reader-border)" }}
               >
                 <div
-                  className="min-w-0 text-xs font-bold uppercase tracking-wide"
+                  className="font-reader-literata min-w-0 text-sm font-bold leading-snug"
                   style={{ color: "var(--reader-accent)" }}
                 >
                   {resultHeading}
@@ -610,8 +658,10 @@ export function AIAssistDrawer({
                 <button
                   type="button"
                   onClick={() => void handleCopyResult()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition hover:opacity-80"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-80"
                   style={{
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-surface))",
                     borderColor: "var(--reader-border)",
                     color: copied ? "var(--reader-accent)" : "var(--reader-muted)",
                   }}
@@ -635,9 +685,10 @@ export function AIAssistDrawer({
                     type="button"
                     onClick={handleRefreshCachedResult}
                     disabled={loadingAction !== null}
-                    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition hover:opacity-85 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-medium transition hover:opacity-85 disabled:opacity-50"
                     style={{
-                      backgroundColor: "var(--reader-surface)",
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface))",
                       borderColor: "var(--reader-border)",
                       color: "var(--reader-muted)",
                     }}

@@ -58,22 +58,31 @@ export const TocDrawer = React.memo(function TocDrawer({
     >
       {/* Header */}
       <div
-        className="safe-top flex items-center justify-between border-b px-4 pb-3 pt-3"
+        className="safe-top flex items-center justify-between border-b px-4 pb-3.5 pt-3.5"
         style={{ borderColor: "var(--reader-border)" }}
       >
         <div className="min-w-0 pr-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide opacity-70">
-            <BookOpen className="h-3.5 w-3.5" style={{ color: "var(--reader-accent)" }} />
-            <span>Mục lục ({chapters.length} chương)</span>
+          <div
+            className="flex items-center gap-1.5 text-xs font-medium tabular-nums"
+            style={{ color: "var(--reader-muted)" }}
+          >
+            <BookOpen className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--reader-accent)" }} />
+            <span>Mục lục · {chapters.length} chương</span>
           </div>
-          <h2 className="truncate text-sm font-bold">{novelTitle}</h2>
+          <h2 className="font-reader-literata mt-0.5 truncate text-base font-bold tracking-tight">
+            {novelTitle}
+          </h2>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={onTogglePin}
-            className="hidden h-9 w-9 items-center justify-center rounded-xl transition-opacity hover:opacity-80 lg:flex"
-            style={{ backgroundColor: "var(--reader-bg)" }}
+            className="hidden h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95 lg:flex"
+            style={{
+              backgroundColor:
+                "var(--reader-surface-elevated, var(--reader-bg))",
+              borderColor: "var(--reader-border)",
+            }}
             title={pinned ? "Bỏ ghim mục lục" : "Ghim mục lục cạnh trái"}
             aria-label={pinned ? "Bỏ ghim mục lục" : "Ghim mục lục cạnh trái"}
           >
@@ -87,8 +96,12 @@ export const TocDrawer = React.memo(function TocDrawer({
             type="button"
             onClick={onClose}
             aria-label="Đóng mục lục"
-            className="flex h-9 w-9 items-center justify-center rounded-xl transition-opacity hover:opacity-80"
-            style={{ backgroundColor: "var(--reader-bg)" }}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95"
+            style={{
+              backgroundColor:
+                "var(--reader-surface-elevated, var(--reader-bg))",
+              borderColor: "var(--reader-border)",
+            }}
           >
             <X className="h-4 w-4" />
           </button>
@@ -104,7 +117,10 @@ export const TocDrawer = React.memo(function TocDrawer({
             borderColor: "var(--reader-border)",
           }}
         >
-          <Search className="h-4 w-4 shrink-0 opacity-60" />
+          <Search
+            className="h-4 w-4 shrink-0"
+            style={{ color: "var(--reader-muted)" }}
+          />
           <input
             type="search"
             value={query}
@@ -116,9 +132,12 @@ export const TocDrawer = React.memo(function TocDrawer({
       </div>
 
       {/* Chapter List */}
-      <div className="overscroll-contain-sheet safe-bottom flex-1 overflow-y-auto p-2">
+      <div className="overscroll-contain-sheet safe-bottom flex-1 overflow-y-auto p-2.5">
         {filteredChapters.length === 0 ? (
-          <p className="p-4 text-center text-sm opacity-60">
+          <p
+            className="p-6 text-center text-sm"
+            style={{ color: "var(--reader-muted)" }}
+          >
             Không tìm thấy chương phù hợp.
           </p>
         ) : (
@@ -134,10 +153,10 @@ export const TocDrawer = React.memo(function TocDrawer({
                     onSelectChapter(ch.index);
                     if (!pinned) onClose();
                   }}
-                  className="cv-toc-item flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left"
+                  className="cv-toc-item flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left transition-opacity hover:opacity-90"
                   style={{
                     backgroundColor: isCurrent
-                      ? "var(--reader-highlight-bg)"
+                      ? "var(--reader-accent-soft, var(--reader-highlight-bg))"
                       : "transparent",
                     borderLeft: isCurrent
                       ? "3px solid var(--reader-accent)"
@@ -146,7 +165,9 @@ export const TocDrawer = React.memo(function TocDrawer({
                 >
                   <div className="min-w-0 flex-1">
                     <div
-                      className="truncate text-sm font-medium"
+                      className={`truncate text-sm ${
+                        isCurrent ? "font-semibold" : "font-medium"
+                      }`}
                       style={{
                         color: isCurrent
                           ? "var(--reader-accent)"
@@ -156,7 +177,7 @@ export const TocDrawer = React.memo(function TocDrawer({
                       {ch.title}
                     </div>
                     <div
-                      className="text-xs"
+                      className="mt-0.5 text-xs tabular-nums"
                       style={{ color: "var(--reader-muted)" }}
                     >
                       Chương {ch.index} · {ch.wordCount.toLocaleString("vi-VN")} chữ

@@ -63,7 +63,7 @@ export function BookmarkDrawer({
       aria-label="Dấu trang và ghi chú"
     >
       <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+        className="fixed inset-0 bg-black/60"
         onClick={onClose}
       />
 
@@ -77,19 +77,46 @@ export function BookmarkDrawer({
       >
         {/* Header */}
         <div
-          className="safe-top flex items-center justify-between border-b px-4 pb-3 pt-3"
+          className="safe-top flex items-center justify-between border-b px-4 pb-3.5 pt-3.5"
           style={{ borderColor: "var(--reader-border)" }}
         >
-          <div className="flex items-center gap-2 font-semibold">
-            <BookmarkIcon className="h-4 w-4" style={{ color: "var(--reader-accent)" }} />
-            <span>Dấu trang & Ghi chú ({bookmarks.length})</span>
+          <div className="flex items-center gap-2.5">
+            <span
+              className="flex h-8 w-8 items-center justify-center rounded-xl border"
+              style={{
+                backgroundColor:
+                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
+                borderColor:
+                  "color-mix(in srgb, var(--reader-accent) 28%, transparent)",
+                color: "var(--reader-accent)",
+              }}
+            >
+              <BookmarkIcon className="h-4 w-4" />
+            </span>
+            <h2 className="font-reader-literata text-base font-bold tracking-tight">
+              Dấu trang &amp; Ghi chú
+            </h2>
+            <span
+              className="rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums"
+              style={{
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-bg))",
+                color: "var(--reader-muted)",
+              }}
+            >
+              {bookmarks.length}
+            </span>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Đóng dấu trang"
-            className="flex h-9 w-9 items-center justify-center rounded-xl transition hover:opacity-80"
-            style={{ backgroundColor: "var(--reader-bg)" }}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95"
+            style={{
+              backgroundColor:
+                "var(--reader-surface-elevated, var(--reader-bg))",
+              borderColor: "var(--reader-border)",
+            }}
           >
             <X className="h-4 w-4" />
           </button>
@@ -101,15 +128,19 @@ export function BookmarkDrawer({
           className="space-y-2.5 border-b p-4"
           style={{ borderColor: "var(--reader-border)" }}
         >
-          <div className="text-xs font-medium" style={{ color: "var(--reader-muted)" }}>
+          <div
+            className="text-xs font-medium tabular-nums"
+            style={{ color: "var(--reader-muted)" }}
+          >
             Lưu tại: {currentChapterTitle} · Đoạn {currentParagraphIndex + 1}
           </div>
           {currentParagraphText && (
             <p
-              className="line-clamp-2 rounded-xl border px-3 py-2 text-xs italic"
+              className="font-reader-literata line-clamp-2 rounded-xl border border-l-2 px-3 py-2 text-xs italic leading-relaxed"
               style={{
                 backgroundColor: "var(--reader-bg)",
                 borderColor: "var(--reader-border)",
+                borderLeftColor: "var(--reader-accent)",
                 color: "var(--reader-muted)",
               }}
             >
@@ -130,8 +161,11 @@ export function BookmarkDrawer({
           <button
             type="submit"
             disabled={saving}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold text-white transition active:scale-[0.99] disabled:opacity-60"
-            style={{ backgroundColor: "var(--reader-accent)" }}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition active:scale-[0.99] disabled:opacity-60"
+            style={{
+              backgroundColor: "var(--reader-accent)",
+              color: "var(--reader-bg)",
+            }}
           >
             <Plus className="h-4 w-4" />
             {saving ? "Đang lưu..." : "Đánh dấu đoạn này"}
@@ -139,9 +173,12 @@ export function BookmarkDrawer({
         </form>
 
         {/* Bookmark List */}
-        <div className="overscroll-contain-sheet safe-bottom flex-1 overflow-y-auto p-3">
+        <div className="overscroll-contain-sheet safe-bottom flex-1 overflow-y-auto p-3.5">
           {bookmarks.length === 0 ? (
-            <div className="py-12 text-center text-sm opacity-60">
+            <div
+              className="py-14 text-center text-sm"
+              style={{ color: "var(--reader-muted)" }}
+            >
               Chưa có dấu trang nào cho truyện này.
             </div>
           ) : (
@@ -151,7 +188,7 @@ export function BookmarkDrawer({
                 return (
                   <div
                     key={bm.id}
-                    className="rounded-2xl border p-3 transition"
+                    className="rounded-2xl border p-3.5 transition"
                     style={{
                       backgroundColor: "var(--reader-bg)",
                       borderColor: "var(--reader-border)",
@@ -167,12 +204,12 @@ export function BookmarkDrawer({
                         className="min-w-0 flex-1 text-left"
                       >
                         <div
-                          className="text-xs font-semibold"
+                          className="text-xs font-semibold tabular-nums"
                           style={{ color: "var(--reader-accent)" }}
                         >
                           Chương {bm.chapterIndex} · Đoạn {bm.paragraphIndex + 1}
                         </div>
-                        <div className="truncate text-sm font-medium">
+                        <div className="font-reader-literata mt-0.5 truncate text-sm font-semibold">
                           {bm.chapterTitle}
                         </div>
                       </button>
@@ -202,7 +239,7 @@ export function BookmarkDrawer({
 
                     {bm.excerpt && (
                       <p
-                        className="mt-1.5 line-clamp-2 text-xs"
+                        className="mt-2 line-clamp-2 text-xs leading-relaxed"
                         style={{ color: "var(--reader-muted)" }}
                       >
                         “{bm.excerpt}”
@@ -210,23 +247,27 @@ export function BookmarkDrawer({
                     )}
 
                     {isEditing ? (
-                      <div className="mt-2 flex gap-2">
+                      <div className="mt-2.5 flex gap-2">
                         <input
                           type="text"
                           value={editingNote}
                           onChange={(e) => setEditingNote(e.target.value)}
                           placeholder="Nhập ghi chú..."
-                          className="flex-1 rounded-lg border px-2.5 py-1.5 text-base outline-none"
+                          className="flex-1 rounded-xl border px-3 py-1.5 text-base outline-none"
                           style={{
-                            backgroundColor: "var(--reader-surface)",
+                            backgroundColor:
+                              "var(--reader-surface-elevated, var(--reader-surface))",
                             borderColor: "var(--reader-border)",
                           }}
                         />
                         <button
                           type="button"
                           onClick={() => handleSaveEdit(bm)}
-                          className="flex h-10 w-10 items-center justify-center rounded-lg text-white"
-                          style={{ backgroundColor: "var(--reader-accent)" }}
+                          className="flex h-10 w-10 items-center justify-center rounded-xl"
+                          style={{
+                            backgroundColor: "var(--reader-accent)",
+                            color: "var(--reader-bg)",
+                          }}
                           aria-label="Lưu ghi chú"
                         >
                           <Check className="h-4 w-4" />
@@ -235,8 +276,12 @@ export function BookmarkDrawer({
                     ) : (
                       bm.note && (
                         <div
-                          className="mt-2 rounded-lg px-2.5 py-1.5 text-xs"
-                          style={{ backgroundColor: "var(--reader-surface)" }}
+                          className="mt-2 rounded-xl border px-3 py-2 text-xs leading-relaxed"
+                          style={{
+                            backgroundColor:
+                              "var(--reader-surface-elevated, var(--reader-surface))",
+                            borderColor: "var(--reader-border)",
+                          }}
                         >
                           {bm.note}
                         </div>

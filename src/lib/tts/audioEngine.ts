@@ -1553,7 +1553,7 @@ export class AudioEngine {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: input.title,
         artist: input.artist,
-        album: input.album ?? "Truyện Âm",
+        album: input.album ?? "Mặc Thanh",
         artwork: [
           {
             src: artworkSrc,

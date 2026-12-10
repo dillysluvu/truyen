@@ -18,11 +18,11 @@ import {
   RefreshCw,
   RotateCcw,
   Sparkles,
-  Trash2,
   Upload,
   Volume2,
   Wand2,
 } from "lucide-react";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import { MarkdownText } from "@/components/common/MarkdownText";
 import AddNovelModal from "@/components/library/AddNovelModal";
 import ManageNovelModal from "@/components/library/ManageNovelModal";
@@ -62,6 +62,15 @@ function slugify(input: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+function isSupportedBackupPayload(
+  result: ParsedImportResult | BackupPayload
+): result is BackupPayload {
+  return (
+    "version" in result &&
+    (result.appName === "Mặc Thanh" || result.appName === "Truyện Âm")
+  );
+}
+
 export default function StudioPage() {
   const [novels, setNovels] = useState<Novel[]>([]);
   const [settings, setSettings] = useState<ReaderSettings | null>(null);
@@ -80,7 +89,9 @@ export default function StudioPage() {
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
   // Import state
-  const [importInputTab, setImportInputTab] = useState<"file" | "paste">("file");
+  const [importInputTab, setImportInputTab] = useState<"file" | "paste">(
+    "file"
+  );
   const [pasteInputText, setPasteInputText] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [parsingFile, setParsingFile] = useState(false);
@@ -193,8 +204,8 @@ export default function StudioPage() {
 
     try {
       const result = await parseImportedFile(file);
-      if ("version" in result && result.appName === "Truyện Âm") {
-        const res = await importBackup(result as BackupPayload);
+      if (isSupportedBackupPayload(result)) {
+        const res = await importBackup(result);
         await refreshData();
         notify(
           "success",
@@ -235,7 +246,9 @@ export default function StudioPage() {
     setStatusMessage(null);
 
     try {
-      const sampleText = parsedImport.chapters[0].paragraphs.slice(0, 8).join("\n");
+      const sampleText = parsedImport.chapters[0].paragraphs
+        .slice(0, 8)
+        .join("\n");
       const res = await fetch("/api/ai", {
         method: "POST",
         headers: {
@@ -260,7 +273,10 @@ export default function StudioPage() {
       setNewAuthor(data.metadata.author || newAuthor);
       setNewGenres(data.metadata.genres.join(", "));
       setNewDescription(data.metadata.description);
-      notify("success", "AI đã tự động điền tên truyện, tác giả, thể loại và mô tả.");
+      notify(
+        "success",
+        "AI đã tự động điền tên truyện, tác giả, thể loại và mô tả."
+      );
     } catch {
       notify("error", "Không thể kết nối tới API AI.");
     } finally {
@@ -285,7 +301,10 @@ export default function StudioPage() {
         );
         await refreshData();
         setParsedImport(null);
-        notify("success", `Đã nối thêm ${addedCount} chương mới vào bộ truyện.`);
+        notify(
+          "success",
+          `Đã nối thêm ${addedCount} chương mới vào bộ truyện.`
+        );
       } else {
         const cleanTitle = newTitle.trim() || "Truyện mới";
         const cleanAuthor = newAuthor.trim() || "Chưa rõ";
@@ -309,7 +328,7 @@ export default function StudioPage() {
             author: cleanAuthor,
             genres: genres.length > 0 ? genres : ["Tiên Hiệp"],
             description:
-              newDescription.trim() || "Truyện đọc offline trên Truyện Âm.",
+              newDescription.trim() || "Truyện đọc offline trên Mặc Thanh.",
             coverUrl: finalCoverUrl,
             coverAccent: generatedCover.coverAccent,
             status: "ongoing",
@@ -344,10 +363,10 @@ export default function StudioPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `truyen-am-backup-${dateStr}.json`;
+      a.download = `mac-thanh-backup-${dateStr}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      notify("success", `Đã tải xuống truyen-am-backup-${dateStr}.json.`);
+      notify("success", `Đã tải xuống mac-thanh-backup-${dateStr}.json.`);
     } catch {
       notify("error", "Không thể xuất file sao lưu.");
     }
@@ -504,56 +523,78 @@ export default function StudioPage() {
         color: "var(--reader-text, #C4C8D0)",
       }}
     >
-      {/* Header */}
+      {/* Crisp Opaque Sticky Header (zero backdrop-blur) */}
       <header
-        className="sticky top-0 z-30 border-b backdrop-blur-md"
+        className="sticky top-0 z-30 border-b"
         style={{
-          backgroundColor: "color-mix(in srgb, var(--reader-bg, #16171A) 88%, transparent)",
+          backgroundColor: "var(--reader-bg, #16171A)",
           borderColor: "var(--reader-border, #2E313B)",
           paddingTop: "env(safe-area-inset-top)",
         }}
       >
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3.5 sm:px-8">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-8 sm:py-3.5">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
             <Link
               href="/"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border transition-opacity hover:opacity-80"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-opacity hover:opacity-80"
               style={{
                 backgroundColor: "var(--reader-surface, #1F2127)",
                 borderColor: "var(--reader-border, #2E313B)",
               }}
               aria-label="Quay lại tủ truyện"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft className="h-4 w-4" />
             </Link>
-            <div>
-              <h1 className="text-base font-bold sm:text-lg">
-                AI Studio — Mở rộng & Đồng bộ
+
+            <Link href="/" className="shrink-0">
+              <BrandLogo compact />
+            </Link>
+
+            <span
+              aria-hidden="true"
+              className="hidden h-5 w-px sm:block"
+              style={{ backgroundColor: "var(--reader-border, #2E313B)" }}
+            />
+
+            <div className="min-w-0">
+              <h1 className="font-reader-literata truncate text-base font-semibold tracking-[-0.01em] sm:text-lg">
+                Studio biên tập & đồng bộ
               </h1>
               <p
-                className="text-xs"
+                className="truncate text-xs"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
-                Nhập EPUB/TXT, đồng bộ ASUS TUF ↔ iPhone & Trợ lý Gemini
+                Nhập EPUB/TXT, đồng bộ thiết bị & Trợ lý AI
               </p>
             </div>
           </div>
+
+          <Link
+            href="/"
+            className="hidden shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-opacity hover:opacity-85 sm:inline-flex"
+            style={{
+              backgroundColor: "var(--reader-surface, #1F2127)",
+              borderColor: "var(--reader-border, #2E313B)",
+            }}
+          >
+            <Library className="h-3.5 w-3.5" />
+            <span>Tủ truyện</span>
+          </Link>
         </div>
       </header>
 
       <main
-        className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-8"
-        style={{ paddingBottom: "calc(5.5rem + env(safe-area-inset-bottom))" }}
+        className="mx-auto max-w-6xl space-y-7 px-4 py-6 sm:px-8 sm:py-8"
+        style={{ paddingBottom: "calc(5.75rem + env(safe-area-inset-bottom))" }}
       >
         {statusMessage && (
           <div
-            className="flex items-start gap-2.5 rounded-2xl border p-3.5 text-sm"
+            className="flex items-start gap-2.5 rounded-2xl border p-4 text-sm"
             style={{
-              backgroundColor: "var(--reader-surface, #1F2127)",
+              backgroundColor:
+                "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
               borderColor:
-                statusMessage.type === "success"
-                  ? "#10B981"
-                  : "#EF4444",
+                statusMessage.type === "success" ? "#10B981" : "#EF4444",
             }}
           >
             <CheckCircle2
@@ -566,35 +607,55 @@ export default function StudioPage() {
           </div>
         )}
 
-        {/* Section 1: Smart Importer */}
+        {/* Section 01: Smart Importer */}
         <section
-          className="rounded-2xl border p-4 sm:p-6"
+          className="rounded-3xl border p-5 sm:p-7"
           style={{
             backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
           }}
         >
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <BookPlus
-                className="h-5 w-5"
-                style={{ color: "var(--reader-accent, #D99B52)" }}
-              />
-              <h2 className="text-base font-bold sm:text-lg">
-                1. Nhập truyện thông minh (.EPUB, .TXT, Dán chữ)
-              </h2>
+          <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span
+                className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tabular-nums"
+                style={{
+                  backgroundColor:
+                    "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))",
+                  color: "var(--reader-accent, #D99B52)",
+                }}
+              >
+                01
+              </span>
+              <div>
+                <h2 className="font-reader-literata text-lg font-semibold tracking-[-0.01em] sm:text-xl">
+                  Nhập truyện thông minh
+                </h2>
+                <p
+                  className="mt-0.5 text-xs"
+                  style={{ color: "var(--reader-muted, #848B98)" }}
+                >
+                  Hỗ trợ .EPUB, .TXT, sao lưu .JSON hoặc dán văn bản trực tiếp
+                </p>
+              </div>
             </div>
-            <div className="flex gap-1.5">
+
+            <div
+              className="flex gap-1 rounded-full border p-1"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
               <button
                 type="button"
                 onClick={() => setImportInputTab("file")}
-                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors"
                 style={{
                   backgroundColor:
                     importInputTab === "file"
                       ? "var(--reader-accent, #D99B52)"
-                      : "var(--reader-bg, #16171A)",
-                  borderColor: "var(--reader-border, #2E313B)",
+                      : "transparent",
                   color: importInputTab === "file" ? "#FFFFFF" : "inherit",
                 }}
               >
@@ -604,13 +665,12 @@ export default function StudioPage() {
               <button
                 type="button"
                 onClick={() => setImportInputTab("paste")}
-                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors"
                 style={{
                   backgroundColor:
                     importInputTab === "paste"
                       ? "var(--reader-accent, #D99B52)"
-                      : "var(--reader-bg, #16171A)",
-                  borderColor: "var(--reader-border, #2E313B)",
+                      : "transparent",
                   color: importInputTab === "paste" ? "#FFFFFF" : "inherit",
                 }}
               >
@@ -633,12 +693,14 @@ export default function StudioPage() {
                 const file = e.dataTransfer.files?.[0];
                 if (file) void handleFileProcess(file);
               }}
-              className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-colors"
+              className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed p-7 text-center transition-colors"
               style={{
                 borderColor: isDragging
                   ? "var(--reader-accent, #D99B52)"
                   : "var(--reader-border, #2E313B)",
-                backgroundColor: "var(--reader-bg, #16171A)",
+                backgroundColor: isDragging
+                  ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 12%, transparent))"
+                  : "var(--reader-bg, #16171A)",
               }}
             >
               {parsingFile ? (
@@ -656,7 +718,8 @@ export default function StudioPage() {
                 className="mt-1 text-xs"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
-                Hỗ trợ .epub, .txt, .json — tự động tách chương & lọc dòng quảng cáo
+                Hỗ trợ .epub, .txt, .json — tự động tách chương & lọc dòng quảng
+                cáo
               </p>
               <input
                 type="file"
@@ -670,13 +733,15 @@ export default function StudioPage() {
               />
             </label>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <textarea
                 rows={6}
                 value={pasteInputText}
                 onChange={(e) => setPasteInputText(e.target.value)}
-                placeholder={"Dán nội dung 1 hoặc nhiều chương (tự tách theo \"Chương X\", \"Hồi X\")..."}
-                className="w-full rounded-2xl border px-3.5 py-3 text-base leading-relaxed outline-none"
+                placeholder={
+                  'Dán nội dung 1 hoặc nhiều chương (tự tách theo "Chương X", "Hồi X")...'
+                }
+                className="w-full rounded-2xl border px-3.5 py-3 text-base leading-relaxed outline-none transition-colors focus:border-[var(--reader-accent)]"
                 style={{
                   backgroundColor: "var(--reader-bg, #16171A)",
                   borderColor: "var(--reader-border, #2E313B)",
@@ -692,7 +757,10 @@ export default function StudioPage() {
                     newTitle.trim() || "Truyện dán tay"
                   );
                   if (parsed.chapters.length === 0) {
-                    notify("error", "Không trích xuất được chương nào từ văn bản đã dán.");
+                    notify(
+                      "error",
+                      "Không trích xuất được chương nào từ văn bản đã dán."
+                    );
                     return;
                   }
                   setParsedImport(parsed);
@@ -702,7 +770,7 @@ export default function StudioPage() {
                     `Đã tách ${parsed.chapters.length} chương từ văn bản dán (lọc ${parsed.removedSpamLines} dòng rác).`
                   );
                 }}
-                className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-45"
+                className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-45"
                 style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
               >
                 <FileText className="h-4 w-4" />
@@ -714,9 +782,10 @@ export default function StudioPage() {
           {/* Parsed Preview & Save Options */}
           {parsedImport && (
             <div
-              className="mt-5 space-y-4 rounded-2xl border p-4"
+              className="mt-5 space-y-4 rounded-2xl border p-4 sm:p-5"
               style={{
-                backgroundColor: "var(--reader-bg, #16171A)",
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
                 borderColor: "var(--reader-border, #2E313B)",
               }}
             >
@@ -736,13 +805,16 @@ export default function StudioPage() {
                   <button
                     type="button"
                     onClick={() => setImportMode("new")}
-                    className="rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                    className="rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors"
                     style={{
                       backgroundColor:
                         importMode === "new"
                           ? "var(--reader-accent, #D99B52)"
                           : "transparent",
-                      borderColor: "var(--reader-border, #2E313B)",
+                      borderColor:
+                        importMode === "new"
+                          ? "var(--reader-accent, #D99B52)"
+                          : "var(--reader-border, #2E313B)",
                       color: importMode === "new" ? "#FFFFFF" : "inherit",
                     }}
                   >
@@ -751,13 +823,16 @@ export default function StudioPage() {
                   <button
                     type="button"
                     onClick={() => setImportMode("append")}
-                    className="rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                    className="rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors"
                     style={{
                       backgroundColor:
                         importMode === "append"
                           ? "var(--reader-accent, #D99B52)"
                           : "transparent",
-                      borderColor: "var(--reader-border, #2E313B)",
+                      borderColor:
+                        importMode === "append"
+                          ? "var(--reader-accent, #D99B52)"
+                          : "var(--reader-border, #2E313B)",
                       color: importMode === "append" ? "#FFFFFF" : "inherit",
                     }}
                   >
@@ -774,9 +849,9 @@ export default function StudioPage() {
                   <select
                     value={targetNovelId}
                     onChange={(e) => setTargetNovelId(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2.5 text-base outline-none"
+                    className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
-                      backgroundColor: "var(--reader-surface, #1F2127)",
+                      backgroundColor: "var(--reader-bg, #16171A)",
                       borderColor: "var(--reader-border, #2E313B)",
                       color: "var(--reader-text, #C4C8D0)",
                     }}
@@ -789,59 +864,64 @@ export default function StudioPage() {
                   </select>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   {parsedImport.suggestedCoverUrl && (
                     <div
-                      className="flex items-center gap-3 rounded-xl border p-2.5"
+                      className="flex items-center gap-3.5 rounded-xl border p-3"
                       style={{
-                        backgroundColor: "var(--reader-surface, #1F2127)",
+                        backgroundColor: "var(--reader-bg, #16171A)",
                         borderColor: "var(--reader-border, #2E313B)",
                       }}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={parsedImport.suggestedCoverUrl}
-                        alt="Ảnh bìa từ EPUB"
-                        className="h-20 w-14 shrink-0 rounded-lg object-cover shadow"
-                      />
+                      <div className="book-cover-frame relative aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-r-md rounded-l-[2px] shadow">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={parsedImport.suggestedCoverUrl}
+                          alt="Ảnh bìa từ EPUB"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
                       <div className="text-xs">
                         <div className="font-semibold">
                           Đã trích xuất ảnh bìa sẵn từ file EPUB
                         </div>
-                        <div style={{ color: "var(--reader-muted, #848B98)" }}>
+                        <div
+                          className="mt-0.5"
+                          style={{ color: "var(--reader-muted, #848B98)" }}
+                        >
                           Ảnh bìa này sẽ tự động được dùng khi lưu bộ truyện.
                         </div>
                       </div>
                     </div>
                   )}
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-medium">
+                      <label className="mb-1.5 block text-xs font-medium">
                         Tên truyện
                       </label>
                       <input
                         type="text"
                         value={newTitle}
                         onChange={(e) => setNewTitle(e.target.value)}
-                        className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                        className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                         style={{
-                          backgroundColor: "var(--reader-surface, #1F2127)",
+                          backgroundColor: "var(--reader-bg, #16171A)",
                           borderColor: "var(--reader-border, #2E313B)",
                           color: "var(--reader-text, #C4C8D0)",
                         }}
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium">
+                      <label className="mb-1.5 block text-xs font-medium">
                         Tác giả
                       </label>
                       <input
                         type="text"
                         value={newAuthor}
                         onChange={(e) => setNewAuthor(e.target.value)}
-                        className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                        className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                         style={{
-                          backgroundColor: "var(--reader-surface, #1F2127)",
+                          backgroundColor: "var(--reader-bg, #16171A)",
                           borderColor: "var(--reader-border, #2E313B)",
                           color: "var(--reader-text, #C4C8D0)",
                         }}
@@ -850,16 +930,16 @@ export default function StudioPage() {
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-medium">
+                    <label className="mb-1.5 block text-xs font-medium">
                       Thể loại (phân cách bằng dấu phẩy)
                     </label>
                     <input
                       type="text"
                       value={newGenres}
                       onChange={(e) => setNewGenres(e.target.value)}
-                      className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                       style={{
-                        backgroundColor: "var(--reader-surface, #1F2127)",
+                        backgroundColor: "var(--reader-bg, #16171A)",
                         borderColor: "var(--reader-border, #2E313B)",
                         color: "var(--reader-text, #C4C8D0)",
                       }}
@@ -867,13 +947,15 @@ export default function StudioPage() {
                   </div>
 
                   <div>
-                    <div className="mb-1 flex items-center justify-between">
-                      <label className="text-xs font-medium">Mô tả truyện</label>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label className="text-xs font-medium">
+                        Mô tả truyện
+                      </label>
                       <button
                         type="button"
                         onClick={() => void handleAiGenerateMetadata()}
                         disabled={aiGeneratingMeta}
-                        className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-85 disabled:opacity-50"
                         style={{
                           borderColor: "var(--reader-accent, #D99B52)",
                           color: "var(--reader-accent, #D99B52)",
@@ -891,9 +973,9 @@ export default function StudioPage() {
                       rows={3}
                       value={newDescription}
                       onChange={(e) => setNewDescription(e.target.value)}
-                      className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                       style={{
-                        backgroundColor: "var(--reader-surface, #1F2127)",
+                        backgroundColor: "var(--reader-bg, #16171A)",
                         borderColor: "var(--reader-border, #2E313B)",
                         color: "var(--reader-text, #C4C8D0)",
                       }}
@@ -903,8 +985,12 @@ export default function StudioPage() {
               )}
 
               {/* Chapter Preview List */}
-              <div className="max-h-36 overflow-y-auto rounded-xl border p-2.5 text-xs"
-                style={{ borderColor: "var(--reader-border, #2E313B)" }}
+              <div
+                className="max-h-36 overflow-y-auto rounded-xl border p-3 text-xs"
+                style={{
+                  backgroundColor: "var(--reader-bg, #16171A)",
+                  borderColor: "var(--reader-border, #2E313B)",
+                }}
               >
                 {parsedImport.chapters.slice(0, 12).map((ch) => (
                   <div
@@ -913,7 +999,7 @@ export default function StudioPage() {
                   >
                     <span className="truncate font-medium">{ch.title}</span>
                     <span
-                      className="shrink-0 pl-2"
+                      className="shrink-0 pl-2 tabular-nums"
                       style={{ color: "var(--reader-muted, #848B98)" }}
                     >
                       {ch.wordCount} từ
@@ -934,7 +1020,7 @@ export default function StudioPage() {
                 type="button"
                 onClick={() => void handleSaveImportedNovel()}
                 disabled={savingImport}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                 style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
               >
                 {savingImport ? (
@@ -952,24 +1038,39 @@ export default function StudioPage() {
           )}
         </section>
 
-        {/* Section 2: Novel & Chapter Manager */}
+        {/* Section 02: Novel & Chapter Manager */}
         <section
-          className="rounded-2xl border p-4 sm:p-6"
+          className="rounded-3xl border p-5 sm:p-7"
           style={{
             backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
           }}
         >
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Trash2
-                className="h-5 w-5"
-                style={{ color: "var(--reader-accent, #D99B52)" }}
-              />
-              <h2 className="text-base font-bold sm:text-lg">
-                2. Quản lý & Xóa truyện / chương ({novels.length} bộ)
-              </h2>
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span
+                className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tabular-nums"
+                style={{
+                  backgroundColor:
+                    "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))",
+                  color: "var(--reader-accent, #D99B52)",
+                }}
+              >
+                02
+              </span>
+              <div>
+                <h2 className="font-reader-literata text-lg font-semibold tracking-[-0.01em] sm:text-xl">
+                  Quản lý & Dọn chương ({novels.length} bộ)
+                </h2>
+                <p
+                  className="mt-0.5 text-xs"
+                  style={{ color: "var(--reader-muted, #848B98)" }}
+                >
+                  Đổi bìa, dọn chương rác EPUB, nối thêm chương hoặc xóa truyện
+                </p>
+              </div>
             </div>
+
             {SEED_NOVELS.some((s) => !novels.some((n) => n.id === s.id)) && (
               <button
                 type="button"
@@ -980,7 +1081,7 @@ export default function StudioPage() {
                     notify("success", `Đã khôi phục ${count} bộ truyện mẫu.`);
                   })()
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-85"
                 style={{
                   backgroundColor: "var(--reader-bg, #16171A)",
                   borderColor: "var(--reader-border, #2E313B)",
@@ -997,7 +1098,7 @@ export default function StudioPage() {
               className="text-xs"
               style={{ color: "var(--reader-muted, #848B98)" }}
             >
-              Chưa có bộ truyện nào. Hãy tải tệp hoặc dán nội dung ở mục 1.
+              Chưa có bộ truyện nào. Hãy tải tệp hoặc dán nội dung ở mục 01.
             </p>
           ) : (
             <div
@@ -1010,20 +1111,24 @@ export default function StudioPage() {
               {novels.map((n) => (
                 <div
                   key={n.id}
-                  className="flex items-center justify-between gap-3 px-3.5 py-3"
+                  className="flex items-center justify-between gap-3 px-4 py-3.5"
                   style={{ borderColor: "var(--reader-border, #2E313B)" }}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={n.coverUrl}
-                      alt={n.title}
-                      className="h-12 w-9 shrink-0 rounded-lg object-cover"
-                    />
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <div className="book-cover-frame relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded-r-md rounded-l-[2px] shadow-sm">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={n.coverUrl}
+                        alt={n.title}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-bold">{n.title}</div>
+                      <div className="font-reader-literata truncate text-sm font-semibold">
+                        {n.title}
+                      </div>
                       <div
-                        className="truncate text-xs"
+                        className="mt-0.5 truncate text-xs tabular-nums"
                         style={{ color: "var(--reader-muted, #848B98)" }}
                       >
                         {n.author} · {n.chapterCount} chương
@@ -1037,7 +1142,7 @@ export default function StudioPage() {
                         setQuickAddTargetId(n.id);
                         setQuickAddKey((k) => k + 1);
                       }}
-                      className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold"
+                      className="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-85"
                       style={{
                         borderColor: "var(--reader-border, #2E313B)",
                       }}
@@ -1048,8 +1153,10 @@ export default function StudioPage() {
                     <button
                       type="button"
                       onClick={() => setManagingNovel(n)}
-                      className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold"
+                      className="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-85"
                       style={{
+                        backgroundColor:
+                          "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                         borderColor: "var(--reader-border, #2E313B)",
                       }}
                     >
@@ -1063,31 +1170,45 @@ export default function StudioPage() {
           )}
         </section>
 
-        {/* Section 3: Backup & Sync */}
+        {/* Section 03: Backup & Sync */}
         <section
-          className="rounded-2xl border p-4 sm:p-6"
+          className="rounded-3xl border p-5 sm:p-7"
           style={{
             backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
           }}
         >
-          <h2 className="mb-2 text-base font-bold sm:text-lg">
-            3. Sao lưu & Chuyển dữ liệu nhanh (ASUS TUF ↔ iPhone)
-          </h2>
-          <p
-            className="mb-4 text-xs sm:text-sm"
-            style={{ color: "var(--reader-muted, #848B98)" }}
-          >
-            Xuất toàn bộ tủ truyện, tiến độ đọc, bookmark và cài đặt giao diện
-            thành 1 file <code>.json</code> để chuyển qua AirDrop / iCloud /
-            Zalo sang thiết bị khác.
-          </p>
+          <div className="mb-4 flex items-start gap-3">
+            <span
+              className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tabular-nums"
+              style={{
+                backgroundColor:
+                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))",
+                color: "var(--reader-accent, #D99B52)",
+              }}
+            >
+              03
+            </span>
+            <div>
+              <h2 className="font-reader-literata text-lg font-semibold tracking-[-0.01em] sm:text-xl">
+                Sao lưu & Chuyển dữ liệu nhanh
+              </h2>
+              <p
+                className="mt-1 text-xs leading-relaxed sm:text-sm"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                Xuất toàn bộ tủ truyện, tiến độ đọc, bookmark và cài đặt giao
+                diện thành 1 file <code>.json</code> để chuyển qua AirDrop /
+                iCloud / Zalo giữa máy tính và điện thoại.
+              </p>
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => void handleExportBackup()}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition-opacity hover:opacity-85"
+              className="inline-flex items-center justify-center gap-2 rounded-2xl border px-4 py-3.5 text-sm font-semibold transition-opacity hover:opacity-85"
               style={{
                 backgroundColor: "var(--reader-bg, #16171A)",
                 borderColor: "var(--reader-border, #2E313B)",
@@ -1101,7 +1222,7 @@ export default function StudioPage() {
             </button>
 
             <label
-              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition-opacity hover:opacity-85"
+              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-2xl border px-4 py-3.5 text-sm font-semibold transition-opacity hover:opacity-85"
               style={{
                 backgroundColor: "var(--reader-bg, #16171A)",
                 borderColor: "var(--reader-border, #2E313B)",
@@ -1127,19 +1248,19 @@ export default function StudioPage() {
 
           {/* Quick Cross-Device Sync Code Card */}
           <div
-            className="mt-5 space-y-3 rounded-2xl border p-4"
+            className="mt-5 space-y-3.5 rounded-2xl border p-4 sm:p-5"
             style={{
               backgroundColor: "var(--reader-bg, #16171A)",
               borderColor: "var(--reader-border, #2E313B)",
             }}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-2">
                 <RefreshCw
                   className="h-4 w-4"
                   style={{ color: "var(--reader-accent, #D99B52)" }}
                 />
-                <h3 className="text-sm font-bold">
+                <h3 className="font-reader-literata text-base font-semibold">
                   Đồng bộ nhanh Laptop ↔ Điện thoại
                 </h3>
               </div>
@@ -1147,7 +1268,7 @@ export default function StudioPage() {
                 type="button"
                 onClick={() => void handleCreateAndCopySyncCode()}
                 disabled={creatingSyncCode}
-                className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                 style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
               >
                 {creatingSyncCode ? (
@@ -1169,18 +1290,20 @@ export default function StudioPage() {
               className="text-xs leading-relaxed"
               style={{ color: "var(--reader-muted, #848B98)" }}
             >
-              Chuyển nhanh tiến độ đọc, dấu trang & cài đặt giao diện qua 1 chuỗi
-              gọn nhẹ (không chứa API Key cá nhân, không xóa truyện có sẵn trên
-              thiết bị đích).
+              Chuyển nhanh tiến độ đọc, dấu trang & cài đặt giao diện qua 1
+              chuỗi gọn nhẹ (không chứa API Key cá nhân, không xóa truyện có sẵn
+              trên thiết bị đích).
             </p>
 
             {generatedSyncCode && (
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <div
                   className="flex items-center justify-between text-[11px]"
                   style={{ color: "var(--reader-muted, #848B98)" }}
                 >
-                  <span>Mã đồng bộ vừa tạo ({generatedSyncCode.length} ký tự)</span>
+                  <span className="tabular-nums">
+                    Mã đồng bộ vừa tạo ({generatedSyncCode.length} ký tự)
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -1207,7 +1330,8 @@ export default function StudioPage() {
                   aria-label="Mã đồng bộ vừa tạo"
                   className="w-full rounded-xl border px-3 py-2 font-mono text-base outline-none"
                   style={{
-                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                     borderColor: "var(--reader-border, #2E313B)",
                     color: "var(--reader-text, #C4C8D0)",
                   }}
@@ -1228,9 +1352,10 @@ export default function StudioPage() {
                 value={syncCodeInput}
                 onChange={(e) => setSyncCodeInput(e.target.value)}
                 placeholder="Dán mã bắt đầu bằng TRUYENAM1: hoặc TRUYENAM1Z:..."
-                className="w-full rounded-xl border px-3 py-2 font-mono text-base outline-none"
+                className="w-full rounded-xl border px-3 py-2 font-mono text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                 style={{
-                  backgroundColor: "var(--reader-surface, #1F2127)",
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                   borderColor: "var(--reader-border, #2E313B)",
                   color: "var(--reader-text, #C4C8D0)",
                 }}
@@ -1240,9 +1365,10 @@ export default function StudioPage() {
                   type="button"
                   onClick={() => void handleImportSyncCode()}
                   disabled={importingSyncCode || !syncCodeInput.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition-opacity hover:opacity-85 disabled:opacity-45"
+                  className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-85 disabled:opacity-45"
                   style={{
-                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                     borderColor: "var(--reader-accent, #D99B52)",
                     color: "var(--reader-accent, #D99B52)",
                   }}
@@ -1267,37 +1393,55 @@ export default function StudioPage() {
           </div>
         </section>
 
-        {/* Section 4: Gemini API Config, Azure Speech F0 & AI Workbench */}
+        {/* Section 04: Gemini API Config, Azure Speech F0 & AI Workbench */}
         <section
-          className="rounded-2xl border p-4 sm:p-6"
+          className="rounded-3xl border p-5 sm:p-7"
           style={{
             backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
           }}
         >
-          <div className="mb-4 flex items-center gap-2">
-            <Sparkles
-              className="h-5 w-5"
-              style={{ color: "var(--reader-accent, #D99B52)" }}
-            />
-            <h2 className="text-base font-bold sm:text-lg">
-              4. Cấu hình & Trợ lý AI đọc truyện
-            </h2>
+          <div className="mb-5 flex items-start gap-3">
+            <span
+              className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tabular-nums"
+              style={{
+                backgroundColor:
+                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))",
+                color: "var(--reader-accent, #D99B52)",
+              }}
+            >
+              04
+            </span>
+            <div>
+              <h2 className="font-reader-literata text-lg font-semibold tracking-[-0.01em] sm:text-xl">
+                Cấu hình & Trợ lý AI đọc truyện
+              </h2>
+              <p
+                className="mt-0.5 text-xs"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                Khóa cá nhân lưu 100% cục bộ · Tóm tắt chương, giải thích thuật
+                ngữ & biên tập mượt văn convert
+              </p>
+            </div>
           </div>
 
           {/* API Keys Grid: Gemini + Azure Speech F0 */}
-          <div className="mb-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Gemini API Key Card */}
             <div
-              className="flex flex-col justify-between rounded-2xl border p-3.5"
+              className="flex flex-col justify-between rounded-2xl border p-4"
               style={{
                 backgroundColor: "var(--reader-bg, #16171A)",
                 borderColor: "var(--reader-border, #2E313B)",
               }}
             >
               <div>
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">
-                  <KeyRound className="h-3.5 w-3.5" />
+                <label className="mb-2 flex items-center gap-1.5 text-xs font-semibold">
+                  <KeyRound
+                    className="h-3.5 w-3.5"
+                    style={{ color: "var(--reader-accent, #D99B52)" }}
+                  />
                   <span>
                     Gemini API Key cá nhân (tùy chọn — máy chủ đã tích hợp sẵn)
                   </span>
@@ -1308,9 +1452,10 @@ export default function StudioPage() {
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
                     placeholder="AIzaSy... (hoặc dùng GEMINI_API_KEY)"
-                    className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-base outline-none"
+                    className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
-                      backgroundColor: "var(--reader-surface, #1F2127)",
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                       borderColor: "var(--reader-border, #2E313B)",
                       color: "var(--reader-text, #C4C8D0)",
                     }}
@@ -1319,7 +1464,7 @@ export default function StudioPage() {
                     type="button"
                     onClick={() => void handleSaveApiKey()}
                     disabled={savingKey}
-                    className="shrink-0 rounded-xl px-4 py-2 text-sm font-semibold text-white"
+                    className="shrink-0 rounded-full px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
                     style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
                   >
                     {savingKey ? "Đang lưu..." : "Lưu khóa API"}
@@ -1327,7 +1472,7 @@ export default function StudioPage() {
                 </div>
               </div>
               <p
-                className="mt-2 text-xs leading-relaxed"
+                className="mt-2.5 text-xs leading-relaxed"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
                 {settings?.geminiApiKey
@@ -1338,7 +1483,7 @@ export default function StudioPage() {
 
             {/* Azure Speech F0 Setup Card */}
             <div
-              className="flex flex-col justify-between rounded-2xl border p-3.5"
+              className="flex flex-col justify-between rounded-2xl border p-4"
               style={{
                 backgroundColor: "var(--reader-bg, #16171A)",
                 borderColor: "var(--reader-border, #2E313B)",
@@ -1361,9 +1506,10 @@ export default function StudioPage() {
                     onChange={(e) => setAzureKeyInput(e.target.value)}
                     placeholder="Azure Speech Key (tùy chọn)..."
                     aria-label="Azure Speech Key"
-                    className="min-w-0 rounded-xl border px-3 py-2 text-base outline-none"
+                    className="min-w-0 rounded-xl border px-3 py-2 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
-                      backgroundColor: "var(--reader-surface, #1F2127)",
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                       borderColor: "var(--reader-border, #2E313B)",
                       color: "var(--reader-text, #C4C8D0)",
                     }}
@@ -1372,9 +1518,10 @@ export default function StudioPage() {
                     value={azureRegionInput}
                     onChange={(e) => setAzureRegionInput(e.target.value)}
                     aria-label="Azure Speech Region"
-                    className="rounded-xl border px-3 py-2 text-base outline-none"
+                    className="rounded-xl border px-3 py-2 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
-                      backgroundColor: "var(--reader-surface, #1F2127)",
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                       borderColor: "var(--reader-border, #2E313B)",
                       color: "var(--reader-text, #C4C8D0)",
                     }}
@@ -1390,7 +1537,7 @@ export default function StudioPage() {
                     type="button"
                     onClick={() => void handleSaveAzureSpeech()}
                     disabled={savingAzure}
-                    className="shrink-0 rounded-xl px-4 py-2 text-sm font-semibold text-white"
+                    className="shrink-0 rounded-full px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
                     style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
                   >
                     {savingAzure ? "Đang lưu..." : "Lưu khóa Azure"}
@@ -1398,7 +1545,7 @@ export default function StudioPage() {
                 </div>
               </div>
               <p
-                className="mt-2 text-xs leading-relaxed"
+                className="mt-2.5 text-xs leading-relaxed"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
                 {settings?.azureSpeechKey
@@ -1409,16 +1556,16 @@ export default function StudioPage() {
           </div>
 
           {/* AI Workbench */}
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="space-y-3.5">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label className="mb-1.5 block text-xs font-medium">
                   Chọn truyện
                 </label>
                 <select
                   value={workbenchNovelId}
                   onChange={(e) => setWorkbenchNovelId(e.target.value)}
-                  className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                   style={{
                     backgroundColor: "var(--reader-bg, #16171A)",
                     borderColor: "var(--reader-border, #2E313B)",
@@ -1434,7 +1581,7 @@ export default function StudioPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label className="mb-1.5 block text-xs font-medium">
                   Chọn chương
                 </label>
                 <select
@@ -1442,7 +1589,7 @@ export default function StudioPage() {
                   onChange={(e) =>
                     setWorkbenchChapterIndex(Number(e.target.value))
                   }
-                  className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                   style={{
                     backgroundColor: "var(--reader-bg, #16171A)",
                     borderColor: "var(--reader-border, #2E313B)",
@@ -1458,7 +1605,7 @@ export default function StudioPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label className="mb-1.5 block text-xs font-medium">
                   Tác vụ AI
                 </label>
                 <select
@@ -1466,7 +1613,7 @@ export default function StudioPage() {
                   onChange={(e) =>
                     setWorkbenchAction(e.target.value as AIActionType)
                   }
-                  className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                   style={{
                     backgroundColor: "var(--reader-bg, #16171A)",
                     borderColor: "var(--reader-border, #2E313B)",
@@ -1475,14 +1622,16 @@ export default function StudioPage() {
                 >
                   <option value="summarize-chapter">Tóm tắt chương</option>
                   <option value="explain-term">Giải thích thuật ngữ</option>
-                  <option value="smooth-convert">Biên tập mượt văn convert</option>
+                  <option value="smooth-convert">
+                    Biên tập mượt văn convert
+                  </option>
                 </select>
               </div>
             </div>
 
             {workbenchAction === "explain-term" && (
               <div>
-                <label className="mb-1 block text-xs font-medium">
+                <label className="mb-1.5 block text-xs font-medium">
                   Thuật ngữ / Cảnh giới / Nhân vật cần giải thích
                 </label>
                 <input
@@ -1490,7 +1639,7 @@ export default function StudioPage() {
                   value={workbenchTerm}
                   onChange={(e) => setWorkbenchTerm(e.target.value)}
                   placeholder="Ví dụ: Linh Thai bích lũy, Đan Dương Tử, Ly Châu Động Thiên..."
-                  className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                   style={{
                     backgroundColor: "var(--reader-bg, #16171A)",
                     borderColor: "var(--reader-border, #2E313B)",
@@ -1504,7 +1653,7 @@ export default function StudioPage() {
               type="button"
               onClick={() => void handleRunWorkbench()}
               disabled={workbenchLoading}
-              className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
               style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
             >
               {workbenchLoading ? (
@@ -1517,9 +1666,10 @@ export default function StudioPage() {
 
             {workbenchResult && (
               <div
-                className="mt-3 rounded-2xl border p-4"
+                className="mt-3 rounded-2xl border p-5"
                 style={{
-                  backgroundColor: "var(--reader-bg, #16171A)",
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
                   borderColor: "var(--reader-border, #2E313B)",
                 }}
               >
@@ -1530,11 +1680,11 @@ export default function StudioPage() {
         </section>
       </main>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (Opaque surface — zero backdrop-blur) */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t backdrop-blur-md sm:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t sm:hidden"
         style={{
-          backgroundColor: "color-mix(in srgb, var(--reader-surface, #1F2127) 92%, transparent)",
+          backgroundColor: "var(--reader-surface, #1F2127)",
           borderColor: "var(--reader-border, #2E313B)",
           paddingBottom: "env(safe-area-inset-bottom)",
         }}
@@ -1554,10 +1704,11 @@ export default function StudioPage() {
             style={{ color: "var(--reader-accent, #D99B52)" }}
           >
             <Sparkles className="h-5 w-5" />
-            <span>AI Studio</span>
+            <span>Studio</span>
           </Link>
         </div>
       </nav>
+
       {/* Quick Append Chapters Modal */}
       <AddNovelModal
         key={quickAddKey}

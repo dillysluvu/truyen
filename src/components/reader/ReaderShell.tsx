@@ -270,9 +270,11 @@ const ChapterParagraphList = React.memo(function ChapterParagraphList({
               onClick={handleListenButtonClick}
               aria-label={`Nghe từ đoạn ${idx + 1}`}
               title="Nghe từ đoạn này"
-              className="absolute -right-1 top-1 hidden h-7 w-7 items-center justify-center rounded-lg opacity-0 shadow-sm transition-opacity group-hover:flex group-hover:opacity-80 hover:!opacity-100 sm:flex"
+              className="absolute -right-1 top-1 hidden h-7 w-7 items-center justify-center rounded-lg border opacity-0 shadow-xs transition-opacity group-hover:flex group-hover:opacity-80 hover:!opacity-100 sm:flex"
               style={{
-                backgroundColor: "var(--reader-surface)",
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-surface))",
+                borderColor: "var(--reader-border)",
                 color: "var(--reader-accent)",
               }}
             >
@@ -1569,7 +1571,7 @@ export function ReaderShell({
 
       {/* Main Reading Column */}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        {/* Top Bar (Crisp opaque surface — zero full-width backdrop-blur GPU stall) */}
+        {/* Top Bar (Serene editorial chrome — opaque surface, zero backdrop-blur stall) */}
         <header
           className={`gpu-transition safe-top fixed left-0 right-0 top-0 z-30 border-b ${
             toolbarsVisible
@@ -1581,27 +1583,35 @@ export function ReaderShell({
             borderColor: "var(--reader-border)",
           }}
         >
-          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
+          <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               <Link
                 href="/"
                 aria-label="Về thư viện"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:opacity-80 sm:h-11 sm:w-11"
-                style={{ backgroundColor: "var(--reader-bg)" }}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95 sm:h-10 sm:w-10"
+                style={{
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  borderColor: "var(--reader-border)",
+                }}
               >
-                <ArrowLeft className="h-5 w-5" />
+                <ArrowLeft className="h-4.5 w-4.5" />
               </Link>
               {novel.coverUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={novel.coverUrl}
-                  alt={novel.title}
-                  className="h-9 w-7 shrink-0 rounded-sm border object-cover"
+                <div
+                  className="book-cover-frame h-9 w-7 shrink-0 rounded-r-[4px] rounded-l-[2px] border shadow-xs sm:h-10 sm:w-[30px]"
                   style={{ borderColor: "var(--reader-border)" }}
-                />
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={novel.coverUrl}
+                    alt={novel.title}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
               )}
               <div className="min-w-0">
-                <div className="truncate text-sm font-semibold leading-tight sm:text-[15px]">
+                <div className="font-reader-literata truncate text-sm font-bold leading-snug tracking-tight sm:text-[15px]">
                   {novel.title}
                 </div>
                 <div
@@ -1619,10 +1629,14 @@ export function ReaderShell({
                 onClick={() => setTocOpen(true)}
                 aria-label="Mục lục"
                 title="Mục lục"
-                className="flex h-10 w-10 items-center justify-center rounded-full transition hover:opacity-80 sm:h-11 sm:w-11"
-                style={{ backgroundColor: "var(--reader-bg)" }}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95 sm:h-10 sm:w-10"
+                style={{
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  borderColor: "var(--reader-border)",
+                }}
               >
-                <List className="h-5 w-5" />
+                <List className="h-4.5 w-4.5" />
               </button>
 
               <button
@@ -1630,10 +1644,14 @@ export function ReaderShell({
                 onClick={handleOpenBookmark}
                 aria-label="Dấu trang"
                 title="Dấu trang"
-                className="flex h-10 w-10 items-center justify-center rounded-full transition-opacity hover:opacity-80 sm:h-11 sm:w-11"
-                style={{ backgroundColor: "var(--reader-bg)" }}
+                className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95 sm:h-10 sm:w-10"
+                style={{
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  borderColor: "var(--reader-border)",
+                }}
               >
-                <BookmarkIcon className="h-5 w-5" />
+                <BookmarkIcon className="h-4.5 w-4.5" />
               </button>
 
               <button
@@ -1641,10 +1659,12 @@ export function ReaderShell({
                 onClick={() => setAiOpen(true)}
                 aria-label="Trợ lý AI"
                 title="Trợ lý AI Gemini"
-                className="flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition hover:opacity-85 sm:h-11 sm:text-sm"
+                className="flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-opacity hover:opacity-85 active:scale-95 sm:h-10 sm:px-3.5 sm:text-sm"
                 style={{
                   backgroundColor:
-                    "color-mix(in srgb, var(--reader-accent) 16%, transparent)",
+                    "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
+                  borderColor:
+                    "color-mix(in srgb, var(--reader-accent) 32%, transparent)",
                   color: "var(--reader-accent)",
                 }}
               >
@@ -1657,13 +1677,17 @@ export function ReaderShell({
                 onClick={handleToggleFullscreen}
                 aria-label="Toàn màn hình"
                 title="Toàn màn hình (Phím F)"
-                className="hidden h-10 w-10 items-center justify-center rounded-full transition hover:opacity-80 sm:flex sm:h-11 sm:w-11"
-                style={{ backgroundColor: "var(--reader-bg)" }}
+                className="hidden h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95 sm:flex sm:h-10 sm:w-10"
+                style={{
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  borderColor: "var(--reader-border)",
+                }}
               >
                 {isFullscreen ? (
-                  <Minimize2 className="h-5 w-5" />
+                  <Minimize2 className="h-4.5 w-4.5" />
                 ) : (
-                  <Maximize2 className="h-5 w-5" />
+                  <Maximize2 className="h-4.5 w-4.5" />
                 )}
               </button>
             </div>
@@ -1681,38 +1705,82 @@ export function ReaderShell({
             paddingBottom: extraBottomPadding,
           }}
         >
-          {/* Chapter Title Header (Clean centered book style inspired by lohi2.com) */}
-          <div className="mb-10 pt-4 text-center">
+          {/* Chapter Opening Header (Fine-print editorial book typography) */}
+          <div className="mb-11 pt-5 text-center sm:mb-12 sm:pt-7">
             <div
-              className="mb-2 flex items-center justify-center gap-2 text-[11px] font-medium uppercase tracking-[0.16em]"
+              className="mb-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs font-medium tabular-nums sm:text-[13px]"
               style={{ color: "var(--reader-muted)" }}
             >
               <span>
-                Chương {chapter.index}/{chapters.length}
+                Chương {chapter.index} / {chapters.length}
               </span>
-              <span aria-hidden="true">·</span>
-              <span className="normal-case tracking-normal">
-                {chapter.wordCount.toLocaleString("vi-VN")} chữ ·{" "}
-                <span ref={scrollPercentTextRef}>{initialScrollPct}%</span>
+              <span aria-hidden="true" className="opacity-50">
+                ·
               </span>
+              <span>{chapter.wordCount.toLocaleString("vi-VN")} chữ</span>
+              <span aria-hidden="true" className="opacity-50">
+                ·
+              </span>
+              <span ref={scrollPercentTextRef}>{initialScrollPct}%</span>
             </div>
             <h1
-              className={`text-2xl font-bold leading-snug sm:text-[28px] ${FONT_CLASS_MAP[settings.fontFamily]}`}
+              className={`mx-auto max-w-2xl text-2xl font-bold leading-[1.3] tracking-[-0.015em] sm:text-[32px] sm:leading-[1.25] ${FONT_CLASS_MAP[settings.fontFamily]}`}
             >
               {chapter.title}
             </h1>
+            {/* Bespoke minimalist editorial ornament */}
             <div
-              className="mt-3 text-[11px] opacity-55"
-              style={{ color: "var(--reader-muted)" }}
+              className="mt-5 flex items-center justify-center gap-3.5"
               aria-hidden="true"
             >
-              ✻
+              <span
+                className="h-px w-14 sm:w-20"
+                style={{
+                  background:
+                    "linear-gradient(90deg, transparent, color-mix(in srgb, var(--reader-accent) 48%, transparent))",
+                }}
+              />
+              <svg
+                width="22"
+                height="14"
+                viewBox="0 0 24 14"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+                style={{ color: "var(--reader-accent)", opacity: 0.55 }}
+              >
+                <path
+                  d="M12 11.5C9.6 9.9 6.6 9.3 3.2 9.7V3.2C6.6 2.8 9.6 3.5 12 5.2C14.4 3.5 17.4 2.8 20.8 3.2V9.7C17.4 9.3 14.4 9.9 12 11.5Z"
+                  stroke="currentColor"
+                  strokeWidth="1.25"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M12 5.2V11.5"
+                  stroke="currentColor"
+                  strokeWidth="1.15"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M12 0.8L13.4 2.2L12 3.6L10.6 2.2L12 0.8Z"
+                  fill="currentColor"
+                />
+              </svg>
+              <span
+                className="h-px w-14 sm:w-20"
+                style={{
+                  background:
+                    "linear-gradient(270deg, transparent, color-mix(in srgb, var(--reader-accent) 48%, transparent))",
+                }}
+              />
             </div>
             {useSmoothedView && smoothedParagraphs && (
               <div
-                className="mt-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold"
+                className="mt-4 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold"
                 style={{
-                  backgroundColor: "var(--reader-highlight-bg)",
+                  backgroundColor:
+                    "var(--reader-accent-soft, var(--reader-highlight-bg))",
+                  borderColor:
+                    "color-mix(in srgb, var(--reader-accent) 30%, transparent)",
                   color: "var(--reader-accent)",
                 }}
               >
@@ -1740,33 +1808,61 @@ export function ReaderShell({
           {/* End-of-chapter Prev / Next navigation */}
           <nav
             aria-label="Chuyển chương"
-            className="mt-10 grid grid-cols-2 gap-3 border-t pt-6"
+            className="mt-12 border-t pt-7"
             style={{ borderColor: "var(--reader-border)" }}
           >
-            <button
-              type="button"
-              disabled={!hasPrevChapter}
-              onClick={() => navigateToChapter(chapter.index - 1)}
-              className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-sm font-semibold transition active:scale-[0.99] disabled:opacity-40"
-              style={{
-                backgroundColor: "var(--reader-surface)",
-                borderColor: "var(--reader-border)",
-              }}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              <span>Chương trước</span>
-            </button>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={!hasPrevChapter}
+                onClick={() => navigateToChapter(chapter.index - 1)}
+                className="group flex min-h-[56px] items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left transition active:scale-[0.99] disabled:opacity-40 sm:px-4"
+                style={{
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-surface))",
+                  borderColor: "var(--reader-border)",
+                }}
+              >
+                <ChevronLeft
+                  className="h-4.5 w-4.5 shrink-0 transition-transform group-hover:-translate-x-0.5"
+                  style={{ color: "var(--reader-muted)" }}
+                />
+                <div className="min-w-0 flex-1 text-right sm:text-left">
+                  <div
+                    className="text-[11px] tabular-nums"
+                    style={{ color: "var(--reader-muted)" }}
+                  >
+                    {hasPrevChapter ? `Chương ${chapter.index - 1}` : "Đầu truyện"}
+                  </div>
+                  <div className="font-reader-literata truncate text-sm font-semibold">
+                    Chương trước
+                  </div>
+                </div>
+              </button>
 
-            <button
-              type="button"
-              disabled={!hasNextChapter}
-              onClick={() => navigateToChapter(chapter.index + 1)}
-              className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold text-white transition active:scale-[0.99] disabled:opacity-40"
-              style={{ backgroundColor: "var(--reader-accent)" }}
-            >
-              <span>Chương sau</span>
-              <ChevronRight className="h-4 w-4" />
-            </button>
+              <button
+                type="button"
+                disabled={!hasNextChapter}
+                onClick={() => navigateToChapter(chapter.index + 1)}
+                className="group flex min-h-[56px] items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left transition active:scale-[0.99] disabled:opacity-40 sm:px-4"
+                style={{
+                  backgroundColor: "var(--reader-accent)",
+                  color: "var(--reader-bg)",
+                  boxShadow:
+                    "0 8px 20px -10px color-mix(in srgb, var(--reader-accent) 60%, transparent)",
+                }}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] tabular-nums opacity-80">
+                    {hasNextChapter ? `Chương ${chapter.index + 1}` : "Hết truyện"}
+                  </div>
+                  <div className="font-reader-literata truncate text-sm font-semibold">
+                    Chương sau
+                  </div>
+                </div>
+                <ChevronRight className="h-4.5 w-4.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
+              </button>
+            </div>
           </nav>
         </main>
 
@@ -1804,9 +1900,10 @@ export function ReaderShell({
                   onClick={() => navigateToChapter(chapter.index - 1)}
                   aria-label="Chương trước"
                   title="Chương trước (←)"
-                  className="flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-30 sm:h-12 sm:w-12"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl transition active:scale-95 disabled:opacity-30 sm:h-11 sm:w-11"
+                  style={{ color: "var(--reader-text)" }}
                 >
-                  <ChevronLeft className="h-5 w-5 sm:h-5.5 sm:w-5.5" />
+                  <ChevronLeft className="h-5 w-5" />
                 </button>
               </div>
 
@@ -1816,13 +1913,14 @@ export function ReaderShell({
                   onClick={() => setTocOpen(true)}
                   aria-label="Mục lục"
                   title="Mục lục"
-                  className="flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 sm:h-12 sm:w-12"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl transition active:scale-95 sm:h-11 sm:w-11"
+                  style={{ color: "var(--reader-text)" }}
                 >
-                  <List className="h-5 w-5 sm:h-5.5 sm:w-5.5" />
+                  <List className="h-5 w-5" />
                 </button>
               </div>
 
-              {/* Elevated Center Listen Button (lohi2.com signature) */}
+              {/* Elevated Center Listen Button (Warm antique brass focal point) */}
               <div className="flex justify-center">
                 <button
                   type="button"
@@ -1830,15 +1928,15 @@ export function ReaderShell({
                   onClick={() => handleStartTTS()}
                   aria-label="Nghe đọc truyện"
                   title="Nghe truyện (Phím Space)"
-                  className="flex h-13 w-13 -translate-y-2.5 items-center justify-center rounded-full shadow-lg transition active:scale-95 sm:h-14 sm:w-14"
+                  className="flex h-13 w-13 -translate-y-2.5 items-center justify-center rounded-full transition-transform active:scale-95 sm:h-14 sm:w-14"
                   style={{
-                    backgroundColor: "var(--reader-text)",
+                    backgroundColor: "var(--reader-accent)",
                     color: "var(--reader-bg)",
                     boxShadow:
-                      "0 8px 20px -4px color-mix(in srgb, var(--reader-text) 45%, transparent), 0 0 0 3px var(--reader-surface)",
+                      "0 10px 24px -6px color-mix(in srgb, var(--reader-accent) 55%, transparent), 0 0 0 4px var(--reader-surface)",
                   }}
                 >
-                  <Play className="h-6 w-6 translate-x-0.5" />
+                  <Play className="h-5.5 w-5.5 translate-x-0.5 fill-current" />
                 </button>
               </div>
 
@@ -1851,9 +1949,10 @@ export function ReaderShell({
                   }}
                   aria-label="Cài đặt"
                   title="Cài đặt giao diện & giọng đọc"
-                  className="flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 sm:h-12 sm:w-12"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl transition active:scale-95 sm:h-11 sm:w-11"
+                  style={{ color: "var(--reader-text)" }}
                 >
-                  <SlidersHorizontal className="h-5 w-5 sm:h-5.5 sm:w-5.5" />
+                  <SlidersHorizontal className="h-5 w-5" />
                 </button>
               </div>
 
@@ -1864,9 +1963,10 @@ export function ReaderShell({
                   onClick={() => navigateToChapter(chapter.index + 1)}
                   aria-label="Chương sau"
                   title="Chương sau (→)"
-                  className="flex h-11 w-11 items-center justify-center rounded-full transition active:scale-95 disabled:opacity-30 sm:h-12 sm:w-12"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl transition active:scale-95 disabled:opacity-30 sm:h-11 sm:w-11"
+                  style={{ color: "var(--reader-text)" }}
                 >
-                  <ChevronRight className="h-5 w-5 sm:h-5.5 sm:w-5.5" />
+                  <ChevronRight className="h-5 w-5" />
                 </button>
               </div>
             </div>
@@ -1927,18 +2027,21 @@ export function ReaderShell({
             top: `${selectionPopover.y}px`,
             transform: "translateX(-50%)",
             maxWidth: "calc(100vw - 16px)",
-            backgroundColor: "var(--reader-text)",
-            color: "var(--reader-bg)",
-            borderColor: "color-mix(in srgb, var(--reader-bg) 20%, transparent)",
+            backgroundColor:
+              "var(--reader-surface-elevated, var(--reader-surface))",
+            color: "var(--reader-text)",
+            borderColor:
+              "color-mix(in srgb, var(--reader-accent) 34%, var(--reader-border))",
+            boxShadow: "0 14px 32px -8px rgba(0, 0, 0, 0.5)",
           }}
         >
           <button
             type="button"
             onClick={handleAskAIFromSelection}
-            className="flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 hover:opacity-85"
+            className="flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 hover:opacity-90"
             style={{
               backgroundColor: "var(--reader-accent)",
-              color: "#ffffff",
+              color: "var(--reader-bg)",
             }}
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
@@ -1971,10 +2074,13 @@ export function ReaderShell({
           data-testid="reader-toast"
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed left-1/2 top-20 z-50 max-w-[calc(100vw-24px)] -translate-x-1/2 truncate rounded-full px-4 py-2 text-xs font-semibold shadow-lg"
+          className="pointer-events-none fixed left-1/2 top-20 z-50 max-w-[calc(100vw-24px)] -translate-x-1/2 truncate rounded-full border px-4 py-2 text-xs font-semibold shadow-lg"
           style={{
-            backgroundColor: "var(--reader-text)",
-            color: "var(--reader-bg)",
+            backgroundColor:
+              "var(--reader-surface-elevated, var(--reader-surface))",
+            color: "var(--reader-text)",
+            borderColor:
+              "color-mix(in srgb, var(--reader-accent) 32%, var(--reader-border))",
           }}
         >
           {toastMessage}

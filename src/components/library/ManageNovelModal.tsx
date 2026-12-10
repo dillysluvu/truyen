@@ -235,7 +235,8 @@ function renderHighlightedSnippet(
       <mark
         className="rounded px-0.5 font-semibold"
         style={{
-          backgroundColor: "color-mix(in srgb, var(--reader-accent, #D99B52) 32%, transparent)",
+          backgroundColor:
+            "color-mix(in srgb, var(--reader-accent, #D99B52) 32%, transparent)",
           color: "inherit",
         }}
       >
@@ -566,7 +567,7 @@ function ManageNovelDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 sm:items-center sm:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -584,20 +585,24 @@ function ManageNovelDialog({
       >
         {/* Header */}
         <div
-          className="flex items-center justify-between gap-3 border-b px-5 py-4"
+          className="flex items-center justify-between gap-3 border-b px-5 py-4 sm:px-6"
           style={{ borderColor: "var(--reader-border, #2E313B)" }}
         >
-          <div className="flex min-w-0 items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={coverUrl || novel.coverUrl}
-              alt={novel.title}
-              className="h-12 w-9 shrink-0 rounded-lg object-cover shadow-sm"
-            />
+          <div className="flex min-w-0 items-center gap-3.5">
+            <div className="book-cover-frame relative aspect-[2/3] w-10 shrink-0 overflow-hidden rounded-r-md rounded-l-[2px] shadow-md">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={coverUrl || novel.coverUrl}
+                alt={novel.title}
+                className="h-full w-full object-cover"
+              />
+            </div>
             <div className="min-w-0">
-              <h2 className="truncate text-base font-bold">{novel.title}</h2>
+              <h2 className="font-reader-literata truncate text-lg font-semibold leading-tight tracking-[-0.01em]">
+                {novel.title}
+              </h2>
               <p
-                className="truncate text-xs"
+                className="mt-0.5 truncate text-xs tabular-nums"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
                 {novel.author} · {chapters.length} chương
@@ -608,9 +613,10 @@ function ManageNovelDialog({
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-opacity hover:opacity-80"
             style={{
-              backgroundColor: "var(--reader-bg, #16171A)",
+              backgroundColor:
+                "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
               borderColor: "var(--reader-border, #2E313B)",
             }}
           >
@@ -620,57 +626,65 @@ function ManageNovelDialog({
 
         {/* Navigation Tabs */}
         <div
-          className="grid grid-cols-3 gap-1 border-b px-4 py-2"
+          className="border-b px-5 py-2.5 sm:px-6"
           style={{ borderColor: "var(--reader-border, #2E313B)" }}
         >
-          <button
-            type="button"
-            onClick={() => setActiveTab("chapters")}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors"
+          <div
+            className="grid grid-cols-3 gap-1 rounded-2xl border p-1"
             style={{
-              backgroundColor:
-                activeTab === "chapters"
-                  ? "var(--reader-accent, #D99B52)"
-                  : "transparent",
-              color: activeTab === "chapters" ? "#FFFFFF" : "inherit",
+              backgroundColor: "var(--reader-bg, #16171A)",
+              borderColor: "var(--reader-border, #2E313B)",
             }}
           >
-            <List className="h-3.5 w-3.5" />
-            <span>Chương ({chapters.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("info")}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors"
-            style={{
-              backgroundColor:
-                activeTab === "info"
-                  ? "var(--reader-accent, #D99B52)"
-                  : "transparent",
-              color: activeTab === "info" ? "#FFFFFF" : "inherit",
-            }}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            <span>Sửa thông tin</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("danger")}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors"
-            style={{
-              backgroundColor:
-                activeTab === "danger" ? "#DC2626" : "transparent",
-              color: activeTab === "danger" ? "#FFFFFF" : "#F87171",
-            }}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Xóa truyện</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("chapters")}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors"
+              style={{
+                backgroundColor:
+                  activeTab === "chapters"
+                    ? "var(--reader-accent, #D99B52)"
+                    : "transparent",
+                color: activeTab === "chapters" ? "#FFFFFF" : "inherit",
+              }}
+            >
+              <List className="h-3.5 w-3.5" />
+              <span>Chương ({chapters.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("info")}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors"
+              style={{
+                backgroundColor:
+                  activeTab === "info"
+                    ? "var(--reader-accent, #D99B52)"
+                    : "transparent",
+                color: activeTab === "info" ? "#FFFFFF" : "inherit",
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              <span>Sửa thông tin</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("danger")}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors"
+              style={{
+                backgroundColor:
+                  activeTab === "danger" ? "#DC2626" : "transparent",
+                color: activeTab === "danger" ? "#FFFFFF" : "#F87171",
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Xóa truyện</span>
+            </button>
+          </div>
         </div>
 
         {/* Body */}
         <div
-          className="flex-1 space-y-4 overflow-y-auto px-5 py-4"
+          className="flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6"
           style={{
             overscrollBehavior: "contain",
             paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))",
@@ -683,7 +697,7 @@ function ManageNovelDialog({
           )}
 
           {activeTab === "chapters" && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               {/* Primary Actions Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -694,7 +708,7 @@ function ManageNovelDialog({
                       onClose();
                       onRequestAddChapters(id);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white"
+                    className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-white"
                     style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
                   >
                     <BookPlus className="h-4 w-4" />
@@ -708,10 +722,10 @@ function ManageNovelDialog({
                         setShowCleanerPreview((prev) => !prev);
                         setCleanNotice(null);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
+                      className="inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition-colors"
                       style={{
                         backgroundColor: showCleanerPreview
-                          ? "color-mix(in srgb, var(--reader-accent, #D99B52) 16%, transparent)"
+                          ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))"
                           : "var(--reader-bg, #16171A)",
                         borderColor:
                           epubScan.junk.length > 0 ||
@@ -728,7 +742,7 @@ function ManageNovelDialog({
                       {(epubScan.junk.length > 0 ||
                         epubScan.duplicateTitleCount > 0) && (
                         <span
-                          className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
+                          className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums"
                           style={{
                             backgroundColor: "var(--reader-accent, #D99B52)",
                           }}
@@ -745,7 +759,7 @@ function ManageNovelDialog({
                     <button
                       type="button"
                       onClick={toggleAllChapters}
-                      className="rounded-xl border px-2.5 py-1.5 text-xs font-medium"
+                      className="rounded-full border px-3 py-1.5 text-xs font-medium"
                       style={{ borderColor: "var(--reader-border, #2E313B)" }}
                     >
                       {selectedChapterIndices.size === chapters.length
@@ -757,7 +771,7 @@ function ManageNovelDialog({
                         type="button"
                         onClick={() => void handleDeleteSelectedChapters()}
                         disabled={deletingChapters}
-                        className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-full bg-red-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
                       >
                         {deletingChapters ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -776,7 +790,8 @@ function ManageNovelDialog({
                 <div
                   className="rounded-xl border px-3.5 py-2.5 text-xs font-medium"
                   style={{
-                    backgroundColor: "var(--reader-bg, #16171A)",
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
                     borderColor: "var(--reader-accent, #D99B52)",
                   }}
                 >
@@ -787,26 +802,30 @@ function ManageNovelDialog({
               {/* Retroactive EPUB Junk Cleaner Preview */}
               {showCleanerPreview && !loadingChapters && (
                 <div
-                  className="space-y-3 rounded-2xl border p-3.5"
+                  className="space-y-3 rounded-2xl border p-4"
                   style={{
-                    backgroundColor: "var(--reader-bg, #16171A)",
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
                     borderColor: "var(--reader-accent, #D99B52)",
                   }}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-bold">
+                    <div className="space-y-1">
+                      <div className="font-reader-literata text-sm font-semibold">
                         Kết quả quét chương rác EPUB
                       </div>
                       <p
-                        className="text-xs"
+                        className="text-xs leading-relaxed"
                         style={{ color: "var(--reader-muted, #848B98)" }}
                       >
                         Phát hiện{" "}
-                        <strong style={{ color: "var(--reader-text, #C4C8D0)" }}>
+                        <strong
+                          style={{ color: "var(--reader-text, #C4C8D0)" }}
+                        >
                           {epubScan.junk.length} chương rác
                         </strong>{" "}
-                        (Mục lục, Giới thiệu, Bản quyền, &lt;25 từ, danh sách chỉ mục)
+                        (Mục lục, Giới thiệu, Bản quyền, &lt;25 từ, danh sách
+                        chỉ mục)
                         {epubScan.duplicateTitleCount > 0 ? (
                           <>
                             {" "}
@@ -835,8 +854,11 @@ function ManageNovelDialog({
 
                   {epubScan.junk.length > 0 && (
                     <div
-                      className="max-h-36 space-y-1 overflow-y-auto rounded-xl border p-2 text-xs"
-                      style={{ borderColor: "var(--reader-border, #2E313B)" }}
+                      className="max-h-36 space-y-1 overflow-y-auto rounded-xl border p-2.5 text-xs"
+                      style={{
+                        backgroundColor: "var(--reader-bg, #16171A)",
+                        borderColor: "var(--reader-border, #2E313B)",
+                      }}
                     >
                       {epubScan.junk.map(({ chapter, reason }) => (
                         <div
@@ -869,15 +891,18 @@ function ManageNovelDialog({
                         color: "var(--reader-muted, #848B98)",
                       }}
                     >
-                      Tuyệt vời! Bộ truyện này không có chương rác EPUB hay tiêu đề lặp nào.
+                      Tuyệt vời! Bộ truyện này không có chương rác EPUB hay tiêu
+                      đề lặp nào.
                     </div>
                   ) : (
                     <button
                       type="button"
                       onClick={() => void handleRunEpubCleaner()}
                       disabled={cleaningEpub}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-                      style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                      style={{
+                        backgroundColor: "var(--reader-accent, #D99B52)",
+                      }}
                     >
                       {cleaningEpub ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -906,7 +931,7 @@ function ManageNovelDialog({
               {/* In-Novel Search Bar (Title + Full-Text Content) */}
               {chapters.length > 0 && (
                 <div
-                  className="space-y-2 rounded-2xl border p-3"
+                  className="space-y-2.5 rounded-2xl border p-3.5"
                   style={{
                     backgroundColor: "var(--reader-bg, #16171A)",
                     borderColor: "var(--reader-border, #2E313B)",
@@ -952,9 +977,7 @@ function ManageNovelDialog({
                   </div>
 
                   <div className="relative">
-                    <Search
-                      className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 opacity-60"
-                    />
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 opacity-60" />
                     <input
                       type="search"
                       value={searchQuery}
@@ -969,9 +992,10 @@ function ManageNovelDialog({
                           ? "Tìm theo tiêu đề chương"
                           : "Tìm trong nội dung truyện"
                       }
-                      className="w-full rounded-xl border py-2 pr-9 pl-9 text-base outline-none"
+                      className="w-full rounded-xl border py-2 pr-9 pl-9 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                       style={{
-                        backgroundColor: "var(--reader-surface, #1F2127)",
+                        backgroundColor:
+                          "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                         borderColor: "var(--reader-border, #2E313B)",
                         color: "var(--reader-text, #C4C8D0)",
                       }}
@@ -1003,7 +1027,8 @@ function ManageNovelDialog({
                     color: "var(--reader-muted, #848B98)",
                   }}
                 >
-                  Truyện này hiện chưa có chương nào. Hãy bấm &ldquo;Thêm chương mới&rdquo;.
+                  Truyện này hiện chưa có chương nào. Hãy bấm &ldquo;Thêm chương
+                  mới&rdquo;.
                 </div>
               ) : searchMode === "content" ? (
                 !trimmedQuery ? (
@@ -1027,7 +1052,8 @@ function ManageNovelDialog({
                       color: "var(--reader-muted, #848B98)",
                     }}
                   >
-                    Không tìm thấy đoạn văn nào chứa &ldquo;{trimmedQuery}&rdquo;.
+                    Không tìm thấy đoạn văn nào chứa &ldquo;{trimmedQuery}
+                    &rdquo;.
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -1062,7 +1088,7 @@ function ManageNovelDialog({
                                   {ch.title}
                                 </div>
                                 <div
-                                  className="text-[11px]"
+                                  className="text-[11px] tabular-nums"
                                   style={{
                                     color: "var(--reader-muted, #848B98)",
                                   }}
@@ -1073,7 +1099,7 @@ function ManageNovelDialog({
                               <Link
                                 href={`/read/${novel.id}/${ch.index}`}
                                 onClick={onClose}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-white"
                                 style={{
                                   backgroundColor:
                                     "var(--reader-accent, #D99B52)",
@@ -1109,7 +1135,8 @@ function ManageNovelDialog({
                     color: "var(--reader-muted, #848B98)",
                   }}
                 >
-                  Không có tiêu đề chương nào khớp với &ldquo;{trimmedQuery}&rdquo;.
+                  Không có tiêu đề chương nào khớp với &ldquo;{trimmedQuery}
+                  &rdquo;.
                 </div>
               ) : (
                 <div
@@ -1170,7 +1197,7 @@ function ManageNovelDialog({
                               className="min-w-0 flex-1 rounded-lg border px-2.5 py-1 text-base outline-none"
                               style={{
                                 backgroundColor:
-                                  "var(--reader-surface, #1F2127)",
+                                  "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                                 borderColor: "var(--reader-accent, #D99B52)",
                                 color: "var(--reader-text, #C4C8D0)",
                               }}
@@ -1219,7 +1246,7 @@ function ManageNovelDialog({
                                 {ch.title}
                               </div>
                               <div
-                                className="text-[11px]"
+                                className="text-[11px] tabular-nums"
                                 style={{
                                   color: "var(--reader-muted, #848B98)",
                                 }}
@@ -1266,24 +1293,26 @@ function ManageNovelDialog({
           )}
 
           {activeTab === "info" && (
-            <div className="space-y-3.5">
+            <div className="space-y-4">
               {/* Cover editor */}
               <div
-                className="flex items-center gap-3.5 rounded-2xl border p-3"
+                className="flex items-center gap-4 rounded-2xl border p-3.5"
                 style={{
                   backgroundColor: "var(--reader-bg, #16171A)",
                   borderColor: "var(--reader-border, #2E313B)",
                 }}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={coverUrl}
-                  alt={title}
-                  className="h-24 w-17 shrink-0 rounded-lg object-cover shadow"
-                />
-                <div className="min-w-0 flex-1 space-y-2">
+                <div className="book-cover-frame relative aspect-[2/3] w-[68px] shrink-0 overflow-hidden rounded-r-lg rounded-l-[3px] shadow-md">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={coverUrl}
+                    alt={title}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="min-w-0 flex-1 space-y-2.5">
                   <div className="text-xs font-semibold">Đổi ảnh bìa</div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     {COVER_PALETTES.map((p) => (
                       <button
                         key={p.id}
@@ -1298,7 +1327,7 @@ function ManageNovelDialog({
                           setCoverUrl(gen.coverUrl);
                           setCoverAccent(gen.coverAccent);
                         }}
-                        className="h-6 w-6 rounded-full border"
+                        className="h-6 w-6 rounded-full border transition-transform active:scale-90"
                         style={{
                           background: `linear-gradient(135deg, ${p.from}, ${p.via})`,
                           borderColor: p.accent,
@@ -1306,7 +1335,7 @@ function ManageNovelDialog({
                       />
                     ))}
                     <label
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium hover:opacity-85"
                       style={{ borderColor: "var(--reader-border, #2E313B)" }}
                     >
                       <ImagePlus className="h-3.5 w-3.5" />
@@ -1326,16 +1355,16 @@ function ManageNovelDialog({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium">
+                  <label className="mb-1.5 block text-xs font-medium">
                     Tên truyện
                   </label>
                   <input
                     type="text"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                    className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
                       borderColor: "var(--reader-border, #2E313B)",
@@ -1344,14 +1373,14 @@ function ManageNovelDialog({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">
+                  <label className="mb-1.5 block text-xs font-medium">
                     Tác giả
                   </label>
                   <input
                     type="text"
                     value={author}
                     onChange={(e) => setAuthor(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                    className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
                       borderColor: "var(--reader-border, #2E313B)",
@@ -1361,16 +1390,16 @@ function ManageNovelDialog({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium">
+                  <label className="mb-1.5 block text-xs font-medium">
                     Thể loại
                   </label>
                   <input
                     type="text"
                     value={genres}
                     onChange={(e) => setGenres(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                    className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
                       borderColor: "var(--reader-border, #2E313B)",
@@ -1379,7 +1408,7 @@ function ManageNovelDialog({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">
+                  <label className="mb-1.5 block text-xs font-medium">
                     Trạng thái
                   </label>
                   <select
@@ -1387,7 +1416,7 @@ function ManageNovelDialog({
                     onChange={(e) =>
                       setStatus(e.target.value as "ongoing" | "completed")
                     }
-                    className="w-full rounded-xl border px-3 py-2.5 text-base outline-none"
+                    className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
                       borderColor: "var(--reader-border, #2E313B)",
@@ -1401,12 +1430,14 @@ function ManageNovelDialog({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium">Mô tả</label>
+                <label className="mb-1.5 block text-xs font-medium">
+                  Mô tả
+                </label>
                 <textarea
                   rows={3}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                  className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                   style={{
                     backgroundColor: "var(--reader-bg, #16171A)",
                     borderColor: "var(--reader-border, #2E313B)",
@@ -1419,7 +1450,7 @@ function ManageNovelDialog({
                 type="button"
                 onClick={() => void handleSaveMetadata()}
                 disabled={savingMeta}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"
                 style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
               >
                 {savingMeta ? (
@@ -1440,16 +1471,17 @@ function ManageNovelDialog({
               <div className="flex items-start gap-3">
                 <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
                 <div>
-                  <h3 className="text-sm font-bold text-red-400">
+                  <h3 className="font-reader-literata text-base font-semibold text-red-400">
                     Xóa bộ truyện &ldquo;{novel.title}&rdquo;?
                   </h3>
                   <p
-                    className="mt-1 text-xs leading-relaxed"
+                    className="mt-1.5 text-xs leading-relaxed"
                     style={{ color: "var(--reader-muted, #848B98)" }}
                   >
                     Hành động này sẽ xóa toàn bộ{" "}
                     <strong>{chapters.length} chương</strong>, tiến độ đọc và{" "}
-                    <strong>{bookmarkCount} dấu trang</strong> của truyện khỏi bộ nhớ thiết bị.
+                    <strong>{bookmarkCount} dấu trang</strong> của truyện khỏi
+                    bộ nhớ thiết bị.
                     {novel.isSeeded
                       ? " (Bạn vẫn có thể khôi phục lại 3 truyện mẫu bất cứ lúc nào từ Tủ truyện.)"
                       : ""}
@@ -1461,17 +1493,17 @@ function ManageNovelDialog({
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteStep(true)}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/60 bg-red-500/10 px-4 py-2.5 text-sm font-bold text-red-400 transition-colors hover:bg-red-500/20"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-red-500/60 bg-red-500/10 px-4 py-2.5 text-sm font-semibold text-red-400 transition-colors hover:bg-red-500/20"
                 >
                   <Trash2 className="h-4 w-4" />
                   <span>Xóa truyện này</span>
                 </button>
               ) : (
-                <div className="flex gap-2">
+                <div className="flex gap-2.5">
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteStep(false)}
-                    className="flex-1 rounded-xl border px-4 py-2.5 text-sm font-semibold"
+                    className="flex-1 rounded-full border px-4 py-2.5 text-sm font-semibold"
                     style={{ borderColor: "var(--reader-border, #2E313B)" }}
                   >
                     Hủy
@@ -1480,7 +1512,7 @@ function ManageNovelDialog({
                     type="button"
                     onClick={() => void handleDeleteThisNovel()}
                     disabled={deletingNovel}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-red-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
                   >
                     {deletingNovel ? (
                       <Loader2 className="h-4 w-4 animate-spin" />

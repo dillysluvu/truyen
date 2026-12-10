@@ -1,16 +1,22 @@
 {
-  "name": "Truyện Âm — Đọc & Nghe Truyện Chữ",
-  "short_name": "Truyện Âm",
-  "description": "Ứng dụng đọc và nghe truyện chữ hiện đại chuẩn PWA, tối ưu bảo vệ mắt và phát nền cho iPhone & Desktop.",
+  "name": "Mặc Thanh — Thư Các Đọc & Nghe Truyện Chữ",
+  "short_name": "Mặc Thanh",
+  "description": "Thư các đọc và nghe truyện chữ tiếng Việt hiện đại chuẩn PWA, tối ưu bảo vệ mắt và phát nền cho iPhone & Desktop.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#16171A",
-  "theme_color": "#16171A",
+  "background_color": "#121418",
+  "theme_color": "#121418",
   "lang": "vi",
   "categories": ["books", "entertainment", "utilities"],
   "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
     {
       "src": "/icons/icon-192.png",
       "sizes": "192x192",

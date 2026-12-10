@@ -642,7 +642,7 @@ export async function exportBackup(): Promise<BackupPayload> {
   return {
     version: 1,
     exportedAt: Date.now(),
-    appName: "Truyện Âm",
+    appName: "Mặc Thanh",
     novels,
     chapters,
     progress,
@@ -654,8 +654,15 @@ export async function exportBackup(): Promise<BackupPayload> {
 export async function importBackup(
   payload: BackupPayload
 ): Promise<{ novelsImported: number; chaptersImported: number }> {
-  if (!payload || payload.version !== 1 || !Array.isArray(payload.novels)) {
-    throw new Error("File sao lưu không hợp lệ hoặc sai định dạng Truyện Âm.");
+  if (
+    !payload ||
+    payload.version !== 1 ||
+    !Array.isArray(payload.novels) ||
+    (payload.appName &&
+      payload.appName !== "Mặc Thanh" &&
+      payload.appName !== "Truyện Âm")
+  ) {
+    throw new Error("File sao lưu không hợp lệ hoặc sai định dạng Mặc Thanh.");
   }
 
   await db.transaction(

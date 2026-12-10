@@ -1,15 +1,23 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   BookOpen,
   BookPlus,
+  Check,
   CheckCircle2,
+  ChevronRight,
   Circle,
   Download,
-  Headphones,
   Library,
   MoreHorizontal,
   Palette,
@@ -21,6 +29,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { BrandLogo } from "@/components/common/BrandLogo";
 import AddNovelModal from "@/components/library/AddNovelModal";
 import ManageNovelModal from "@/components/library/ManageNovelModal";
 import { SEED_NOVELS } from "@/data/seedNovels";
@@ -46,6 +55,20 @@ import {
 
 const THEME_LIST = Object.values(READER_THEMES);
 
+function calcProgressPercent(progress: ReadingProgress, novel: Novel): number {
+  return Math.min(
+    100,
+    Math.max(
+      5,
+      Math.round(
+        ((progress.chapterIndex - 1 + progress.scrollPercent / 100) /
+          Math.max(1, novel.chapterCount)) *
+          100
+      )
+    )
+  );
+}
+
 export default function LibraryClient() {
   const [novels, setNovels] = useState<Novel[]>([]);
   const [recentItems, setRecentItems] = useState<
@@ -58,6 +81,7 @@ export default function LibraryClient() {
   const [showThemeMenu, setShowThemeMenu] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Add & Manage modals
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -149,6 +173,28 @@ export default function LibraryClient() {
     };
   }, []);
 
+  // Close theme dropdown on outside click or Escape
+  useEffect(() => {
+    if (!showThemeMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        themeMenuRef.current &&
+        !themeMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowThemeMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowThemeMenu(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [showThemeMenu]);
+
   const allGenres = useMemo(() => {
     const genreSet = new Set<string>();
     for (const novel of novels) {
@@ -206,7 +252,7 @@ export default function LibraryClient() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `truyen-am-backup-${dateStr}.json`;
+      a.download = `mac-thanh-backup-${dateStr}.json`;
       a.click();
       URL.revokeObjectURL(url);
       showToast("Đã xuất file sao lưu dữ liệu thành công.");
@@ -293,6 +339,9 @@ export default function LibraryClient() {
     return map;
   }, [recentItems]);
 
+  const featuredRecent = recentItems[0] ?? null;
+  const secondaryRecents = recentItems.slice(1, 4);
+
   return (
     <div
       className="min-h-[100dvh] w-full overflow-x-hidden"
@@ -310,7 +359,7 @@ export default function LibraryClient() {
         onChange={handleRestoreBackup}
       />
 
-      {/* Sticky Top Header (Crisp opaque surface — zero backdrop-blur scroll stall) */}
+      {/* Sticky Top Header (Crisp opaque surface — zero backdrop-blur) */}
       <header
         className="sticky top-0 z-30 border-b"
         style={{
@@ -319,83 +368,49 @@ export default function LibraryClient() {
           paddingTop: "env(safe-area-inset-top)",
         }}
       >
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-4 py-3.5 sm:gap-3 sm:px-8">
-          <Link href="/" className="flex min-w-0 items-center gap-2.5">
-            <div
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl shadow-sm"
-              style={{
-                backgroundColor: "var(--reader-accent, #D99B52)",
-                color: "#FFFFFF",
-              }}
-            >
-              <Headphones className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="truncate text-lg font-bold leading-tight tracking-tight">
-                Truyện Âm
-              </h1>
-              <p
-                className="truncate text-xs leading-none"
-                style={{ color: "var(--reader-muted, #848B98)" }}
-              >
-                Đọc & Nghe Offline
-              </p>
-            </div>
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-8 sm:py-3.5">
+          <Link href="/" className="min-w-0 shrink">
+            <BrandLogo subtitle="Thư các đọc & nghe" />
           </Link>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {/* Quick Add Novel CTA */}
+            {/* Primary Add Novel CTA */}
             <button
               type="button"
               onClick={() => openAddModal("new")}
-              className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-white shadow-sm transition-transform active:scale-95"
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-transform hover:opacity-95 active:scale-95 sm:px-4"
               style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
             >
               <BookPlus className="h-4 w-4" />
               <span>Thêm truyện</span>
             </button>
 
-            {/* Quick Backup / Restore */}
-            <button
-              type="button"
-              onClick={handleExportBackup}
-              title="Xuất sao lưu JSON"
-              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 md:inline-flex"
-              style={{
-                backgroundColor: "var(--reader-surface, #1F2127)",
-                borderColor: "var(--reader-border, #2E313B)",
-              }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Sao lưu</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => restoreInputRef.current?.click()}
-              title="Khôi phục từ file JSON"
-              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 md:inline-flex"
-              style={{
-                backgroundColor: "var(--reader-surface, #1F2127)",
-                borderColor: "var(--reader-border, #2E313B)",
-              }}
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Khôi phục</span>
-            </button>
-
-            {/* Theme Switcher */}
-            <div className="relative">
+            {/* Theme Selector */}
+            <div ref={themeMenuRef} className="relative">
               <button
                 type="button"
                 onClick={() => setShowThemeMenu((v) => !v)}
                 aria-label="Đổi màu nền bảo vệ mắt"
-                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium transition-opacity hover:opacity-85 sm:px-3"
+                aria-expanded={showThemeMenu}
+                className="inline-flex items-center gap-2 rounded-full border px-2.5 py-2 text-xs font-medium transition-opacity hover:opacity-85 sm:px-3"
                 style={{
                   backgroundColor: "var(--reader-surface, #1F2127)",
-                  borderColor: "var(--reader-border, #2E313B)",
+                  borderColor: showThemeMenu
+                    ? "var(--reader-accent, #D99B52)"
+                    : "var(--reader-border, #2E313B)",
                 }}
               >
-                <Palette className="h-4 w-4" />
+                {settings ? (
+                  <span
+                    className="h-3.5 w-3.5 shrink-0 rounded-full border"
+                    style={{
+                      backgroundColor: READER_THEMES[settings.theme].bg,
+                      borderColor: READER_THEMES[settings.theme].accent,
+                    }}
+                  />
+                ) : (
+                  <Palette className="h-4 w-4" />
+                )}
                 <span className="hidden lg:inline">
                   {settings ? READER_THEMES[settings.theme].label : "Giao diện"}
                 </span>
@@ -403,20 +418,22 @@ export default function LibraryClient() {
 
               {showThemeMenu && (
                 <div
-                  className="absolute right-0 mt-2 w-60 rounded-2xl border p-2 shadow-xl"
+                  className="absolute right-0 mt-2 w-72 rounded-2xl border p-2.5 shadow-2xl"
                   style={{
-                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                     borderColor: "var(--reader-border, #2E313B)",
                   }}
                 >
-                  <div className="mb-1.5 flex items-center justify-between px-2 py-1">
-                    <span className="text-xs font-semibold uppercase tracking-wider opacity-75">
-                      5 Bảng màu dịu mắt
+                  <div className="mb-2 flex items-center justify-between px-2 py-0.5">
+                    <span className="font-reader-literata text-xs font-semibold">
+                      5 bảng màu dịu mắt
                     </span>
                     <button
                       type="button"
                       onClick={() => setShowThemeMenu(false)}
-                      className="rounded p-0.5 opacity-70 hover:opacity-100"
+                      aria-label="Đóng bảng màu"
+                      className="rounded-lg p-1 opacity-65 transition-opacity hover:opacity-100"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -429,29 +446,56 @@ export default function LibraryClient() {
                           key={t.id}
                           type="button"
                           onClick={() => void handleThemeChange(t.id)}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors"
+                          className="flex w-full items-center gap-3 rounded-xl border px-2.5 py-2 text-left transition-colors"
                           style={{
                             backgroundColor: active
-                              ? "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)"
+                              ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))"
+                              : "transparent",
+                            borderColor: active
+                              ? "var(--reader-accent, #D99B52)"
                               : "transparent",
                           }}
                         >
+                          {/* Miniature editorial page swatch preview */}
                           <span
-                            className="h-5 w-5 shrink-0 rounded-full border"
+                            className="flex h-9 w-11 shrink-0 flex-col justify-between overflow-hidden rounded-lg border p-1.5 shadow-xs"
                             style={{
                               backgroundColor: t.bg,
-                              borderColor: t.accent,
+                              borderColor: t.border,
                             }}
-                          />
+                          >
+                            <span
+                              className="block h-[2px] w-5 rounded-full"
+                              style={{ backgroundColor: t.accent }}
+                            />
+                            <span className="space-y-1">
+                              <span
+                                className="block h-[2px] w-full rounded-full opacity-75"
+                                style={{ backgroundColor: t.text }}
+                              />
+                              <span
+                                className="block h-[2px] w-3/4 rounded-full opacity-45"
+                                style={{ backgroundColor: t.muted }}
+                              />
+                            </span>
+                          </span>
                           <div className="min-w-0 flex-1">
-                            <div className="font-semibold">{t.label}</div>
+                            <div className="truncate text-xs font-semibold">
+                              {t.label}
+                            </div>
                             <div
                               className="truncate text-[11px]"
                               style={{ color: "var(--reader-muted, #848B98)" }}
                             >
-                              {t.isDark ? "Nền tối" : "Nền sáng"}
+                              {t.isDark ? "Nền tối dịu" : "Nền sáng dịu"}
                             </div>
                           </div>
+                          {active && (
+                            <Check
+                              className="h-4 w-4 shrink-0"
+                              style={{ color: "var(--reader-accent, #D99B52)" }}
+                            />
+                          )}
                         </button>
                       );
                     })}
@@ -460,20 +504,48 @@ export default function LibraryClient() {
               )}
             </div>
 
+            {/* Desktop Backup / Restore */}
+            <button
+              type="button"
+              onClick={handleExportBackup}
+              title="Xuất sao lưu JSON"
+              className="hidden items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 md:inline-flex"
+              style={{
+                backgroundColor: "var(--reader-surface, #1F2127)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Sao lưu</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => restoreInputRef.current?.click()}
+              title="Khôi phục từ file JSON"
+              className="hidden items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 md:inline-flex"
+              style={{
+                backgroundColor: "var(--reader-surface, #1F2127)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Khôi phục</span>
+            </button>
+
             {/* Studio Link */}
             <Link
               href="/studio"
-              className="hidden items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-85 sm:inline-flex"
+              className="hidden items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition-opacity hover:opacity-85 sm:inline-flex"
               style={{
                 backgroundColor: "var(--reader-surface, #1F2127)",
                 borderColor: "var(--reader-border, #2E313B)",
               }}
             >
               <Sparkles
-                className="h-4 w-4"
+                className="h-3.5 w-3.5"
                 style={{ color: "var(--reader-accent, #D99B52)" }}
               />
-              <span>AI Studio</span>
+              <span>Studio</span>
             </Link>
           </div>
         </div>
@@ -481,112 +553,243 @@ export default function LibraryClient() {
 
       {/* Main Content */}
       <main
-        className="mx-auto max-w-[1440px] px-4 py-6 sm:px-8"
+        className="mx-auto max-w-[1440px] px-4 py-6 sm:px-8 sm:py-8"
         style={{
           paddingBottom: selectMode
             ? "calc(9.5rem + env(safe-area-inset-bottom))"
-            : "calc(5.5rem + env(safe-area-inset-bottom))",
+            : "calc(5.75rem + env(safe-area-inset-bottom))",
         }}
       >
-        {/* Continue Reading Section */}
-        {recentItems.length > 0 && !selectMode && (
-          <section className="mb-8">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-base font-bold sm:text-lg">
+        {/* Continue Reading Spotlight */}
+        {featuredRecent && !selectMode && (
+          <section className="mb-10">
+            <div className="mb-4 flex items-baseline justify-between gap-2">
+              <div className="flex items-center gap-2.5">
                 <BookOpen
-                  className="h-5 w-5"
+                  className="h-4 w-4 shrink-0"
                   style={{ color: "var(--reader-accent, #D99B52)" }}
                 />
-                <span>Đọc tiếp gần đây</span>
-              </h2>
+                <h2 className="font-reader-literata text-lg font-semibold tracking-[-0.01em] sm:text-xl">
+                  Đọc tiếp gần đây
+                </h2>
+              </div>
+              <span
+                className="text-xs tabular-nums"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                {recentItems.length} cuốn đang mở
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {recentItems.map(({ progress, novel }) => {
-                const percent = Math.min(
-                  100,
-                  Math.max(
-                    5,
-                    Math.round(
-                      ((progress.chapterIndex -
-                        1 +
-                        progress.scrollPercent / 100) /
-                        Math.max(1, novel.chapterCount)) *
-                        100
-                    )
-                  )
-                );
-
+            <div
+              className={
+                secondaryRecents.length > 0
+                  ? "grid grid-cols-1 gap-4 lg:grid-cols-12"
+                  : "grid grid-cols-1"
+              }
+            >
+              {/* #1 Editorial Spotlight Card */}
+              {(() => {
+                const { progress, novel } = featuredRecent;
+                const percent = calcProgressPercent(progress, novel);
                 return (
                   <Link
-                    key={novel.id}
                     href={`/read/${novel.id}/${progress.chapterIndex}`}
-                    className="group flex items-center gap-3 rounded-2xl border p-3 transition-transform duration-150 hover:-translate-y-0.5"
+                    className={`group relative flex items-center gap-4 overflow-hidden rounded-2xl border p-4 transition-colors sm:gap-6 sm:p-6 ${
+                      secondaryRecents.length > 0 ? "lg:col-span-7" : "max-w-3xl"
+                    }`}
                     style={{
                       backgroundColor: "var(--reader-surface, #1F2127)",
                       borderColor: "var(--reader-border, #2E313B)",
+                      backgroundImage:
+                        "radial-gradient(circle at 14% 50%, var(--reader-accent-soft, rgba(217,155,82,0.13)), transparent 60%)",
                     }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={novel.coverUrl}
-                      alt={novel.title}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-20 w-14 shrink-0 rounded-lg object-cover shadow-sm"
+                    {/* Subtle editorial left accent rule */}
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-y-4 left-0 w-[3px] rounded-r-full opacity-80"
+                      style={{
+                        backgroundColor: "var(--reader-accent, #D99B52)",
+                      }}
                     />
-                    <div className="min-w-0 flex-1">
-                      <h3 className="truncate text-sm font-bold">
-                        {novel.title}
-                      </h3>
-                      <p
-                        className="mt-0.5 truncate text-xs"
-                        style={{ color: "var(--reader-muted, #848B98)" }}
-                      >
-                        Chương {progress.chapterIndex} / {novel.chapterCount}
-                      </p>
 
-                      {/* Progress Bar (GPU-only scaleX transform) */}
-                      <div
-                        className="mt-2 h-1.5 w-full overflow-hidden rounded-full"
-                        style={{
-                          backgroundColor: "var(--reader-border, #2E313B)",
-                        }}
-                      >
+                    {/* Tall 2:3 Hardcover Book Frame */}
+                    <div className="book-cover-frame relative aspect-[2/3] w-24 shrink-0 overflow-hidden rounded-r-xl rounded-l-[4px] shadow-lg transition-transform duration-200 group-hover:-translate-y-0.5 sm:w-28 md:w-32">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={novel.coverUrl}
+                        alt={novel.title}
+                        loading="eager"
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+
+                    {/* Editorial Copy & Progress */}
+                    <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
+                      <div>
                         <div
-                          className="gpu-progress-fill h-full w-full rounded-full"
-                          style={{
-                            transform: `scaleX(${percent / 100})`,
-                            backgroundColor: "var(--reader-accent, #D99B52)",
-                          }}
-                        />
+                          className="inline-flex items-center gap-1.5 text-xs font-medium"
+                          style={{ color: "var(--reader-accent, #D99B52)" }}
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{
+                              backgroundColor: "var(--reader-accent, #D99B52)",
+                            }}
+                          />
+                          <span>Đọc gần nhất</span>
+                        </div>
+
+                        <h3 className="font-reader-literata mt-1.5 line-clamp-2 text-lg font-semibold leading-snug tracking-[-0.01em] sm:text-2xl">
+                          {novel.title}
+                        </h3>
+
+                        <p
+                          className="mt-1 truncate text-xs sm:text-sm"
+                          style={{ color: "var(--reader-muted, #848B98)" }}
+                        >
+                          {novel.author}
+                        </p>
                       </div>
 
-                      <div
-                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold"
-                        style={{ color: "var(--reader-accent, #D99B52)" }}
-                      >
-                        <Play className="h-3 w-3 fill-current" />
-                        <span>Đọc tiếp</span>
+                      <div className="mt-4 space-y-2.5 sm:mt-5">
+                        <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                          <span
+                            className="truncate font-medium"
+                            style={{ color: "var(--reader-muted, #848B98)" }}
+                          >
+                            Chương {progress.chapterIndex} / {novel.chapterCount}
+                          </span>
+                          <span
+                            className="shrink-0 font-semibold"
+                            style={{ color: "var(--reader-accent, #D99B52)" }}
+                          >
+                            {percent}%
+                          </span>
+                        </div>
+
+                        {/* Sleek Hairline Progress Bar (GPU-only scaleX) */}
+                        <div
+                          className="h-1 w-full overflow-hidden rounded-full"
+                          style={{
+                            backgroundColor: "var(--reader-border, #2E313B)",
+                          }}
+                        >
+                          <div
+                            className="gpu-progress-fill h-full w-full rounded-full"
+                            style={{
+                              transform: `scaleX(${percent / 100})`,
+                              backgroundColor: "var(--reader-accent, #D99B52)",
+                            }}
+                          />
+                        </div>
+
+                        <div className="pt-1.5">
+                          <span
+                            className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white shadow-xs transition-transform group-hover:translate-x-0.5 sm:text-sm"
+                            style={{
+                              backgroundColor: "var(--reader-accent, #D99B52)",
+                            }}
+                          >
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                            <span>Đọc tiếp</span>
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </Link>
                 );
-              })}
+              })()}
+
+              {/* Secondary Recent Books Side Shelf (up to 3) */}
+              {secondaryRecents.length > 0 && (
+                <div
+                  className="flex flex-col divide-y overflow-hidden rounded-2xl border lg:col-span-5"
+                  style={{
+                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                  }}
+                >
+                  {secondaryRecents.map(({ progress, novel }) => {
+                    const percent = calcProgressPercent(progress, novel);
+                    return (
+                      <Link
+                        key={novel.id}
+                        href={`/read/${novel.id}/${progress.chapterIndex}`}
+                        className="group flex flex-1 items-center gap-3.5 px-4 py-3 transition-colors hover:bg-black/5"
+                        style={{
+                          borderColor: "var(--reader-border, #2E313B)",
+                        }}
+                      >
+                        <div className="book-cover-frame relative aspect-[2/3] w-11 shrink-0 overflow-hidden rounded-r-md rounded-l-[2px] shadow-sm transition-transform duration-150 group-hover:-translate-y-0.5 sm:w-12">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={novel.coverUrl}
+                            alt={novel.title}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <h3 className="font-reader-literata truncate text-sm font-semibold leading-snug">
+                            {novel.title}
+                          </h3>
+                          <div
+                            className="mt-0.5 flex items-center justify-between gap-2 text-xs tabular-nums"
+                            style={{ color: "var(--reader-muted, #848B98)" }}
+                          >
+                            <span className="truncate">
+                              Chương {progress.chapterIndex} / {novel.chapterCount}
+                            </span>
+                            <span className="shrink-0">{percent}%</span>
+                          </div>
+                          <div
+                            className="mt-2 h-[3px] w-full overflow-hidden rounded-full"
+                            style={{
+                              backgroundColor: "var(--reader-border, #2E313B)",
+                            }}
+                          >
+                            <div
+                              className="gpu-progress-fill h-full w-full rounded-full"
+                              style={{
+                                transform: `scaleX(${percent / 100})`,
+                                backgroundColor: "var(--reader-accent, #D99B52)",
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        <ChevronRight
+                          className="h-4 w-4 shrink-0 opacity-45 transition-transform group-hover:translate-x-0.5 group-hover:opacity-90"
+                          style={{ color: "var(--reader-muted, #848B98)" }}
+                        />
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </section>
         )}
 
-        {/* Search, Actions & Genre Filter Bar */}
-        <section className="mb-6 space-y-3">
+        {/* Search, Utility Actions & Genre Filter Bar */}
+        <section className="mb-7 space-y-3.5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="flex items-center gap-2 text-base font-bold sm:text-lg">
-                <Library
-                  className="h-5 w-5"
-                  style={{ color: "var(--reader-accent, #D99B52)" }}
-                />
-                <span>Tủ truyện ({filteredNovels.length})</span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="flex items-baseline gap-2">
+                <span className="font-reader-literata text-xl font-semibold tracking-[-0.01em] sm:text-2xl">
+                  Tủ truyện
+                </span>
+                <span
+                  className="text-sm font-normal tabular-nums"
+                  style={{ color: "var(--reader-muted, #848B98)" }}
+                >
+                  ({filteredNovels.length})
+                </span>
               </h2>
 
               {novels.length > 0 && (
@@ -599,7 +802,7 @@ export default function LibraryClient() {
                       setSelectMode(true);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
                   style={{
                     backgroundColor: selectMode
                       ? "color-mix(in srgb, #EF4444 16%, transparent)"
@@ -619,7 +822,7 @@ export default function LibraryClient() {
                 <button
                   type="button"
                   onClick={() => void handleRestoreSeeds()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-opacity hover:opacity-85"
+                  className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-85"
                   style={{
                     backgroundColor: "var(--reader-surface, #1F2127)",
                     borderColor: "var(--reader-border, #2E313B)",
@@ -634,7 +837,7 @@ export default function LibraryClient() {
             {/* Search Input (>= 16px / text-base to prevent iOS Safari auto-zoom) */}
             <div className="relative w-full sm:max-w-sm">
               <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
+                className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               />
               <input
@@ -642,13 +845,23 @@ export default function LibraryClient() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Tìm tên truyện, tác giả..."
-                className="w-full rounded-xl border py-2.5 pl-9 pr-3 text-base outline-none transition-colors"
+                className="w-full rounded-full border py-2 pr-9 pl-10 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                 style={{
                   backgroundColor: "var(--reader-surface, #1F2127)",
                   borderColor: "var(--reader-border, #2E313B)",
                   color: "var(--reader-text, #C4C8D0)",
                 }}
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Xóa tìm kiếm"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-full p-1 opacity-65 hover:opacity-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -681,38 +894,55 @@ export default function LibraryClient() {
           )}
         </section>
 
-        {/* Novels Grid */}
+        {/* Tủ truyện Hardcover Gallery */}
         {loading ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-            {[1, 2, 3, 4].map((skeleton) => (
-              <div
-                key={skeleton}
-                className="aspect-[5/7] animate-pulse rounded-2xl border"
-                style={{
-                  backgroundColor: "var(--reader-surface, #1F2127)",
-                  borderColor: "var(--reader-border, #2E313B)",
-                }}
-              />
+          <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-8 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            {[1, 2, 3, 4, 5, 6].map((skeleton) => (
+              <div key={skeleton} className="space-y-2.5">
+                <div
+                  className="aspect-[2/3] animate-pulse rounded-r-xl rounded-l-[4px] border"
+                  style={{
+                    backgroundColor: "var(--reader-surface, #1F2127)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                  }}
+                />
+                <div
+                  className="h-4 w-4/5 animate-pulse rounded"
+                  style={{ backgroundColor: "var(--reader-surface, #1F2127)" }}
+                />
+                <div
+                  className="h-3 w-1/2 animate-pulse rounded"
+                  style={{ backgroundColor: "var(--reader-surface, #1F2127)" }}
+                />
+              </div>
             ))}
           </div>
         ) : filteredNovels.length === 0 ? (
           <div
-            className="rounded-2xl border p-8 text-center"
+            className="rounded-2xl border px-6 py-12 text-center"
             style={{
               backgroundColor: "var(--reader-surface, #1F2127)",
               borderColor: "var(--reader-border, #2E313B)",
             }}
           >
-            <p className="text-sm font-medium">
+            <p className="font-reader-literata text-base font-semibold sm:text-lg">
               {novels.length === 0
                 ? "Tủ truyện hiện đang trống."
                 : "Không tìm thấy bộ truyện nào phù hợp."}
             </p>
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+            <p
+              className="mt-1.5 text-xs sm:text-sm"
+              style={{ color: "var(--reader-muted, #848B98)" }}
+            >
+              {novels.length === 0
+                ? "Nhập tệp EPUB, TXT hoặc dán văn bản để bắt đầu kệ sách của riêng bạn."
+                : "Thử đổi từ khóa tìm kiếm hoặc chọn lại thể loại phía trên."}
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={() => openAddModal("new")}
-                className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
+                className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white"
                 style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
               >
                 <BookPlus className="h-4 w-4" />
@@ -722,17 +952,17 @@ export default function LibraryClient() {
                 <button
                   type="button"
                   onClick={() => void handleRestoreSeeds()}
-                  className="inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold"
+                  className="inline-flex items-center gap-2 rounded-full border px-5 py-2.5 text-sm font-semibold"
                   style={{ borderColor: "var(--reader-border, #2E313B)" }}
                 >
                   <RotateCcw className="h-4 w-4" />
-                  <span>Khôi phục 3 truyện mẫu</span>
+                  <span>Khôi phục {missingSeedCount} truyện mẫu</span>
                 </button>
               )}
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-9 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {filteredNovels.map((novel) => {
               const prog = progressMap.get(novel.id);
               const targetHref = prog
@@ -740,25 +970,33 @@ export default function LibraryClient() {
                 : `/read/${novel.id}`;
               const isSelected = selectedIds.has(novel.id);
 
-              const cardBody = (
+              const bookVisual = (
                 <>
-                  <div className="relative aspect-[5/7] w-full overflow-hidden">
+                  {/* Authentic Hardcover 2:3 Book Frame */}
+                  <div
+                    className="book-cover-frame relative aspect-[2/3] w-full overflow-hidden rounded-r-xl rounded-l-[4px] shadow-md transition-transform duration-200 group-hover:-translate-y-1"
+                    style={{
+                      boxShadow: isSelected
+                        ? "0 0 0 2.5px #EF4444"
+                        : undefined,
+                    }}
+                  >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={novel.coverUrl}
                       alt={novel.title}
                       loading="lazy"
                       decoding="async"
-                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                     />
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-2.5 pt-8">
-                      <div className="flex items-center justify-between gap-1 text-[11px] text-white/90">
-                        <span className="rounded-md bg-black/75 px-1.5 py-0.5">
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent px-2.5 pt-8 pb-2">
+                      <div className="flex items-center justify-between gap-1 text-[11px] text-white/95 tabular-nums">
+                        <span className="rounded bg-black/65 px-1.5 py-0.5 font-medium">
                           {novel.chapterCount} chương
                         </span>
                         {prog && (
                           <span
-                            className="rounded-md px-1.5 py-0.5 font-semibold text-white"
+                            className="rounded px-1.5 py-0.5 font-semibold text-white"
                             style={{
                               backgroundColor: "var(--reader-accent, #D99B52)",
                             }}
@@ -770,30 +1008,25 @@ export default function LibraryClient() {
                     </div>
                   </div>
 
-                  <div className="p-3">
-                    <h3 className="line-clamp-1 text-sm font-bold sm:text-base">
+                  {/* Editorial Typography Metadata (No boxy card wrapper) */}
+                  <div className="px-0.5 pt-2.5">
+                    <h3 className="font-reader-literata line-clamp-2 text-[15px] font-semibold leading-snug tracking-[-0.01em]">
                       {novel.title}
                     </h3>
                     <p
-                      className="mt-0.5 line-clamp-1 text-xs"
+                      className="mt-1 line-clamp-1 text-xs"
                       style={{ color: "var(--reader-muted, #848B98)" }}
                     >
                       {novel.author}
                     </p>
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {novel.genres.slice(0, 2).map((g) => (
-                        <span
-                          key={g}
-                          className="rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
-                          style={{
-                            borderColor: "var(--reader-border, #2E313B)",
-                            color: "var(--reader-muted, #848B98)",
-                          }}
-                        >
-                          {g}
-                        </span>
-                      ))}
-                    </div>
+                    {novel.genres.length > 0 && (
+                      <p
+                        className="mt-0.5 line-clamp-1 text-[11px] opacity-75"
+                        style={{ color: "var(--reader-muted, #848B98)" }}
+                      >
+                        {novel.genres.slice(0, 2).join(" · ")}
+                      </p>
+                    )}
                   </div>
                 </>
               );
@@ -801,16 +1034,7 @@ export default function LibraryClient() {
               return (
                 <article
                   key={novel.id}
-                  className="cv-novel-card group relative flex flex-col overflow-hidden rounded-2xl border transition-transform duration-150 hover:-translate-y-1"
-                  style={{
-                    backgroundColor: "var(--reader-surface, #1F2127)",
-                    borderColor: isSelected
-                      ? "#EF4444"
-                      : "var(--reader-border, #2E313B)",
-                    boxShadow: isSelected
-                      ? "0 0 0 2px rgba(239,68,68,0.45)"
-                      : undefined,
-                  }}
+                  className="cv-novel-card group relative flex flex-col"
                 >
                   {selectMode ? (
                     <button
@@ -818,27 +1042,27 @@ export default function LibraryClient() {
                       onClick={() => toggleSelectNovel(novel.id)}
                       className="block flex-1 text-left"
                     >
-                      {cardBody}
+                      {bookVisual}
                     </button>
                   ) : (
                     <Link href={targetHref} className="block flex-1">
-                      {cardBody}
+                      {bookVisual}
                     </Link>
                   )}
 
-                  {/* Top-Right Action: Selection indicator OR always-tappable Manage button */}
+                  {/* Top-Right Action on Cover: Select Circle or Manage Button */}
                   {selectMode ? (
                     <button
                       type="button"
                       onClick={() => toggleSelectNovel(novel.id)}
                       aria-label={`Chọn ${novel.title}`}
-                      className="absolute right-2 top-2 rounded-full bg-black/75 p-1.5"
+                      className="absolute top-2 right-2 rounded-full bg-black/75 p-1.5 transition-transform active:scale-95"
                       style={{ color: isSelected ? "#F87171" : "#FFFFFF" }}
                     >
                       {isSelected ? (
                         <CheckCircle2 className="h-5 w-5" />
                       ) : (
-                        <Circle className="h-5 w-5 opacity-80" />
+                        <Circle className="h-5 w-5 opacity-85" />
                       )}
                     </button>
                   ) : (
@@ -851,7 +1075,7 @@ export default function LibraryClient() {
                       }}
                       aria-label={`Quản lý ${novel.title}`}
                       title="Quản lý chương, sửa bìa hoặc xóa truyện"
-                      className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-xl bg-black/75 text-white/95 transition-transform hover:bg-black/90 active:scale-95"
+                      className="absolute top-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white/95 transition-all hover:bg-black/85 active:scale-95"
                     >
                       <MoreHorizontal className="h-4 w-4" />
                     </button>
@@ -868,7 +1092,8 @@ export default function LibraryClient() {
         <div
           className="fixed inset-x-0 bottom-0 z-40 border-t px-4 py-3"
           style={{
-            backgroundColor: "var(--reader-surface, #1F2127)",
+            backgroundColor:
+              "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
             borderColor: "var(--reader-border, #2E313B)",
             paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
           }}
@@ -884,7 +1109,7 @@ export default function LibraryClient() {
                     setSelectedIds(new Set(filteredNovels.map((n) => n.id)));
                   }
                 }}
-                className="rounded-xl border px-3 py-2 text-xs font-semibold"
+                className="rounded-full border px-3.5 py-2 text-xs font-semibold"
                 style={{ borderColor: "var(--reader-border, #2E313B)" }}
               >
                 {selectedIds.size === filteredNovels.length &&
@@ -892,7 +1117,7 @@ export default function LibraryClient() {
                   ? "Bỏ chọn hết"
                   : `Chọn hết (${filteredNovels.length})`}
               </button>
-              <span className="text-xs font-medium">
+              <span className="text-xs font-medium tabular-nums">
                 Đã chọn <strong>{selectedIds.size}</strong>
               </span>
             </div>
@@ -901,7 +1126,7 @@ export default function LibraryClient() {
               <button
                 type="button"
                 onClick={exitSelectMode}
-                className="rounded-xl border px-3 py-2 text-xs font-semibold"
+                className="rounded-full border px-3.5 py-2 text-xs font-semibold"
                 style={{ borderColor: "var(--reader-border, #2E313B)" }}
               >
                 Hủy
@@ -910,7 +1135,7 @@ export default function LibraryClient() {
                 type="button"
                 disabled={selectedIds.size === 0}
                 onClick={() => setBatchConfirmOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>Xóa ({selectedIds.size})</span>
@@ -920,7 +1145,7 @@ export default function LibraryClient() {
         </div>
       )}
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Mobile Bottom Navigation Bar (Opaque surface — zero backdrop-blur) */}
       {!selectMode && (
         <nav
           className="fixed inset-x-0 bottom-0 z-30 border-t sm:hidden"
@@ -954,7 +1179,7 @@ export default function LibraryClient() {
               style={{ color: "var(--reader-text, #C4C8D0)" }}
             >
               <Sparkles className="h-5 w-5" />
-              <span>AI Studio</span>
+              <span>Studio</span>
             </Link>
             <button
               type="button"
@@ -979,9 +1204,10 @@ export default function LibraryClient() {
           aria-label="Xác nhận xóa nhiều truyện"
         >
           <div
-            className="w-full max-w-md rounded-3xl border p-5 shadow-2xl"
+            className="w-full max-w-md rounded-3xl border p-6 shadow-2xl"
             style={{
-              backgroundColor: "var(--reader-surface, #1F2127)",
+              backgroundColor:
+                "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
               borderColor: "var(--reader-border, #2E313B)",
               color: "var(--reader-text, #C4C8D0)",
             }}
@@ -990,30 +1216,34 @@ export default function LibraryClient() {
             <div className="flex items-start gap-3">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
               <div>
-                <h3 className="text-base font-bold">
+                <h3 className="font-reader-literata text-lg font-semibold leading-snug">
                   Xóa {selectedNovelsList.length} bộ truyện đã chọn?
                 </h3>
                 <p
-                  className="mt-1 text-xs leading-relaxed"
+                  className="mt-1.5 text-xs leading-relaxed"
                   style={{ color: "var(--reader-muted, #848B98)" }}
                 >
-                  Toàn bộ chương, tiến độ đọc và dấu trang của các bộ truyện sau sẽ bị xóa khỏi thiết bị:
+                  Toàn bộ chương, tiến độ đọc và dấu trang của các bộ truyện sau
+                  sẽ bị xóa khỏi thiết bị:
                 </p>
               </div>
             </div>
 
             <ul
-              className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-xl border p-3 text-xs"
+              className="mt-4 max-h-40 space-y-1.5 overflow-y-auto rounded-2xl border p-3.5 text-xs"
               style={{
                 backgroundColor: "var(--reader-bg, #16171A)",
                 borderColor: "var(--reader-border, #2E313B)",
               }}
             >
               {selectedNovelsList.map((n) => (
-                <li key={n.id} className="flex items-center justify-between gap-2">
+                <li
+                  key={n.id}
+                  className="flex items-center justify-between gap-2"
+                >
                   <span className="truncate font-semibold">{n.title}</span>
                   <span
-                    className="shrink-0"
+                    className="shrink-0 tabular-nums"
                     style={{ color: "var(--reader-muted, #848B98)" }}
                   >
                     {n.chapterCount} chương
@@ -1022,11 +1252,11 @@ export default function LibraryClient() {
               ))}
             </ul>
 
-            <div className="mt-4 flex gap-2">
+            <div className="mt-5 flex gap-2.5">
               <button
                 type="button"
                 onClick={() => setBatchConfirmOpen(false)}
-                className="flex-1 rounded-xl border px-4 py-2.5 text-sm font-semibold"
+                className="flex-1 rounded-full border px-4 py-2.5 text-sm font-semibold"
                 style={{ borderColor: "var(--reader-border, #2E313B)" }}
               >
                 Hủy
@@ -1035,7 +1265,7 @@ export default function LibraryClient() {
                 type="button"
                 disabled={deletingBatch}
                 onClick={() => void handleConfirmBatchDelete()}
-                className="flex-1 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                className="flex-1 rounded-full bg-red-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
               >
                 {deletingBatch ? "Đang xóa..." : "Xác nhận xóa"}
               </button>
@@ -1059,7 +1289,7 @@ export default function LibraryClient() {
         }}
       />
 
-      {/* Manage Single Novel Modal (Edit Info / Manage & Delete Chapters / Delete Novel) */}
+      {/* Manage Single Novel Modal */}
       <ManageNovelModal
         novel={managingNovel}
         onClose={() => setManagingNovel(null)}
@@ -1073,9 +1303,10 @@ export default function LibraryClient() {
       {/* Toast Notification */}
       {toast && (
         <div
-          className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg sm:bottom-6"
+          className="fixed bottom-20 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-full border px-4 py-2.5 text-xs font-medium shadow-xl sm:bottom-6"
           style={{
-            backgroundColor: "var(--reader-surface, #1F2127)",
+            backgroundColor:
+              "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
             borderColor: "var(--reader-accent, #D99B52)",
             color: "var(--reader-text, #C4C8D0)",
           }}

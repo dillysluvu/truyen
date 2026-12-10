@@ -1,7 +1,8 @@
-const CACHE_NAME = "truyen-am-shell-v2";
+const CACHE_NAME = "mac-thanh-shell-v1";
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",
+  "/favicon.svg",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
@@ -62,6 +63,7 @@ self.addEventListener("fetch", (event) => {
   if (
     url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
+    url.pathname === "/favicon.svg" ||
     url.pathname === "/manifest.json"
   ) {
     event.respondWith(

@@ -250,7 +250,7 @@ async function synthesizeAzureSpeech(
           "Ocp-Apim-Subscription-Key": key,
           "Content-Type": "application/ssml+xml",
           "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
-          "User-Agent": "truyen-am-pwa",
+          "User-Agent": "mac-thanh-pwa",
         },
         body: ssml,
         signal: controller.signal,

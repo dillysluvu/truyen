@@ -43,31 +43,41 @@ const MUC_THAN_KY_COVER = encodeSvgDataUrl(`
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 560" width="400" height="560">
   <defs>
     <linearGradient id="mtk-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1B1429"/>
-      <stop offset="55%" stop-color="#311D3F"/>
-      <stop offset="100%" stop-color="#6B2D26"/>
+      <stop offset="0%" stop-color="#171222"/>
+      <stop offset="55%" stop-color="#2B1B36"/>
+      <stop offset="100%" stop-color="#572620"/>
     </linearGradient>
     <radialGradient id="mtk-moon" cx="50%" cy="34%" r="36%">
-      <stop offset="0%" stop-color="#FDE68A" stop-opacity="0.95"/>
-      <stop offset="55%" stop-color="#D97706" stop-opacity="0.4"/>
-      <stop offset="100%" stop-color="#1B1429" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#F6DC9D" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#CFA25F" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#171222" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="mtk-gold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FDE68A"/>
-      <stop offset="100%" stop-color="#C27803"/>
+      <stop offset="0%" stop-color="#F6DC9D"/>
+      <stop offset="100%" stop-color="#B07A2E"/>
+    </linearGradient>
+    <linearGradient id="mtk-spine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.38"/>
+      <stop offset="28%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="52%" stop-color="#000000" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
     </linearGradient>
   </defs>
   <rect width="400" height="560" fill="url(#mtk-bg)"/>
-  <circle cx="200" cy="185" r="145" fill="url(#mtk-moon)"/>
-  <circle cx="200" cy="185" r="68" fill="none" stroke="#F59E0B" stroke-width="1.5" stroke-opacity="0.55"/>
-  <circle cx="200" cy="185" r="88" fill="none" stroke="#FDE68A" stroke-width="1" stroke-dasharray="5 7" stroke-opacity="0.45"/>
-  <path d="M0 370 Q95 310 190 355 T400 330 L400 560 L0 560 Z" fill="#120D1D" opacity="0.88"/>
-  <path d="M0 415 Q130 370 245 410 T400 395 L400 560 L0 560 Z" fill="#0B0812"/>
-  <path d="M188 125 L200 95 L212 125 L204 265 L196 265 Z" fill="url(#mtk-gold)" opacity="0.85"/>
-  <rect x="22" y="22" width="356" height="516" rx="14" fill="none" stroke="#F59E0B" stroke-opacity="0.35" stroke-width="1.5"/>
-  <text x="200" y="68" text-anchor="middle" fill="#FDE68A" font-size="13" font-family="serif" letter-spacing="4" opacity="0.85">HUYỀN HUYỄN ĐÔNG PHƯƠNG</text>
-  <text x="200" y="458" text-anchor="middle" fill="#FEF3C7" font-size="38" font-weight="700" font-family="serif" letter-spacing="2">MỤC THẦN KÝ</text>
-  <text x="200" y="494" text-anchor="middle" fill="#F59E0B" font-size="16" font-family="serif" letter-spacing="1">Trạch Trư</text>
+  <circle cx="200" cy="188" r="145" fill="url(#mtk-moon)"/>
+  <circle cx="200" cy="188" r="68" fill="none" stroke="#CFA25F" stroke-width="1.4" stroke-opacity="0.55"/>
+  <circle cx="200" cy="188" r="88" fill="none" stroke="#F6DC9D" stroke-width="1" stroke-dasharray="5 7" stroke-opacity="0.4"/>
+  <path d="M0 370 Q95 312 190 356 T400 332 L400 560 L0 560 Z" fill="#120E1B" opacity="0.9"/>
+  <path d="M0 415 Q130 372 245 410 T400 396 L400 560 L0 560 Z" fill="#0B0810"/>
+  <path d="M189 128 L200 96 L211 128 L204 264 L196 264 Z" fill="url(#mtk-gold)" opacity="0.88"/>
+  <rect x="0" y="0" width="32" height="560" fill="url(#mtk-spine)"/>
+  <rect x="20" y="20" width="360" height="520" rx="12" fill="none" stroke="#CFA25F" stroke-opacity="0.4" stroke-width="1.3"/>
+  <rect x="28" y="28" width="344" height="504" rx="8" fill="none" stroke="#CFA25F" stroke-opacity="0.18" stroke-width="0.9"/>
+  <text x="200" y="66" text-anchor="middle" fill="#F6DC9D" font-size="11.5" font-family="Georgia, serif" letter-spacing="4" opacity="0.86">HUYỀN HUYỄN ĐÔNG PHƯƠNG</text>
+  <text x="200" y="452" text-anchor="middle" fill="#FBF5E6" font-size="37" font-weight="700" font-family="Georgia, serif" letter-spacing="2">MỤC THẦN KÝ</text>
+  <line x1="168" y1="470" x2="232" y2="470" stroke="#CFA25F" stroke-opacity="0.48" stroke-width="1"/>
+  <text x="200" y="494" text-anchor="middle" fill="#CFA25F" font-size="15.5" font-family="Georgia, serif" letter-spacing="1.2">Trạch Trư</text>
+  <text x="200" y="522" text-anchor="middle" fill="#CFA25F" font-size="9" font-family="Georgia, serif" letter-spacing="3.5" opacity="0.58">MẶC THANH</text>
 </svg>
 `);
 
@@ -75,32 +85,42 @@ const KIEM_LAI_COVER = encodeSvgDataUrl(`
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 560" width="400" height="560">
   <defs>
     <linearGradient id="kl-bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0F2027"/>
-      <stop offset="50%" stop-color="#203A43"/>
-      <stop offset="100%" stop-color="#2C5364"/>
+      <stop offset="0%" stop-color="#0D1C22"/>
+      <stop offset="50%" stop-color="#1B343D"/>
+      <stop offset="100%" stop-color="#244755"/>
     </linearGradient>
     <linearGradient id="kl-mist" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.05"/>
-      <stop offset="50%" stop-color="#CBD5E1" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#E2E8F0" stop-opacity="0.05"/>
+      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.04"/>
+      <stop offset="50%" stop-color="#CBD5E1" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#E2E8F0" stop-opacity="0.04"/>
     </linearGradient>
     <linearGradient id="kl-blade" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#F8FAFC"/>
       <stop offset="100%" stop-color="#94A3B8"/>
     </linearGradient>
+    <linearGradient id="kl-spine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.38"/>
+      <stop offset="28%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="52%" stop-color="#000000" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
   </defs>
   <rect width="400" height="560" fill="url(#kl-bg)"/>
-  <circle cx="290" cy="140" r="52" fill="#E2E8F0" opacity="0.18"/>
-  <path d="M0 320 Q120 260 220 305 T400 280 L400 560 L0 560 Z" fill="#10252E" opacity="0.8"/>
-  <path d="M0 380 Q150 340 260 375 T400 360 L400 560 L0 560 Z" fill="#0A171D"/>
-  <rect x="0" y="295" width="400" height="42" fill="url(#kl-mist)"/>
-  <path d="M200 92 L207 115 L205 315 L195 315 L193 115 Z" fill="url(#kl-blade)"/>
-  <rect x="176" y="315" width="48" height="7" rx="3" fill="#D97706"/>
-  <rect x="196" y="322" width="8" height="34" rx="2" fill="#78350F"/>
-  <rect x="22" y="22" width="356" height="516" rx="14" fill="none" stroke="#94A3B8" stroke-opacity="0.35" stroke-width="1.5"/>
-  <text x="200" y="68" text-anchor="middle" fill="#CBD5E1" font-size="13" font-family="serif" letter-spacing="4" opacity="0.85">TIÊN HIỆP · KIẾM ĐẠO</text>
-  <text x="200" y="458" text-anchor="middle" fill="#F8FAFC" font-size="40" font-weight="700" font-family="serif" letter-spacing="4">KIẾM LAI</text>
-  <text x="200" y="494" text-anchor="middle" fill="#94A3B8" font-size="16" font-family="serif" letter-spacing="1">Phong Hỏa Hí Chư Hầu</text>
+  <circle cx="288" cy="142" r="50" fill="#E2E8F0" opacity="0.16"/>
+  <path d="M0 322 Q120 264 220 308 T400 282 L400 560 L0 560 Z" fill="#0F232C" opacity="0.84"/>
+  <path d="M0 382 Q150 342 260 376 T400 362 L400 560 L0 560 Z" fill="#09151B"/>
+  <rect x="0" y="296" width="400" height="40" fill="url(#kl-mist)"/>
+  <path d="M200 94 L207 117 L205 314 L195 314 L193 117 Z" fill="url(#kl-blade)"/>
+  <rect x="176" y="314" width="48" height="7" rx="3" fill="#CFA25F"/>
+  <rect x="196" y="321" width="8" height="34" rx="2" fill="#785020"/>
+  <rect x="0" y="0" width="32" height="560" fill="url(#kl-spine)"/>
+  <rect x="20" y="20" width="360" height="520" rx="12" fill="none" stroke="#9BB0C1" stroke-opacity="0.38" stroke-width="1.3"/>
+  <rect x="28" y="28" width="344" height="504" rx="8" fill="none" stroke="#9BB0C1" stroke-opacity="0.18" stroke-width="0.9"/>
+  <text x="200" y="66" text-anchor="middle" fill="#CBD5E1" font-size="11.5" font-family="Georgia, serif" letter-spacing="4" opacity="0.86">TIÊN HIỆP · KIẾM ĐẠO</text>
+  <text x="200" y="452" text-anchor="middle" fill="#F4F7FA" font-size="40" font-weight="700" font-family="Georgia, serif" letter-spacing="4">KIẾM LAI</text>
+  <line x1="168" y1="470" x2="232" y2="470" stroke="#9BB0C1" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="200" y="494" text-anchor="middle" fill="#B6C6D4" font-size="15.5" font-family="Georgia, serif" letter-spacing="1">Phong Hỏa Hí Chư Hầu</text>
+  <text x="200" y="522" text-anchor="middle" fill="#9BB0C1" font-size="9" font-family="Georgia, serif" letter-spacing="3.5" opacity="0.58">MẶC THANH</text>
 </svg>
 `);
 
@@ -108,26 +128,36 @@ const DAO_QUY_DI_TIEN_COVER = encodeSvgDataUrl(`
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 560" width="400" height="560">
   <defs>
     <linearGradient id="dq-bg" x1="0" y1="0" x2="0.8" y2="1">
-      <stop offset="0%" stop-color="#14090B"/>
-      <stop offset="55%" stop-color="#2B0D12"/>
-      <stop offset="100%" stop-color="#0D0B0E"/>
+      <stop offset="0%" stop-color="#13080A"/>
+      <stop offset="55%" stop-color="#270C11"/>
+      <stop offset="100%" stop-color="#0B090C"/>
     </linearGradient>
     <radialGradient id="dq-eye" cx="50%" cy="38%" r="34%">
-      <stop offset="0%" stop-color="#EF4444" stop-opacity="0.65"/>
-      <stop offset="60%" stop-color="#7F1D1D" stop-opacity="0.25"/>
-      <stop offset="100%" stop-color="#14090B" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#DC2626" stop-opacity="0.62"/>
+      <stop offset="60%" stop-color="#7F1D1D" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#13080A" stop-opacity="0"/>
     </radialGradient>
+    <linearGradient id="dq-spine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.42"/>
+      <stop offset="28%" stop-color="#FFFFFF" stop-opacity="0.1"/>
+      <stop offset="52%" stop-color="#000000" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
   </defs>
   <rect width="400" height="560" fill="url(#dq-bg)"/>
   <circle cx="200" cy="205" r="145" fill="url(#dq-eye)"/>
-  <path d="M120 205 Q200 140 280 205 Q200 270 120 205 Z" fill="none" stroke="#FCA5A5" stroke-width="2" stroke-opacity="0.65"/>
-  <circle cx="200" cy="205" r="24" fill="#991B1B" stroke="#FCA5A5" stroke-width="1.5"/>
+  <path d="M122 205 Q200 142 278 205 Q200 268 122 205 Z" fill="none" stroke="#FCA5A5" stroke-width="1.8" stroke-opacity="0.64"/>
+  <circle cx="200" cy="205" r="24" fill="#991B1B" stroke="#FCA5A5" stroke-width="1.4"/>
   <circle cx="200" cy="205" r="9" fill="#090506"/>
-  <path d="M200 72 L200 125 M200 285 L200 342 M95 205 L110 205 M290 205 L305 205" stroke="#DC2626" stroke-width="1.5" stroke-opacity="0.5"/>
-  <rect x="22" y="22" width="356" height="516" rx="14" fill="none" stroke="#B91C1C" stroke-opacity="0.4" stroke-width="1.5"/>
-  <text x="200" y="68" text-anchor="middle" fill="#FCA5A5" font-size="13" font-family="serif" letter-spacing="4" opacity="0.85">KỲ ẢO · HUYỀN NGHI</text>
-  <text x="200" y="454" text-anchor="middle" fill="#FEE2E2" font-size="32" font-weight="700" font-family="serif" letter-spacing="2">ĐẠO QUỶ DỊ TIÊN</text>
-  <text x="200" y="492" text-anchor="middle" fill="#F87171" font-size="16" font-family="serif" letter-spacing="1">Hồ Vĩ Bút</text>
+  <path d="M200 84 L200 128 M200 282 L200 338 M96 205 L112 205 M288 205 L304 205" stroke="#DC2626" stroke-width="1.4" stroke-opacity="0.5"/>
+  <rect x="0" y="0" width="32" height="560" fill="url(#dq-spine)"/>
+  <rect x="20" y="20" width="360" height="520" rx="12" fill="none" stroke="#B91C1C" stroke-opacity="0.44" stroke-width="1.3"/>
+  <rect x="28" y="28" width="344" height="504" rx="8" fill="none" stroke="#B91C1C" stroke-opacity="0.2" stroke-width="0.9"/>
+  <text x="200" y="66" text-anchor="middle" fill="#FCA5A5" font-size="11.5" font-family="Georgia, serif" letter-spacing="4" opacity="0.86">KỲ ẢO · HUYỀN NGHI</text>
+  <text x="200" y="450" text-anchor="middle" fill="#FEE2E2" font-size="31" font-weight="700" font-family="Georgia, serif" letter-spacing="2">ĐẠO QUỶ DỊ TIÊN</text>
+  <line x1="168" y1="468" x2="232" y2="468" stroke="#F87171" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="200" y="492" text-anchor="middle" fill="#F87171" font-size="15.5" font-family="Georgia, serif" letter-spacing="1.2">Hồ Vĩ Bút</text>
+  <text x="200" y="522" text-anchor="middle" fill="#FCA5A5" font-size="9" font-family="Georgia, serif" letter-spacing="3.5" opacity="0.55">MẶC THANH</text>
 </svg>
 `);
 

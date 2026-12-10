@@ -10,51 +10,51 @@ export interface CoverPalette {
 export const COVER_PALETTES: CoverPalette[] = [
   {
     id: "amber-obsidian",
-    label: "Hổ phách trầm",
-    from: "#1E1B18",
-    via: "#3B281B",
-    to: "#12100E",
-    accent: "#D99B52",
+    label: "Mực đêm cổ đồng",
+    from: "#181A20",
+    via: "#2D241C",
+    to: "#0F1115",
+    accent: "#CFA25F",
   },
   {
     id: "jade-mist",
     label: "Ngọc bích tiên hiệp",
-    from: "#102420",
-    via: "#1B3F36",
-    to: "#0A1714",
+    from: "#0E201D",
+    via: "#193A32",
+    to: "#091412",
     accent: "#5EEAD4",
   },
   {
     id: "crimson-ink",
     label: "Chu sa kỳ ảo",
-    from: "#241115",
-    via: "#471C24",
-    to: "#14090B",
+    from: "#221014",
+    via: "#441A22",
+    to: "#12080A",
     accent: "#F87171",
   },
   {
     id: "indigo-star",
     label: "Tinh hà huyền huyễn",
-    from: "#13192F",
-    via: "#253057",
-    to: "#0B0F1E",
+    from: "#12182C",
+    via: "#222C50",
+    to: "#0A0E1B",
     accent: "#818CF8",
   },
   {
     id: "slate-sword",
     label: "Hàn thiết kiếm hiệp",
-    from: "#1E293B",
-    via: "#334155",
-    to: "#0F172A",
-    accent: "#F59E0B",
+    from: "#192231",
+    via: "#2B384C",
+    to: "#0D131F",
+    accent: "#D4A359",
   },
   {
     id: "parchment-gold",
     label: "Cổ thư vàng son",
-    from: "#3D2B1F",
-    via: "#63442A",
-    to: "#241811",
-    accent: "#FCD34D",
+    from: "#35251B",
+    via: "#593D26",
+    to: "#1E140E",
+    accent: "#E8C374",
   },
 ];
 
@@ -101,11 +101,11 @@ export function buildGeneratedCoverSvg(
   const lines = wrapTitleLines(title || "Truyện mới");
   const safeAuthor = escapeXml((author || "Chưa rõ").slice(0, 28));
 
-  const baseY = lines.length === 1 ? 430 : lines.length === 2 ? 404 : 382;
+  const baseY = lines.length === 1 ? 426 : lines.length === 2 ? 402 : 380;
   const titleMarkup = lines
     .map(
       (line, idx) =>
-        `<text x="200" y="${baseY + idx * 36}" text-anchor="middle" fill="#F8FAFC" font-size="28" font-weight="700" font-family="serif">${escapeXml(line)}</text>`
+        `<text x="200" y="${baseY + idx * 36}" text-anchor="middle" fill="#F4F1EA" font-size="28" font-weight="700" font-family="Georgia, serif" letter-spacing="0.6">${escapeXml(line)}</text>`
     )
     .join("");
 
@@ -117,20 +117,38 @@ export function buildGeneratedCoverSvg(
       <stop offset="55%" stop-color="${palette.via}"/>
       <stop offset="100%" stop-color="${palette.to}"/>
     </linearGradient>
-    <radialGradient id="glow" cx="50%" cy="35%" r="48%">
-      <stop offset="0%" stop-color="${palette.accent}" stop-opacity="0.28"/>
+    <radialGradient id="glow" cx="50%" cy="36%" r="48%">
+      <stop offset="0%" stop-color="${palette.accent}" stop-opacity="0.26"/>
       <stop offset="100%" stop-color="${palette.accent}" stop-opacity="0"/>
     </radialGradient>
+    <linearGradient id="spine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.38"/>
+      <stop offset="28%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+      <stop offset="52%" stop-color="#000000" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
   </defs>
   <rect width="400" height="560" fill="url(#bg)"/>
   <rect width="400" height="560" fill="url(#glow)"/>
-  <circle cx="200" cy="195" r="88" fill="none" stroke="${palette.accent}" stroke-opacity="0.45" stroke-width="2"/>
-  <circle cx="200" cy="195" r="64" fill="none" stroke="${palette.accent}" stroke-opacity="0.22" stroke-width="1.2"/>
-  <path d="M168 205 Q200 165 232 205 M176 220 Q200 188 224 220" fill="none" stroke="${palette.accent}" stroke-width="2.5" stroke-linecap="round"/>
-  <rect x="24" y="24" width="352" height="512" rx="14" fill="none" stroke="${palette.accent}" stroke-opacity="0.32" stroke-width="1.5"/>
-  <text x="200" y="72" text-anchor="middle" fill="${palette.accent}" fill-opacity="0.88" font-size="12" font-family="serif" letter-spacing="4">TRUYỆN ÂM</text>
+  <rect x="0" y="0" width="32" height="560" fill="url(#spine)"/>
+  <rect x="20" y="20" width="360" height="520" rx="12" fill="none" stroke="${palette.accent}" stroke-opacity="0.38" stroke-width="1.3"/>
+  <rect x="28" y="28" width="344" height="504" rx="8" fill="none" stroke="${palette.accent}" stroke-opacity="0.18" stroke-width="0.9"/>
+  <line x1="108" y1="62" x2="138" y2="62" stroke="${palette.accent}" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="200" y="66" text-anchor="middle" fill="${palette.accent}" fill-opacity="0.9" font-size="11" font-family="Georgia, serif" letter-spacing="4.5">MẶC THANH</text>
+  <line x1="262" y1="62" x2="292" y2="62" stroke="${palette.accent}" stroke-opacity="0.45" stroke-width="1"/>
+  <circle cx="200" cy="204" r="88" fill="none" stroke="${palette.accent}" stroke-opacity="0.38" stroke-width="1.5"/>
+  <circle cx="200" cy="204" r="72" fill="none" stroke="${palette.accent}" stroke-opacity="0.18" stroke-dasharray="4 6" stroke-width="1"/>
+  <circle cx="200" cy="156" r="4" fill="${palette.accent}" fill-opacity="0.92"/>
+  <path d="M174 178 A36 36 0 0 1 226 178" fill="none" stroke="${palette.accent}" stroke-opacity="0.52" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M182 187 A25 25 0 0 1 218 187" fill="none" stroke="${palette.accent}" stroke-opacity="0.78" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M190 196 A14 14 0 0 1 210 196" fill="none" stroke="${palette.accent}" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M200 212 C188 204 170 203 156 207 L156 235 C170 231 188 232 200 240 C212 232 230 231 244 235 L244 207 C230 203 212 204 200 212 Z" fill="${palette.accent}" fill-opacity="0.15" stroke="${palette.accent}" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M200 212 L200 240" fill="none" stroke="${palette.accent}" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M150 241 C167 238 185 240 200 246 C215 240 233 238 250 241" fill="none" stroke="${palette.accent}" stroke-opacity="0.68" stroke-width="1.8" stroke-linecap="round"/>
+  <line x1="156" y1="344" x2="244" y2="344" stroke="${palette.accent}" stroke-opacity="0.35" stroke-width="1"/>
   ${titleMarkup}
-  <text x="200" y="502" text-anchor="middle" fill="${palette.accent}" font-size="16" font-family="serif">${safeAuthor}</text>
+  <line x1="176" y1="478" x2="224" y2="478" stroke="${palette.accent}" stroke-opacity="0.4" stroke-width="1"/>
+  <text x="200" y="504" text-anchor="middle" fill="${palette.accent}" fill-opacity="0.92" font-size="15" font-family="Georgia, serif" letter-spacing="1">${safeAuthor}</text>
 </svg>`;
 
   return {
@@ -177,7 +195,7 @@ export async function processUploadedCoverImage(file: File): Promise<string> {
         const drawH = img.height * scale;
         const offsetX = (targetW - drawW) / 2;
         const offsetY = (targetH - drawH) / 2;
-        ctx.fillStyle = "#16171A";
+        ctx.fillStyle = "#121418";
         ctx.fillRect(0, 0, targetW, targetH);
         ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
         resolve(canvas.toDataURL("image/jpeg", 0.84));

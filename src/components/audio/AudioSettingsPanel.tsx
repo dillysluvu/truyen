@@ -181,39 +181,48 @@ export function AudioSettingsPanel() {
   return (
     <div className="space-y-5">
       {/* 1. Unified Vietnamese Voice List */}
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <label className="text-xs font-semibold uppercase tracking-wide opacity-80">
+          <label
+            className="text-xs font-semibold"
+            style={{ color: "var(--reader-muted)" }}
+          >
             Giọng đọc tiếng Việt
           </label>
-          <div className="flex gap-1">
+          <div
+            className="inline-flex items-center gap-0.5 rounded-xl border p-0.5"
+            style={{
+              backgroundColor: "var(--reader-bg, #121418)",
+              borderColor: "var(--reader-border, #2A2F3A)",
+            }}
+          >
             {(
               [
                 { id: "all", label: "Tất cả" },
                 { id: "female", label: "Nữ" },
                 { id: "male", label: "Nam" },
               ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setGenderFilter(tab.id)}
-                className="rounded-lg border px-2 py-0.5 text-[11px] font-semibold"
-                style={{
-                  backgroundColor:
-                    genderFilter === tab.id
-                      ? "var(--reader-accent, #D99B52)"
+            ).map((tab) => {
+              const active = genderFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setGenderFilter(tab.id)}
+                  className="rounded-lg px-2.5 py-1 text-[11px] font-semibold transition"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--reader-surface-elevated, var(--reader-surface, #222630))"
                       : "transparent",
-                  borderColor:
-                    genderFilter === tab.id
-                      ? "var(--reader-accent, #D99B52)"
-                      : "var(--reader-border, #2E313B)",
-                  color: genderFilter === tab.id ? "#FFFFFF" : "inherit",
-                }}
-              >
-                {tab.label}
-              </button>
-            ))}
+                    color: active
+                      ? "var(--reader-accent, #CFA25F)"
+                      : "var(--reader-muted, #8A909E)",
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -224,14 +233,17 @@ export function AudioSettingsPanel() {
               <div
                 key={voice.id}
                 data-voice-id={voice.id}
-                className="flex items-center justify-between gap-2 rounded-xl border p-2.5"
+                className="flex items-center justify-between gap-2 rounded-2xl border p-2.5 transition"
                 style={{
                   backgroundColor: selected
-                    ? "var(--reader-bg, #16171A)"
-                    : "transparent",
+                    ? "var(--reader-surface-elevated, var(--reader-bg, #121418))"
+                    : "var(--reader-bg, #121418)",
                   borderColor: selected
-                    ? "var(--reader-accent, #D99B52)"
-                    : "var(--reader-border, #2E313B)",
+                    ? "var(--reader-accent, #CFA25F)"
+                    : "var(--reader-border, #2A2F3A)",
+                  boxShadow: selected
+                    ? "0 0 0 1px color-mix(in srgb, var(--reader-accent, #CFA25F) 35%, transparent)"
+                    : "none",
                 }}
               >
                 <button
@@ -257,14 +269,23 @@ export function AudioSettingsPanel() {
                   className="min-w-0 flex-1 text-left"
                 >
                   <div className="flex items-center gap-1.5">
-                    <p className="truncate text-sm font-semibold">{voice.name}</p>
+                    <p
+                      className="truncate text-sm font-semibold"
+                      style={{
+                        color: selected
+                          ? "var(--reader-accent, #CFA25F)"
+                          : "var(--reader-text, #D4D7DF)",
+                      }}
+                    >
+                      {voice.name}
+                    </p>
                     {selected && isSwitchingVoice ? (
                       <span
-                        className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
                         style={{
                           backgroundColor:
-                            "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)",
-                          color: "var(--reader-accent, #D99B52)",
+                            "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))",
+                          color: "var(--reader-accent, #CFA25F)",
                         }}
                       >
                         <Loader2 className="h-2.5 w-2.5 animate-spin" />
@@ -277,7 +298,7 @@ export function AudioSettingsPanel() {
                             ? "Các máy chủ giọng chính tạm bận, đang dùng giọng dự phòng khẩn"
                             : "Giọng chính tạm bận/hết lượt, đang dùng giọng neural dự phòng cùng giới tính"
                         }
-                        className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400"
+                        className="shrink-0 rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400"
                       >
                         {serverFallback === "gtranslate-tts"
                           ? "Dự phòng khẩn"
@@ -286,11 +307,11 @@ export function AudioSettingsPanel() {
                     ) : (
                       voice.badge && (
                         <span
-                          className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                          className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
                           style={{
                             backgroundColor:
-                              "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)",
-                            color: "var(--reader-accent, #D99B52)",
+                              "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))",
+                            color: "var(--reader-accent, #CFA25F)",
                           }}
                         >
                           {voice.badge}
@@ -300,7 +321,7 @@ export function AudioSettingsPanel() {
                   </div>
                   <p
                     className="mt-0.5 truncate text-xs"
-                    style={{ color: "var(--reader-muted, #9CA3AF)" }}
+                    style={{ color: "var(--reader-muted, #8A909E)" }}
                   >
                     {voice.description}
                   </p>
@@ -311,10 +332,12 @@ export function AudioSettingsPanel() {
                   onClick={() => {
                     void handlePreview(voice.id);
                   }}
-                  className="shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium hover:opacity-85"
+                  className="shrink-0 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-85 active:scale-95"
                   style={{
-                    borderColor: "var(--reader-border, #2E313B)",
-                    color: "var(--reader-accent, #D99B52)",
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-surface, #222630))",
+                    borderColor: "var(--reader-border, #2A2F3A)",
+                    color: "var(--reader-accent, #CFA25F)",
                   }}
                 >
                   {previewingVoiceId === voice.id ? "Đang thử..." : "Nghe thử"}
@@ -326,11 +349,17 @@ export function AudioSettingsPanel() {
       </div>
 
       {/* 2. Storytelling Style Presets */}
-      <div className="space-y-2">
-        <label className="text-xs font-semibold uppercase tracking-wide opacity-80">
+      <div
+        className="space-y-2.5 border-t pt-5"
+        style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
+      >
+        <label
+          className="text-xs font-semibold"
+          style={{ color: "var(--reader-muted)" }}
+        >
           Phong cách kể chuyện
         </label>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-2 gap-2">
           {READING_STYLE_PRESETS.map((preset) => {
             const active = isEdgeSelected
               ? Math.abs(settings.rate - preset.rate) < 0.01 &&
@@ -347,20 +376,28 @@ export function AudioSettingsPanel() {
                     ...(pitchSupported ? { pitch: preset.pitch } : {}),
                   });
                 }}
-                className="rounded-xl border px-2.5 py-2 text-left text-xs font-semibold"
+                className="rounded-2xl border px-3 py-2.5 text-left text-xs font-semibold transition"
                 style={{
                   backgroundColor: active
-                    ? "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)"
-                    : "var(--reader-bg, #16171A)",
+                    ? "var(--reader-surface-elevated, var(--reader-bg, #121418))"
+                    : "var(--reader-bg, #121418)",
                   borderColor: active
-                    ? "var(--reader-accent, #D99B52)"
-                    : "var(--reader-border, #2E313B)",
+                    ? "var(--reader-accent, #CFA25F)"
+                    : "var(--reader-border, #2A2F3A)",
                 }}
               >
-                <div>{preset.label}</div>
                 <div
-                  className="mt-0.5 text-[10px] font-normal"
-                  style={{ color: "var(--reader-muted, #9CA3AF)" }}
+                  style={{
+                    color: active
+                      ? "var(--reader-accent, #CFA25F)"
+                      : "var(--reader-text, #D4D7DF)",
+                  }}
+                >
+                  {preset.label}
+                </div>
+                <div
+                  className="mt-0.5 text-[11px] font-normal tabular-nums"
+                  style={{ color: "var(--reader-muted, #8A909E)" }}
                 >
                   {isEdgeSelected
                     ? `${preset.rate}x · ${preset.pitch >= 0 ? `+${preset.pitch}` : preset.pitch}Hz`
@@ -373,18 +410,28 @@ export function AudioSettingsPanel() {
       </div>
 
       {/* 3. Speed & Pitch Controls */}
-      <div className="space-y-4">
+      <div
+        className="space-y-4 rounded-2xl border p-4"
+        style={{
+          backgroundColor: "var(--reader-bg, #121418)",
+          borderColor: "var(--reader-border, #2A2F3A)",
+        }}
+      >
         <div>
-          <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
+          <div className="mb-2 flex items-center justify-between text-xs font-semibold">
             <span>Tốc độ đọc</span>
             <span
-              className="tabular-nums"
-              style={{ color: "var(--reader-accent, #D99B52)" }}
+              className="rounded-md px-1.5 py-0.5 font-mono tabular-nums"
+              style={{
+                backgroundColor:
+                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 14%, transparent))",
+                color: "var(--reader-accent, #CFA25F)",
+              }}
             >
               {settings.rate.toFixed(2)}x
             </span>
           </div>
-          <div className="mb-2 grid grid-cols-5 gap-1">
+          <div className="mb-2.5 grid grid-cols-5 gap-1.5">
             {PRESET_SPEEDS.map((spd) => {
               const active = Math.abs(settings.rate - spd) < 0.01;
               return (
@@ -394,15 +441,17 @@ export function AudioSettingsPanel() {
                   onClick={() => {
                     void updateSettings({ rate: spd });
                   }}
-                  className="rounded-lg border py-1.5 text-xs font-semibold"
+                  className="rounded-xl border py-1.5 text-xs font-semibold tabular-nums transition"
                   style={{
                     backgroundColor: active
-                      ? "color-mix(in srgb, var(--reader-accent, #D99B52) 16%, transparent)"
+                      ? "var(--reader-surface-elevated, var(--reader-surface, #222630))"
                       : "transparent",
                     borderColor: active
-                      ? "var(--reader-accent, #D99B52)"
-                      : "var(--reader-border, #2E313B)",
-                    color: active ? "var(--reader-accent, #D99B52)" : "inherit",
+                      ? "var(--reader-accent, #CFA25F)"
+                      : "var(--reader-border, #2A2F3A)",
+                    color: active
+                      ? "var(--reader-accent, #CFA25F)"
+                      : "var(--reader-muted, #8A909E)",
                   }}
                 >
                   {spd}x
@@ -419,18 +468,22 @@ export function AudioSettingsPanel() {
             onChange={(e) => {
               void updateSettings({ rate: parseFloat(e.target.value) });
             }}
-            className="w-full cursor-pointer accent-amber-500"
+            className="w-full cursor-pointer"
+            style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
             aria-label="Tốc độ đọc"
           />
         </div>
 
         {pitchSupported && (
-          <div>
+          <div
+            className="border-t pt-3.5"
+            style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
+          >
             <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
               <span>Cao độ (Pitch)</span>
               <span
-                className="tabular-nums"
-                style={{ color: "var(--reader-accent, #D99B52)" }}
+                className="font-mono tabular-nums"
+                style={{ color: "var(--reader-accent, #CFA25F)" }}
               >
                 {settings.pitch >= 0 ? `+${settings.pitch}` : settings.pitch} Hz
               </span>
@@ -444,7 +497,8 @@ export function AudioSettingsPanel() {
               onChange={(e) => {
                 void updateSettings({ pitch: parseInt(e.target.value, 10) });
               }}
-              className="w-full cursor-pointer accent-amber-500"
+              className="w-full cursor-pointer"
+              style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
               aria-label="Cao độ giọng đọc"
             />
           </div>
@@ -453,20 +507,20 @@ export function AudioSettingsPanel() {
 
       {/* 4. Procedural Ambient BGM Section */}
       <div
-        className="space-y-3 rounded-2xl border p-3.5"
+        className="space-y-3 rounded-2xl border p-4"
         style={{
-          backgroundColor: "var(--reader-bg, #16171A)",
-          borderColor: "var(--reader-border, #2E313B)",
+          backgroundColor: "var(--reader-bg, #121418)",
+          borderColor: "var(--reader-border, #2A2F3A)",
         }}
       >
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold uppercase tracking-wide">
-            Nhạc nền nhẹ (Ambient)
+          <span className="text-xs font-semibold">
+            Âm thanh thư phòng (Ambient)
           </span>
           {ambientMode !== "off" && (
             <span
-              className="text-[11px] font-medium tabular-nums"
-              style={{ color: "var(--reader-accent, #D99B52)" }}
+              className="font-mono text-[11px] font-semibold tabular-nums"
+              style={{ color: "var(--reader-accent, #CFA25F)" }}
             >
               {Math.round(ambientVolume * 100)}%
             </span>
@@ -483,15 +537,17 @@ export function AudioSettingsPanel() {
                 onClick={() => {
                   void updateSettings({ ambientMode: id });
                 }}
-                className="flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] font-semibold transition-opacity hover:opacity-90"
+                className="flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-[11px] font-semibold transition"
                 style={{
                   backgroundColor: active
-                    ? "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)"
+                    ? "var(--reader-surface-elevated, var(--reader-surface, #222630))"
                     : "transparent",
                   borderColor: active
-                    ? "var(--reader-accent, #D99B52)"
-                    : "var(--reader-border, #2E313B)",
-                  color: active ? "var(--reader-accent, #D99B52)" : "inherit",
+                    ? "var(--reader-accent, #CFA25F)"
+                    : "var(--reader-border, #2A2F3A)",
+                  color: active
+                    ? "var(--reader-accent, #CFA25F)"
+                    : "var(--reader-muted, #8A909E)",
                 }}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -504,12 +560,12 @@ export function AudioSettingsPanel() {
         {ambientMode !== "off" && (
           <div>
             <div className="mb-1 flex items-center justify-between text-[11px]">
-              <span style={{ color: "var(--reader-muted, #9CA3AF)" }}>
+              <span style={{ color: "var(--reader-muted, #8A909E)" }}>
                 Âm lượng nhạc nền
               </span>
               <span
-                className="font-semibold tabular-nums"
-                style={{ color: "var(--reader-accent, #D99B52)" }}
+                className="font-mono font-semibold tabular-nums"
+                style={{ color: "var(--reader-accent, #CFA25F)" }}
               >
                 {Math.round(ambientVolume * 100)}%
               </span>
@@ -525,7 +581,8 @@ export function AudioSettingsPanel() {
                   ambientVolume: parseFloat(e.target.value),
                 });
               }}
-              className="w-full cursor-pointer accent-amber-500"
+              className="w-full cursor-pointer"
+              style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
               aria-label="Âm lượng nhạc nền nhẹ"
             />
           </div>
@@ -534,28 +591,26 @@ export function AudioSettingsPanel() {
 
       {/* 4b. Offline Pre-Download Next 3 Chapters */}
       <div
-        className="space-y-2.5 rounded-2xl border p-3.5"
+        className="space-y-2.5 rounded-2xl border p-4"
         style={{
-          backgroundColor: "var(--reader-bg, #16171A)",
-          borderColor: "var(--reader-border, #2E313B)",
+          backgroundColor: "var(--reader-bg, #121418)",
+          borderColor: "var(--reader-border, #2A2F3A)",
         }}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Download
               className="h-4 w-4"
-              style={{ color: "var(--reader-accent, #D99B52)" }}
+              style={{ color: "var(--reader-accent, #CFA25F)" }}
             />
-            <span className="text-xs font-semibold uppercase tracking-wide">
-              Nghe ngoại tuyến
-            </span>
+            <span className="text-xs font-semibold">Nghe ngoại tuyến</span>
           </div>
           {offlineDownload.active && (
             <button
               type="button"
               onClick={cancelOfflineDownload}
               className="inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold text-red-400 hover:opacity-85"
-              style={{ borderColor: "var(--reader-border, #2E313B)" }}
+              style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
             >
               <X className="h-3 w-3" />
               Hủy
@@ -574,13 +629,13 @@ export function AudioSettingsPanel() {
             <div className="flex items-center justify-between text-xs">
               <span
                 className="truncate"
-                style={{ color: "var(--reader-muted, #9CA3AF)" }}
+                style={{ color: "var(--reader-muted, #8A909E)" }}
               >
                 {offlineDownload.label || "Đang tải..."}
               </span>
               <span
                 className="ml-2 shrink-0 font-mono text-xs font-semibold tabular-nums"
-                style={{ color: "var(--reader-accent, #D99B52)" }}
+                style={{ color: "var(--reader-accent, #CFA25F)" }}
               >
                 {offlineProgressPct}%
               </span>
@@ -588,14 +643,14 @@ export function AudioSettingsPanel() {
             <div
               className="h-1.5 w-full overflow-hidden rounded-full"
               style={{
-                backgroundColor: "var(--reader-surface, #1F2127)",
+                backgroundColor: "var(--reader-surface, #1A1D24)",
               }}
             >
               <div
                 className="h-full rounded-full transition-all duration-200"
                 style={{
                   width: `${offlineProgressPct}%`,
-                  backgroundColor: "var(--reader-accent, #D99B52)",
+                  backgroundColor: "var(--reader-accent, #CFA25F)",
                 }}
               />
             </div>
@@ -608,12 +663,13 @@ export function AudioSettingsPanel() {
               onClick={() => {
                 void downloadUpcomingChapters(3);
               }}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              className="flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               style={{
                 backgroundColor:
-                  "color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent)",
-                borderColor: "var(--reader-accent, #D99B52)",
-                color: "var(--reader-accent, #D99B52)",
+                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 14%, transparent))",
+                borderColor:
+                  "color-mix(in srgb, var(--reader-accent, #CFA25F) 42%, transparent)",
+                color: "var(--reader-accent, #CFA25F)",
               }}
             >
               <Download className="h-3.5 w-3.5" />
@@ -622,11 +678,11 @@ export function AudioSettingsPanel() {
             {offlineDownload.label && (
               <div
                 className="flex items-center gap-1.5 text-[11px]"
-                style={{ color: "var(--reader-muted, #9CA3AF)" }}
+                style={{ color: "var(--reader-muted, #8A909E)" }}
               >
                 <CheckCircle2
                   className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: "var(--reader-accent, #D99B52)" }}
+                  style={{ color: "var(--reader-accent, #CFA25F)" }}
                 />
                 <span>{offlineDownload.label}</span>
               </div>
@@ -637,21 +693,19 @@ export function AudioSettingsPanel() {
 
       {/* 5. Sleep Timer Section */}
       <div
-        className="space-y-3 rounded-2xl border p-3.5"
+        className="space-y-3 rounded-2xl border p-4"
         style={{
-          backgroundColor: "var(--reader-bg, #16171A)",
-          borderColor: "var(--reader-border, #2E313B)",
+          backgroundColor: "var(--reader-bg, #121418)",
+          borderColor: "var(--reader-border, #2A2F3A)",
         }}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Moon
               className="h-4 w-4"
-              style={{ color: "var(--reader-accent, #D99B52)" }}
+              style={{ color: "var(--reader-accent, #CFA25F)" }}
             />
-            <span className="text-xs font-semibold uppercase tracking-wide">
-              Hẹn giờ tắt
-            </span>
+            <span className="text-xs font-semibold">Hẹn giờ tắt</span>
           </div>
 
           {sleepTimer.mode !== "off" && (
@@ -667,7 +721,7 @@ export function AudioSettingsPanel() {
 
         {sleepTimer.mode !== "off" && (
           <div className="flex items-center justify-between text-xs">
-            <span style={{ color: "var(--reader-muted, #9CA3AF)" }}>
+            <span style={{ color: "var(--reader-muted, #8A909E)" }}>
               {sleepTimer.mode === "end-of-chapter"
                 ? "Sẽ tự dừng khi hết chương hiện tại"
                 : sleepTimer.isFadingOut
@@ -676,8 +730,8 @@ export function AudioSettingsPanel() {
             </span>
             {sleepTimer.mode === "duration" && (
               <span
-                className="font-mono text-sm font-bold"
-                style={{ color: "var(--reader-accent, #D99B52)" }}
+                className="font-mono text-sm font-bold tabular-nums"
+                style={{ color: "var(--reader-accent, #CFA25F)" }}
               >
                 {formatCountdown(sleepTimer.remainingSeconds)}
               </span>
@@ -685,15 +739,17 @@ export function AudioSettingsPanel() {
           </div>
         )}
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {PRESET_TIMERS.map((mins) => (
             <button
               key={mins}
               type="button"
               onClick={() => setSleepTimerDuration(mins)}
-              className="rounded-xl border px-3 py-1.5 text-xs font-medium"
+              className="rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition-opacity hover:opacity-85"
               style={{
-                borderColor: "var(--reader-border, #2E313B)",
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-surface, #222630))",
+                borderColor: "var(--reader-border, #2A2F3A)",
               }}
             >
               {mins}p
@@ -702,15 +758,19 @@ export function AudioSettingsPanel() {
           <button
             type="button"
             onClick={setSleepTimerEndOfChapter}
-            className="rounded-xl border px-3 py-1.5 text-xs font-medium"
+            className="rounded-xl border px-3 py-1.5 text-xs font-semibold transition"
             style={{
+              backgroundColor:
+                sleepTimer.mode === "end-of-chapter"
+                  ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))"
+                  : "var(--reader-surface-elevated, var(--reader-surface, #222630))",
               borderColor:
                 sleepTimer.mode === "end-of-chapter"
-                  ? "var(--reader-accent, #D99B52)"
-                  : "var(--reader-border, #2E313B)",
+                  ? "var(--reader-accent, #CFA25F)"
+                  : "var(--reader-border, #2A2F3A)",
               color:
                 sleepTimer.mode === "end-of-chapter"
-                  ? "var(--reader-accent, #D99B52)"
+                  ? "var(--reader-accent, #CFA25F)"
                   : "inherit",
             }}
           >
@@ -731,22 +791,26 @@ export function AudioSettingsPanel() {
             onChange={(e) => setCustomMinutes(e.target.value)}
             className="w-24 rounded-xl border px-3 py-1.5 text-base font-medium focus:outline-none"
             style={{
-              backgroundColor: "var(--reader-surface, #1F2127)",
-              borderColor: "var(--reader-border, #2E313B)",
+              backgroundColor:
+                "var(--reader-surface-elevated, var(--reader-surface, #222630))",
+              borderColor: "var(--reader-border, #2A2F3A)",
               fontSize: "16px",
             }}
             aria-label="Số phút hẹn giờ tùy chỉnh"
           />
           <span
             className="text-xs"
-            style={{ color: "var(--reader-muted, #9CA3AF)" }}
+            style={{ color: "var(--reader-muted, #8A909E)" }}
           >
             phút
           </span>
           <button
             type="submit"
-            className="ml-auto rounded-xl px-3.5 py-2 text-xs font-semibold text-white"
-            style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+            className="ml-auto rounded-xl px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-90 active:scale-95"
+            style={{
+              backgroundColor: "var(--reader-accent, #CFA25F)",
+              color: "var(--reader-bg, #121418)",
+            }}
           >
             Đặt giờ
           </button>
@@ -754,8 +818,14 @@ export function AudioSettingsPanel() {
       </div>
 
       {/* 6. Playback Behavior Toggles */}
-      <div className="space-y-2.5 text-sm">
-        <label className="flex cursor-pointer items-center justify-between">
+      <div
+        className="divide-y rounded-2xl border px-4 text-sm"
+        style={{
+          backgroundColor: "var(--reader-bg, #121418)",
+          borderColor: "var(--reader-border, #2A2F3A)",
+        }}
+      >
+        <label className="flex cursor-pointer items-center justify-between py-3">
           <span>Tự động chuyển chương tiếp theo</span>
           <input
             type="checkbox"
@@ -763,10 +833,14 @@ export function AudioSettingsPanel() {
             onChange={(e) => {
               void updateSettings({ autoAdvanceChapter: e.target.checked });
             }}
-            className="h-4 w-4 accent-amber-500"
+            className="h-4 w-4"
+            style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
           />
         </label>
-        <label className="flex cursor-pointer items-center justify-between">
+        <label
+          className="flex cursor-pointer items-center justify-between py-3"
+          style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
+        >
           <span>Tự động cuộn theo đoạn đang đọc</span>
           <input
             type="checkbox"
@@ -774,10 +848,14 @@ export function AudioSettingsPanel() {
             onChange={(e) => {
               void updateSettings({ autoScroll: e.target.checked });
             }}
-            className="h-4 w-4 accent-amber-500"
+            className="h-4 w-4"
+            style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
           />
         </label>
-        <label className="flex cursor-pointer items-center justify-between">
+        <label
+          className="flex cursor-pointer items-center justify-between py-3"
+          style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
+        >
           <span>Giữ sáng màn hình khi nghe (Wake Lock)</span>
           <input
             type="checkbox"
@@ -785,7 +863,8 @@ export function AudioSettingsPanel() {
             onChange={(e) => {
               void updateSettings({ keepAwake: e.target.checked });
             }}
-            className="h-4 w-4 accent-amber-500"
+            className="h-4 w-4"
+            style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
           />
         </label>
       </div>

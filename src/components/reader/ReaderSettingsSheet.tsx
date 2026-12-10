@@ -93,7 +93,7 @@ export function ReaderSettingsSheet({
       aria-label="Tùy chỉnh giao diện đọc"
     >
       <div
-        className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+        className="fixed inset-0 bg-black/60"
         onClick={onClose}
       />
 
@@ -105,70 +105,112 @@ export function ReaderSettingsSheet({
           color: "var(--reader-text)",
         }}
       >
-        {/* Header */}
+        {/* Header (Opaque surface — zero backdrop-blur stall) */}
         <div
-          className="sticky top-0 z-10 flex items-center justify-between border-b px-5 py-3.5 backdrop-blur-md"
+          className="sticky top-0 z-10 flex items-center justify-between border-b px-5 py-3.5"
           style={{
             backgroundColor: "var(--reader-surface)",
             borderColor: "var(--reader-border)",
           }}
         >
-          <div className="flex items-center gap-2 font-semibold">
-            <SlidersHorizontal className="h-4 w-4" style={{ color: "var(--reader-accent)" }} />
-            <span>Cài đặt</span>
+          <div className="flex items-center gap-2.5">
+            <span
+              className="flex h-8 w-8 items-center justify-center rounded-xl border"
+              style={{
+                backgroundColor:
+                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
+                borderColor:
+                  "color-mix(in srgb, var(--reader-accent) 28%, transparent)",
+                color: "var(--reader-accent)",
+              }}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </span>
+            <h2 className="font-reader-literata text-base font-bold tracking-tight">
+              Cài đặt đọc &amp; nghe
+            </h2>
           </div>
           <div className="flex items-center gap-1.5">
             {tab === "display" && (
-            <button
-              type="button"
-              onClick={handleReset}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium opacity-80 transition hover:opacity-100"
-              style={{ backgroundColor: "var(--reader-bg)" }}
-              title="Khôi phục mặc định"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Mặc định
-            </button>
+              <button
+                type="button"
+                onClick={handleReset}
+                className="flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-opacity hover:opacity-85 active:scale-95"
+                style={{
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  borderColor: "var(--reader-border)",
+                  color: "var(--reader-muted)",
+                }}
+                title="Khôi phục mặc định"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Mặc định
+              </button>
             )}
             <button
               type="button"
               onClick={onClose}
               aria-label="Đóng cài đặt"
-              className="flex h-10 w-10 items-center justify-center rounded-xl transition hover:opacity-80"
-              style={{ backgroundColor: "var(--reader-bg)" }}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95"
+              style={{
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-bg))",
+                borderColor: "var(--reader-border)",
+              }}
             >
-              <X className="h-5 w-5" />
+              <X className="h-4.5 w-4.5" />
             </button>
           </div>
         </div>
 
+        {/* Segmented Tab Control */}
         <div
-          className="sticky top-[61px] z-10 grid grid-cols-2 gap-1 border-b px-4 py-2"
+          className="sticky top-[61px] z-10 border-b px-5 py-2.5"
           style={{
             backgroundColor: "var(--reader-surface)",
             borderColor: "var(--reader-border)",
           }}
         >
-          {(
-            [
-              { id: "display", label: "Giao diện đọc", Icon: Type },
-              { id: "audio", label: "Giọng đọc & Nghe", Icon: Headphones },
-            ] as const
-          ).map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onTabChange(id)}
-              className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition"
-              style={{
-                backgroundColor: tab === id ? "var(--reader-accent)" : "transparent",
-                color: tab === id ? "#FFFFFF" : "inherit",
-              }}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{label}</span>
-            </button>
-          ))}
+          <div
+            className="grid grid-cols-2 gap-1 rounded-2xl border p-1"
+            style={{
+              backgroundColor: "var(--reader-bg)",
+              borderColor: "var(--reader-border)",
+            }}
+          >
+            {(
+              [
+                { id: "display", label: "Giao diện đọc", Icon: Type },
+                { id: "audio", label: "Giọng đọc & Nghe", Icon: Headphones },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onTabChange(id)}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--reader-surface-elevated, var(--reader-surface))"
+                      : "transparent",
+                    borderColor: active
+                      ? "color-mix(in srgb, var(--reader-accent) 36%, var(--reader-border))"
+                      : "transparent",
+                    color: active ? "var(--reader-accent)" : "var(--reader-muted)",
+                    boxShadow: active
+                      ? "0 2px 8px -4px rgba(0, 0, 0, 0.35)"
+                      : "none",
+                  }}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {tab === "audio" && (
@@ -178,233 +220,325 @@ export function ReaderSettingsSheet({
         )}
 
         {tab === "display" && (
-        <div className="space-y-6 p-5">
-          {/* 1. Eye-care Themes */}
-          <section className="space-y-2.5">
-            <div className="flex items-center justify-between text-xs font-semibold tracking-wide uppercase opacity-75">
-              <span>Bảng màu bảo vệ mắt</span>
-              <span>{READER_THEMES[settings.theme].label}</span>
-            </div>
-            <div className="grid grid-cols-5 gap-2">
-              {THEME_ORDER.map((themeId) => {
-                const spec = READER_THEMES[themeId];
-                const isSelected = settings.theme === themeId;
-                return (
-                  <button
-                    key={themeId}
-                    type="button"
-                    onClick={() => onUpdate({ theme: themeId })}
-                    className="flex flex-col items-center gap-1.5 rounded-2xl border p-2 text-center transition"
-                    style={{
-                      backgroundColor: spec.bg,
-                      color: spec.text,
-                      borderColor: isSelected ? "var(--reader-accent)" : spec.border,
-                      boxShadow: isSelected ? "0 0 0 2px var(--reader-accent)" : "none",
-                    }}
-                  >
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full border border-current/20">
-                      {spec.isDark ? (
-                        <Moon className="h-3.5 w-3.5" />
-                      ) : (
-                        <Sun className="h-3.5 w-3.5" />
-                      )}
-                    </span>
-                    <span className="line-clamp-1 text-[11px] font-medium">
-                      {spec.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-xs" style={{ color: "var(--reader-muted)" }}>
-              {READER_THEMES[settings.theme].description}
-            </p>
-          </section>
-
-          {/* 2. Font Family */}
-          <section className="space-y-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide uppercase opacity-75">
-              <Type className="h-3.5 w-3.5" />
-              <span>Phông chữ tiếng Việt</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {FONT_OPTIONS.map((font) => {
-                const active = settings.fontFamily === font.id;
-                return (
-                  <button
-                    key={font.id}
-                    type="button"
-                    onClick={() => onUpdate({ fontFamily: font.id })}
-                    className={`rounded-2xl border px-3 py-2.5 text-left transition ${font.className}`}
-                    style={{
-                      backgroundColor: "var(--reader-bg)",
-                      borderColor: active ? "var(--reader-accent)" : "var(--reader-border)",
-                      boxShadow: active ? "0 0 0 1px var(--reader-accent)" : "none",
-                    }}
-                  >
-                    <div className="text-sm font-semibold">{font.label}</div>
-                    <div className="text-xs opacity-70">{font.sample}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* 3. Typography Sliders */}
-          <section className="space-y-4">
-            {/* Font size */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-sm">
-                <span>Cỡ chữ</span>
-                <span className="font-mono text-xs font-semibold">
-                  {settings.fontSize}px
+          <div className="space-y-6 p-5">
+            {/* 1. Editorial Eye-Care Palettes */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span style={{ color: "var(--reader-muted)" }}>
+                  Bảng màu bảo vệ mắt
+                </span>
+                <span style={{ color: "var(--reader-accent)" }}>
+                  {READER_THEMES[settings.theme].label}
                 </span>
               </div>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdate({ fontSize: Math.max(14, settings.fontSize - 1) })
-                  }
-                  className="flex h-10 w-12 items-center justify-center rounded-xl border text-base font-semibold"
-                  style={{
-                    backgroundColor: "var(--reader-bg)",
-                    borderColor: "var(--reader-border)",
-                  }}
-                >
-                  A-
-                </button>
+              <div className="grid grid-cols-5 gap-2">
+                {THEME_ORDER.map((themeId) => {
+                  const spec = READER_THEMES[themeId];
+                  const isSelected = settings.theme === themeId;
+                  return (
+                    <button
+                      key={themeId}
+                      type="button"
+                      onClick={() => onUpdate({ theme: themeId })}
+                      className="flex flex-col items-center gap-1.5 rounded-2xl border px-1.5 py-2.5 text-center transition-transform active:scale-95"
+                      style={{
+                        backgroundColor: spec.bg,
+                        color: spec.text,
+                        borderColor: isSelected
+                          ? "var(--reader-accent)"
+                          : spec.border,
+                        boxShadow: isSelected
+                          ? "0 0 0 2px var(--reader-accent)"
+                          : "none",
+                      }}
+                    >
+                      <span
+                        className="relative flex h-6 w-6 items-center justify-center rounded-full border"
+                        style={{
+                          backgroundColor: spec.surface,
+                          borderColor: spec.border,
+                          color: spec.accent,
+                        }}
+                      >
+                        {spec.isDark ? (
+                          <Moon className="h-3 w-3" />
+                        ) : (
+                          <Sun className="h-3 w-3" />
+                        )}
+                      </span>
+                      <span className="line-clamp-1 text-[11px] font-semibold">
+                        {spec.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs leading-relaxed" style={{ color: "var(--reader-muted)" }}>
+                {READER_THEMES[settings.theme].description}
+              </p>
+            </section>
+
+            {/* 2. Font Family */}
+            <section
+              className="space-y-2.5 border-t pt-5"
+              style={{ borderColor: "var(--reader-border)" }}
+            >
+              <div
+                className="flex items-center gap-1.5 text-xs font-semibold"
+                style={{ color: "var(--reader-muted)" }}
+              >
+                <Type className="h-3.5 w-3.5" style={{ color: "var(--reader-accent)" }} />
+                <span>Phông chữ tiếng Việt</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {FONT_OPTIONS.map((font) => {
+                  const active = settings.fontFamily === font.id;
+                  return (
+                    <button
+                      key={font.id}
+                      type="button"
+                      onClick={() => onUpdate({ fontFamily: font.id })}
+                      className={`rounded-2xl border px-3.5 py-2.5 text-left transition ${font.className}`}
+                      style={{
+                        backgroundColor: active
+                          ? "var(--reader-surface-elevated, var(--reader-bg))"
+                          : "var(--reader-bg)",
+                        borderColor: active
+                          ? "var(--reader-accent)"
+                          : "var(--reader-border)",
+                        boxShadow: active
+                          ? "0 0 0 1px color-mix(in srgb, var(--reader-accent) 45%, transparent)"
+                          : "none",
+                      }}
+                    >
+                      <div
+                        className="text-sm font-semibold"
+                        style={{
+                          color: active
+                            ? "var(--reader-accent)"
+                            : "var(--reader-text)",
+                        }}
+                      >
+                        {font.label}
+                      </div>
+                      <div
+                        className="mt-0.5 text-xs"
+                        style={{ color: "var(--reader-muted)" }}
+                      >
+                        {font.sample}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* 3. Typography Sliders */}
+            <section
+              className="space-y-4 rounded-2xl border p-4"
+              style={{
+                backgroundColor: "var(--reader-bg)",
+                borderColor: "var(--reader-border)",
+              }}
+            >
+              {/* Font size */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium">Cỡ chữ</span>
+                  <span
+                    className="rounded-md px-1.5 py-0.5 font-mono text-xs font-semibold tabular-nums"
+                    style={{
+                      backgroundColor:
+                        "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
+                      color: "var(--reader-accent)",
+                    }}
+                  >
+                    {settings.fontSize}px
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdate({ fontSize: Math.max(14, settings.fontSize - 1) })
+                    }
+                    className="flex h-10 w-12 items-center justify-center rounded-xl border text-base font-semibold transition-opacity hover:opacity-85 active:scale-95"
+                    style={{
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface))",
+                      borderColor: "var(--reader-border)",
+                    }}
+                  >
+                    A-
+                  </button>
+                  <input
+                    type="range"
+                    min={14}
+                    max={32}
+                    step={1}
+                    value={settings.fontSize}
+                    onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
+                    className="h-2 flex-1 cursor-pointer"
+                    style={{ accentColor: "var(--reader-accent)" }}
+                    aria-label="Cỡ chữ"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdate({ fontSize: Math.min(32, settings.fontSize + 1) })
+                    }
+                    className="flex h-10 w-12 items-center justify-center rounded-xl border text-base font-semibold transition-opacity hover:opacity-85 active:scale-95"
+                    style={{
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface))",
+                      borderColor: "var(--reader-border)",
+                    }}
+                  >
+                    A+
+                  </button>
+                </div>
+              </div>
+
+              {/* Line height */}
+              <div
+                className="space-y-1.5 border-t pt-3.5"
+                style={{ borderColor: "var(--reader-border)" }}
+              >
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium">Giãn dòng</span>
+                  <span
+                    className="font-mono text-xs font-semibold tabular-nums"
+                    style={{ color: "var(--reader-accent)" }}
+                  >
+                    {settings.lineHeight.toFixed(1)}
+                  </span>
+                </div>
                 <input
                   type="range"
-                  min={14}
-                  max={32}
-                  step={1}
-                  value={settings.fontSize}
-                  onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
-                  className="h-2 flex-1 cursor-pointer accent-amber-500"
-                  aria-label="Cỡ chữ"
+                  min={1.4}
+                  max={2.4}
+                  step={0.1}
+                  value={settings.lineHeight}
+                  onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
+                  className="h-2 w-full cursor-pointer"
+                  style={{ accentColor: "var(--reader-accent)" }}
+                  aria-label="Giãn dòng"
                 />
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdate({ fontSize: Math.min(32, settings.fontSize + 1) })
+              </div>
+
+              {/* Paragraph spacing */}
+              <div
+                className="space-y-1.5 border-t pt-3.5"
+                style={{ borderColor: "var(--reader-border)" }}
+              >
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium">Khoảng cách đoạn</span>
+                  <span
+                    className="font-mono text-xs font-semibold tabular-nums"
+                    style={{ color: "var(--reader-accent)" }}
+                  >
+                    {settings.paragraphSpacing.toFixed(2)}em
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={2.2}
+                  step={0.05}
+                  value={settings.paragraphSpacing}
+                  onChange={(e) =>
+                    onUpdate({ paragraphSpacing: Number(e.target.value) })
                   }
-                  className="flex h-10 w-12 items-center justify-center rounded-xl border text-base font-semibold"
-                  style={{
-                    backgroundColor: "var(--reader-bg)",
-                    borderColor: "var(--reader-border)",
-                  }}
-                >
-                  A+
-                </button>
+                  className="h-2 w-full cursor-pointer"
+                  style={{ accentColor: "var(--reader-accent)" }}
+                  aria-label="Khoảng cách đoạn"
+                />
               </div>
-            </div>
 
-            {/* Line height */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-sm">
-                <span>Giãn dòng</span>
-                <span className="font-mono text-xs font-semibold">
-                  {settings.lineHeight.toFixed(1)}
-                </span>
+              {/* Page margins */}
+              <div
+                className="space-y-1.5 border-t pt-3.5"
+                style={{ borderColor: "var(--reader-border)" }}
+              >
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium">Lề hai bên</span>
+                  <span
+                    className="font-mono text-xs font-semibold tabular-nums"
+                    style={{ color: "var(--reader-accent)" }}
+                  >
+                    {settings.pageMargin}px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={12}
+                  max={48}
+                  step={2}
+                  value={settings.pageMargin}
+                  onChange={(e) => onUpdate({ pageMargin: Number(e.target.value) })}
+                  className="h-2 w-full cursor-pointer"
+                  style={{ accentColor: "var(--reader-accent)" }}
+                  aria-label="Lề hai bên"
+                />
               </div>
-              <input
-                type="range"
-                min={1.4}
-                max={2.4}
-                step={0.1}
-                value={settings.lineHeight}
-                onChange={(e) => onUpdate({ lineHeight: Number(e.target.value) })}
-                className="h-2 w-full cursor-pointer accent-amber-500"
-                aria-label="Giãn dòng"
-              />
-            </div>
 
-            {/* Paragraph spacing */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-sm">
-                <span>Khoảng cách đoạn</span>
-                <span className="font-mono text-xs font-semibold">
-                  {settings.paragraphSpacing.toFixed(2)}em
-                </span>
+              {/* Desktop column width */}
+              <div
+                className="space-y-1.5 border-t pt-3.5"
+                style={{ borderColor: "var(--reader-border)" }}
+              >
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium">Độ rộng cột đọc (Desktop)</span>
+                  <span
+                    className="font-mono text-xs font-semibold tabular-nums"
+                    style={{ color: "var(--reader-accent)" }}
+                  >
+                    {settings.contentWidth}px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={680}
+                  max={1280}
+                  step={20}
+                  value={settings.contentWidth}
+                  onChange={(e) => onUpdate({ contentWidth: Number(e.target.value) })}
+                  className="h-2 w-full cursor-pointer"
+                  style={{ accentColor: "var(--reader-accent)" }}
+                  aria-label="Độ rộng cột đọc"
+                />
               </div>
-              <input
-                type="range"
-                min={0.6}
-                max={2.2}
-                step={0.05}
-                value={settings.paragraphSpacing}
-                onChange={(e) =>
-                  onUpdate({ paragraphSpacing: Number(e.target.value) })
-                }
-                className="h-2 w-full cursor-pointer accent-amber-500"
-                aria-label="Khoảng cách đoạn"
-              />
-            </div>
 
-            {/* Page margins */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-sm">
-                <span>Lề hai bên</span>
-                <span className="font-mono text-xs font-semibold">
-                  {settings.pageMargin}px
-                </span>
+              {/* Blue light filter */}
+              <div
+                className="space-y-1.5 border-t pt-3.5"
+                style={{ borderColor: "var(--reader-border)" }}
+              >
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium">Lọc ánh sáng xanh (Vàng ấm)</span>
+                  <span
+                    className="font-mono text-xs font-semibold tabular-nums"
+                    style={{ color: "var(--reader-accent)" }}
+                  >
+                    {settings.blueLightFilter}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={40}
+                  step={5}
+                  value={settings.blueLightFilter}
+                  onChange={(e) =>
+                    onUpdate({ blueLightFilter: Number(e.target.value) })
+                  }
+                  className="h-2 w-full cursor-pointer"
+                  style={{ accentColor: "var(--reader-accent)" }}
+                  aria-label="Lọc ánh sáng xanh"
+                />
               </div>
-              <input
-                type="range"
-                min={12}
-                max={48}
-                step={2}
-                value={settings.pageMargin}
-                onChange={(e) => onUpdate({ pageMargin: Number(e.target.value) })}
-                className="h-2 w-full cursor-pointer accent-amber-500"
-                aria-label="Lề hai bên"
-              />
-            </div>
-
-            {/* Desktop column width */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-sm">
-                <span>Độ rộng cột đọc (Desktop)</span>
-                <span className="font-mono text-xs font-semibold">
-                  {settings.contentWidth}px
-                </span>
-              </div>
-              <input
-                type="range"
-                min={680}
-                max={1280}
-                step={20}
-                value={settings.contentWidth}
-                onChange={(e) => onUpdate({ contentWidth: Number(e.target.value) })}
-                className="h-2 w-full cursor-pointer accent-amber-500"
-                aria-label="Độ rộng cột đọc"
-              />
-            </div>
-
-            {/* Blue light filter */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-sm">
-                <span>Lọc ánh sáng xanh (Vàng ấm)</span>
-                <span className="font-mono text-xs font-semibold">
-                  {settings.blueLightFilter}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={40}
-                step={5}
-                value={settings.blueLightFilter}
-                onChange={(e) =>
-                  onUpdate({ blueLightFilter: Number(e.target.value) })
-                }
-                className="h-2 w-full cursor-pointer accent-amber-500"
-                aria-label="Lọc ánh sáng xanh"
-              />
-            </div>
-          </section>
-        </div>
+            </section>
+          </div>
         )}
       </div>
     </div>

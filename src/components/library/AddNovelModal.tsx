@@ -58,6 +58,15 @@ function naturalSortFiles(files: File[]): File[] {
   );
 }
 
+function isSupportedBackupPayload(
+  result: ParsedImportResult | BackupPayload
+): result is BackupPayload {
+  return (
+    "version" in result &&
+    (result.appName === "Mặc Thanh" || result.appName === "Truyện Âm")
+  );
+}
+
 export default function AddNovelModal({
   open,
   novels,
@@ -123,7 +132,12 @@ export default function AddNovelModal({
   const effectiveTargetId = targetNovelId || novels[0]?.id || "";
 
   const generatedPreview = useMemo(
-    () => buildGeneratedCoverSvg(title || "Truyện mới", author || "Chưa rõ", paletteId),
+    () =>
+      buildGeneratedCoverSvg(
+        title || "Truyện mới",
+        author || "Chưa rõ",
+        paletteId
+      ),
     [title, author, paletteId]
   );
 
@@ -138,11 +152,11 @@ export default function AddNovelModal({
     setSavedNovel(null);
 
     try {
-      // Single file could be a full Truyện Âm backup JSON
+      // Single file could be a full Mặc Thanh / legacy Truyện Âm backup JSON
       if (files.length === 1) {
         const result = await parseImportedFile(files[0]);
-        if ("version" in result && result.appName === "Truyện Âm") {
-          const res = await importBackup(result as BackupPayload);
+        if (isSupportedBackupPayload(result)) {
+          const res = await importBackup(result);
           await onSuccess(
             `Đã khôi phục bản sao lưu (${res.novelsImported} truyện, ${res.chaptersImported} chương).`
           );
@@ -157,7 +171,8 @@ export default function AddNovelModal({
         setFileParsed(parsed);
         setFileSummary(files[0].name);
         if (!title.trim()) setTitle(parsed.suggestedTitle);
-        if (!author.trim() && parsed.suggestedAuthor) setAuthor(parsed.suggestedAuthor);
+        if (!author.trim() && parsed.suggestedAuthor)
+          setAuthor(parsed.suggestedAuthor);
         if (!description.trim() && parsed.suggestedDescription) {
           setDescription(parsed.suggestedDescription);
         }
@@ -177,13 +192,16 @@ export default function AddNovelModal({
 
       for (const file of files) {
         const result = await parseImportedFile(file);
-        if ("version" in result && result.appName === "Truyện Âm") {
+        if (isSupportedBackupPayload(result)) {
           continue;
         }
         const parsed = result as ParsedImportResult;
-        if (!firstTitle && parsed.suggestedTitle) firstTitle = parsed.suggestedTitle;
-        if (!firstAuthor && parsed.suggestedAuthor) firstAuthor = parsed.suggestedAuthor;
-        if (!firstCoverUrl && parsed.suggestedCoverUrl) firstCoverUrl = parsed.suggestedCoverUrl;
+        if (!firstTitle && parsed.suggestedTitle)
+          firstTitle = parsed.suggestedTitle;
+        if (!firstAuthor && parsed.suggestedAuthor)
+          firstAuthor = parsed.suggestedAuthor;
+        if (!firstCoverUrl && parsed.suggestedCoverUrl)
+          firstCoverUrl = parsed.suggestedCoverUrl;
         totalSpam += parsed.removedSpamLines;
         for (const ch of parsed.chapters) {
           mergedChapters.push({
@@ -234,7 +252,9 @@ export default function AddNovelModal({
 
   const handleAiFillMetadata = async () => {
     if (!activeParsed || activeParsed.chapters.length === 0) {
-      setErrorMsg("Hãy tải tệp hoặc dán nội dung truyện trước khi dùng AI gợi ý.");
+      setErrorMsg(
+        "Hãy tải tệp hoặc dán nội dung truyện trước khi dùng AI gợi ý."
+      );
       return;
     }
     setAiLoading(true);
@@ -289,7 +309,9 @@ export default function AddNovelModal({
     try {
       if (saveMode === "append") {
         if (!effectiveTargetId) {
-          setErrorMsg("Chưa có bộ truyện đích. Hãy chuyển sang Tạo truyện mới.");
+          setErrorMsg(
+            "Chưa có bộ truyện đích. Hãy chuyển sang Tạo truyện mới."
+          );
           return;
         }
         const target = novels.find((n) => n.id === effectiveTargetId);
@@ -308,8 +330,10 @@ export default function AddNovelModal({
           chapterIndex: startChapter,
         });
       } else {
-        const cleanTitle = title.trim() || activeParsed.suggestedTitle || "Truyện mới";
-        const cleanAuthor = author.trim() || activeParsed.suggestedAuthor || "Chưa rõ";
+        const cleanTitle =
+          title.trim() || activeParsed.suggestedTitle || "Truyện mới";
+        const cleanAuthor =
+          author.trim() || activeParsed.suggestedAuthor || "Chưa rõ";
         const baseSlug = slugify(cleanTitle) || "truyen";
         const uniqueId = novels.some((n) => n.id === baseSlug)
           ? `${baseSlug}-${Date.now().toString(36)}`
@@ -321,7 +345,10 @@ export default function AddNovelModal({
           .filter(Boolean);
 
         const cover = customCoverUrl
-          ? { coverUrl: customCoverUrl, coverAccent: generatedPreview.coverAccent }
+          ? {
+              coverUrl: customCoverUrl,
+              coverAccent: generatedPreview.coverAccent,
+            }
           : buildGeneratedCoverSvg(cleanTitle, cleanAuthor, paletteId);
 
         await addNovelWithChapters(
@@ -333,7 +360,7 @@ export default function AddNovelModal({
             description:
               description.trim() ||
               activeParsed.suggestedDescription ||
-              `Truyện đọc offline (${activeParsed.chapters.length} chương).`,
+              `Truyện đọc offline trên Mặc Thanh (${activeParsed.chapters.length} chương).`,
             coverUrl: cover.coverUrl,
             coverAccent: cover.coverAccent,
             status: "ongoing",
@@ -354,7 +381,9 @@ export default function AddNovelModal({
       }
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Không thể lưu truyện vào thiết bị."
+        err instanceof Error
+          ? err.message
+          : "Không thể lưu truyện vào thiết bị."
       );
     } finally {
       setSaving(false);
@@ -363,7 +392,7 @@ export default function AddNovelModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 sm:items-center sm:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -381,20 +410,27 @@ export default function AddNovelModal({
       >
         {/* Modal Header */}
         <div
-          className="flex items-center justify-between border-b px-5 py-4"
+          className="flex items-center justify-between gap-3 border-b px-5 py-4 sm:px-6"
           style={{ borderColor: "var(--reader-border, #2E313B)" }}
         >
-          <div className="flex items-center gap-2.5">
-            <BookPlus
-              className="h-5 w-5"
-              style={{ color: "var(--reader-accent, #D99B52)" }}
-            />
-            <div>
-              <h2 className="text-base font-bold leading-tight">
+          <div className="flex min-w-0 items-center gap-3">
+            <div
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
+              style={{
+                backgroundColor:
+                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 14%, transparent))",
+                borderColor: "var(--reader-border, #2E313B)",
+                color: "var(--reader-accent, #D99B52)",
+              }}
+            >
+              <BookPlus className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-reader-literata truncate text-lg font-semibold leading-tight tracking-[-0.01em]">
                 Thêm truyện / Chương mới
               </h2>
               <p
-                className="text-xs"
+                className="mt-0.5 truncate text-xs"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
                 Tải nhiều file .TXT/.EPUB hoặc dán văn bản trực tiếp
@@ -405,9 +441,10 @@ export default function AddNovelModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-opacity hover:opacity-80"
             style={{
-              backgroundColor: "var(--reader-bg, #16171A)",
+              backgroundColor:
+                "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
               borderColor: "var(--reader-border, #2E313B)",
             }}
           >
@@ -417,31 +454,34 @@ export default function AddNovelModal({
 
         {/* Scrollable Body */}
         <div
-          className="flex-1 space-y-4 overflow-y-auto px-5 py-4"
+          className="flex-1 space-y-5 overflow-y-auto px-5 py-5 sm:px-6"
           style={{ overscrollBehavior: "contain" }}
         >
           {savedNovel ? (
             <div
-              className="rounded-2xl border p-6 text-center"
+              className="rounded-2xl border p-7 text-center"
               style={{
-                backgroundColor: "var(--reader-bg, #16171A)",
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
                 borderColor: "var(--reader-accent, #D99B52)",
               }}
             >
               <div
-                className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl text-white"
+                className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl text-white shadow-sm"
                 style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
               >
                 <BookOpen className="h-6 w-6" />
               </div>
-              <h3 className="text-base font-bold">Đã lưu thành công!</h3>
+              <h3 className="font-reader-literata text-lg font-semibold">
+                Đã lưu thành công!
+              </h3>
               <p
-                className="mt-1 text-sm"
+                className="mt-1.5 text-sm"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
                 &ldquo;{savedNovel.title}&rdquo; đã sẵn sàng để đọc và nghe nền.
               </p>
-              <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+              <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
                 <button
                   type="button"
                   onClick={() => {
@@ -450,7 +490,7 @@ export default function AddNovelModal({
                       `/read/${savedNovel.id}/${savedNovel.chapterIndex}`
                     );
                   }}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white"
+                  className="inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white"
                   style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
                 >
                   <BookOpen className="h-4 w-4" />
@@ -464,7 +504,7 @@ export default function AddNovelModal({
                     setPasteRawText("");
                     setPasteChapterTitle("");
                   }}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold"
+                  className="inline-flex items-center justify-center gap-2 rounded-full border px-5 py-2.5 text-sm font-semibold"
                   style={{ borderColor: "var(--reader-border, #2E313B)" }}
                 >
                   <span>Thêm tiếp</span>
@@ -528,12 +568,14 @@ export default function AddNovelModal({
                       void handleFilesSelected(e.dataTransfer.files);
                     }
                   }}
-                  className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-4 py-6 text-center transition-colors"
+                  className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-5 py-8 text-center transition-colors"
                   style={{
                     borderColor: isDragging
                       ? "var(--reader-accent, #D99B52)"
                       : "var(--reader-border, #2E313B)",
-                    backgroundColor: "var(--reader-bg, #16171A)",
+                    backgroundColor: isDragging
+                      ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 12%, transparent))"
+                      : "var(--reader-bg, #16171A)",
                   }}
                 >
                   {parsingFile ? (
@@ -544,14 +586,15 @@ export default function AddNovelModal({
                       style={{ color: "var(--reader-accent, #D99B52)" }}
                     />
                   )}
-                  <p className="mt-2.5 text-sm font-semibold">
+                  <p className="mt-3 text-sm font-semibold">
                     Chọn 1 hoặc nhiều file từ máy / iPhone Files
                   </p>
                   <p
                     className="mt-1 text-xs"
                     style={{ color: "var(--reader-muted, #848B98)" }}
                   >
-                    Hỗ trợ .epub, .txt (nhiều file tự ghép), .json · Tự tách chương & lọc rác
+                    Hỗ trợ .epub, .txt (nhiều file tự ghép), .json · Tự tách
+                    chương & lọc rác
                   </p>
                   <input
                     type="file"
@@ -568,17 +611,18 @@ export default function AddNovelModal({
                 </label>
               ) : (
                 /* Tab 2: Paste / Write text directly */
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   <div>
-                    <label className="mb-1 block text-xs font-medium">
-                      Tên chương (tùy chọn — bỏ trống nếu văn bản đã có &ldquo;Chương 1&rdquo;, &ldquo;Chương 2&rdquo;...)
+                    <label className="mb-1.5 block text-xs font-medium">
+                      Tên chương (tùy chọn — bỏ trống nếu văn bản đã có
+                      &ldquo;Chương 1&rdquo;, &ldquo;Chương 2&rdquo;...)
                     </label>
                     <input
                       type="text"
                       value={pasteChapterTitle}
                       onChange={(e) => setPasteChapterTitle(e.target.value)}
                       placeholder="VD: Chương 4: Đêm Đại Khư"
-                      className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                       style={{
                         backgroundColor: "var(--reader-bg, #16171A)",
                         borderColor: "var(--reader-border, #2E313B)",
@@ -587,15 +631,17 @@ export default function AddNovelModal({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium">
+                    <label className="mb-1.5 block text-xs font-medium">
                       Nội dung truyện (dán 1 chương hoặc nhiều chương liên tiếp)
                     </label>
                     <textarea
                       rows={6}
                       value={pasteRawText}
                       onChange={(e) => setPasteRawText(e.target.value)}
-                      placeholder={"Chương 1: Khởi đầu\nNội dung đoạn thứ nhất...\n\nChương 2: Lên đường\nNội dung chương tiếp theo..."}
-                      className="w-full rounded-xl border px-3 py-2.5 text-base leading-relaxed outline-none"
+                      placeholder={
+                        "Chương 1: Khởi đầu\nNội dung đoạn thứ nhất...\n\nChương 2: Lên đường\nNội dung chương tiếp theo..."
+                      }
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-base leading-relaxed outline-none transition-colors focus:border-[var(--reader-accent)]"
                       style={{
                         backgroundColor: "var(--reader-bg, #16171A)",
                         borderColor: "var(--reader-border, #2E313B)",
@@ -609,9 +655,10 @@ export default function AddNovelModal({
               {/* Live Parse Summary */}
               {activeParsed && activeParsed.chapters.length > 0 && (
                 <div
-                  className="rounded-2xl border p-3.5"
+                  className="rounded-2xl border p-4"
                   style={{
-                    backgroundColor: "var(--reader-bg, #16171A)",
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
                     borderColor: "var(--reader-border, #2E313B)",
                   }}
                 >
@@ -628,14 +675,14 @@ export default function AddNovelModal({
                     </span>
                     {sourceTab === "file" && fileSummary && (
                       <span
-                        className="truncate max-w-[200px]"
+                        className="max-w-[200px] truncate"
                         style={{ color: "var(--reader-muted, #848B98)" }}
                       >
                         {fileSummary}
                       </span>
                     )}
                   </div>
-                  <div className="mt-2 max-h-24 space-y-1 overflow-y-auto text-xs">
+                  <div className="mt-2.5 max-h-24 space-y-1 overflow-y-auto text-xs">
                     {activeParsed.chapters.slice(0, 6).map((ch) => (
                       <div
                         key={ch.index}
@@ -643,7 +690,7 @@ export default function AddNovelModal({
                       >
                         <span className="truncate opacity-90">{ch.title}</span>
                         <span
-                          className="shrink-0"
+                          className="shrink-0 tabular-nums"
                           style={{ color: "var(--reader-muted, #848B98)" }}
                         >
                           {ch.wordCount} từ
@@ -667,11 +714,11 @@ export default function AddNovelModal({
                 <button
                   type="button"
                   onClick={() => setSaveMode("new")}
-                  className="flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
+                  className="flex-1 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors"
                   style={{
                     backgroundColor:
                       saveMode === "new"
-                        ? "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)"
+                        ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 16%, transparent))"
                         : "var(--reader-bg, #16171A)",
                     borderColor:
                       saveMode === "new"
@@ -685,11 +732,11 @@ export default function AddNovelModal({
                   type="button"
                   onClick={() => setSaveMode("append")}
                   disabled={novels.length === 0}
-                  className="flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-40"
+                  className="flex-1 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-40"
                   style={{
                     backgroundColor:
                       saveMode === "append"
-                        ? "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)"
+                        ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 16%, transparent))"
                         : "var(--reader-bg, #16171A)",
                     borderColor:
                       saveMode === "append"
@@ -709,7 +756,7 @@ export default function AddNovelModal({
                   <select
                     value={effectiveTargetId}
                     onChange={(e) => setTargetNovelId(e.target.value)}
-                    className="w-full rounded-xl border px-3 py-2.5 text-base outline-none"
+                    className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
                       borderColor: "var(--reader-border, #2E313B)",
@@ -724,30 +771,34 @@ export default function AddNovelModal({
                   </select>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   {/* Cover Preview + Palette + Image Upload */}
                   <div
-                    className="flex items-center gap-3.5 rounded-2xl border p-3"
+                    className="flex items-center gap-4 rounded-2xl border p-3.5"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
                       borderColor: "var(--reader-border, #2E313B)",
                     }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={customCoverUrl ?? generatedPreview.coverUrl}
-                      alt="Xem trước bìa"
-                      className="h-24 w-17 shrink-0 rounded-lg object-cover shadow-md"
-                    />
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold">Ảnh bìa truyện</span>
+                    <div className="book-cover-frame relative aspect-[2/3] w-[68px] shrink-0 overflow-hidden rounded-r-lg rounded-l-[3px] shadow-md">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={customCoverUrl ?? generatedPreview.coverUrl}
+                        alt="Xem trước bìa"
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold">
+                          Ảnh bìa truyện
+                        </span>
                         {coverSourceLabel && customCoverUrl && (
                           <span
-                            className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                            className="rounded-md px-2 py-0.5 text-[10px] font-semibold"
                             style={{
                               backgroundColor:
-                                "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)",
+                                "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 16%, transparent))",
                               color: "var(--reader-accent, #D99B52)",
                             }}
                           >
@@ -755,9 +806,10 @@ export default function AddNovelModal({
                           </span>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         {COVER_PALETTES.map((p) => {
-                          const selected = !customCoverUrl && paletteId === p.id;
+                          const selected =
+                            !customCoverUrl && paletteId === p.id;
                           return (
                             <button
                               key={p.id}
@@ -771,7 +823,9 @@ export default function AddNovelModal({
                               className="h-6 w-6 rounded-full border-2 transition-transform active:scale-90"
                               style={{
                                 background: `linear-gradient(135deg, ${p.from}, ${p.via})`,
-                                borderColor: selected ? p.accent : "transparent",
+                                borderColor: selected
+                                  ? p.accent
+                                  : "transparent",
                                 boxShadow: selected
                                   ? `0 0 0 1px ${p.accent}`
                                   : undefined,
@@ -780,8 +834,10 @@ export default function AddNovelModal({
                           );
                         })}
                         <label
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium hover:opacity-85"
-                          style={{ borderColor: "var(--reader-border, #2E313B)" }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium hover:opacity-85"
+                          style={{
+                            borderColor: "var(--reader-border, #2E313B)",
+                          }}
                         >
                           <ImagePlus className="h-3.5 w-3.5" />
                           <span>Chọn ảnh</span>
@@ -800,9 +856,9 @@ export default function AddNovelModal({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-medium">
+                      <label className="mb-1.5 block text-xs font-medium">
                         Tên truyện
                       </label>
                       <input
@@ -810,7 +866,7 @@ export default function AddNovelModal({
                         value={title}
                         onChange={(e) => setTitle(e.target.value)}
                         placeholder="VD: Phàm Nhân Tu Tiên"
-                        className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                        className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                         style={{
                           backgroundColor: "var(--reader-bg, #16171A)",
                           borderColor: "var(--reader-border, #2E313B)",
@@ -819,7 +875,7 @@ export default function AddNovelModal({
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-medium">
+                      <label className="mb-1.5 block text-xs font-medium">
                         Tác giả
                       </label>
                       <input
@@ -827,7 +883,7 @@ export default function AddNovelModal({
                         value={author}
                         onChange={(e) => setAuthor(e.target.value)}
                         placeholder="VD: Vong Ngữ"
-                        className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                        className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                         style={{
                           backgroundColor: "var(--reader-bg, #16171A)",
                           borderColor: "var(--reader-border, #2E313B)",
@@ -838,14 +894,14 @@ export default function AddNovelModal({
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-medium">
+                    <label className="mb-1.5 block text-xs font-medium">
                       Thể loại (phân cách bằng dấu phẩy)
                     </label>
                     <input
                       type="text"
                       value={genres}
                       onChange={(e) => setGenres(e.target.value)}
-                      className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                       style={{
                         backgroundColor: "var(--reader-bg, #16171A)",
                         borderColor: "var(--reader-border, #2E313B)",
@@ -855,13 +911,15 @@ export default function AddNovelModal({
                   </div>
 
                   <div>
-                    <div className="mb-1 flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium">Mô tả truyện</label>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label className="text-xs font-medium">
+                        Mô tả truyện
+                      </label>
                       <button
                         type="button"
                         onClick={() => void handleAiFillMetadata()}
                         disabled={aiLoading || !activeParsed}
-                        className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-opacity hover:opacity-85 disabled:opacity-45"
+                        className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition-opacity hover:opacity-85 disabled:opacity-45"
                         style={{
                           borderColor: "var(--reader-accent, #D99B52)",
                           color: "var(--reader-accent, #D99B52)",
@@ -880,7 +938,7 @@ export default function AddNovelModal({
                       value={description}
                       onChange={(e) => setDescription(e.target.value)}
                       placeholder="Tóm tắt ngắn nội dung truyện..."
-                      className="w-full rounded-xl border px-3 py-2 text-base outline-none"
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                       style={{
                         backgroundColor: "var(--reader-bg, #16171A)",
                         borderColor: "var(--reader-border, #2E313B)",
@@ -903,7 +961,7 @@ export default function AddNovelModal({
         {/* Sticky Footer CTA */}
         {!savedNovel && (
           <div
-            className="border-t px-5 pt-3"
+            className="border-t px-5 pt-3.5 sm:px-6"
             style={{
               borderColor: "var(--reader-border, #2E313B)",
               paddingBottom: "max(1rem, env(safe-area-inset-bottom))",
@@ -912,8 +970,10 @@ export default function AddNovelModal({
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={saving || !activeParsed || activeParsed.chapters.length === 0}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-45"
+              disabled={
+                saving || !activeParsed || activeParsed.chapters.length === 0
+              }
+              className="inline-flex w-full items-center justify-center gap-2 rounded-full px-5 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-45"
               style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
             >
               {saving ? (
