@@ -1,8 +1,10 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import type { AIRequestPayload, AIResponsePayload } from "@/types/novel";
 
-const PRIMARY_MODEL = "gemini-3.8-flash";
-const FALLBACK_MODEL = "gemini-3.5-flash-lite";
+const MODEL_CANDIDATES: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
+  { model: "gemini-3.5-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL },
+  { model: "gemini-3.8-flash", thinkingLevel: ThinkingLevel.LOW },
+];
 
 function buildPrompt(payload: AIRequestPayload): string {
   const novelContext = payload.novelTitle
@@ -89,11 +91,16 @@ export async function runGeminiAction(
   let rawText = "";
   let lastError: unknown = null;
 
-  for (const model of [PRIMARY_MODEL, FALLBACK_MODEL]) {
+  for (const candidate of MODEL_CANDIDATES) {
     try {
       const response = await ai.models.generateContent({
-        model,
+        model: candidate.model,
         contents: prompt,
+        config: {
+          thinkingConfig: {
+            thinkingLevel: candidate.thinkingLevel,
+          },
+        },
       });
       rawText = response.text?.trim() ?? "";
       if (rawText) {
