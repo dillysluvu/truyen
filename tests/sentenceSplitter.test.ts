@@ -172,6 +172,7 @@ describe("splitVietnameseSentences", () => {
 import {
   groupSentencesForProTTS,
   groupSentencesForTTS,
+  resolveReadingPosition,
   splitSwitchHeadChunk,
 } from "@/lib/tts/sentenceSplitter";
 
@@ -289,5 +290,59 @@ describe("splitSwitchHeadChunk", () => {
     const originalWords = paragraphs.flatMap((p) => extractWords(p));
     const splitWords = res.chunks.flatMap((c) => extractWords(c.text));
     expect(splitWords).toEqual(originalWords);
+  });
+
+  it("preserves accurate endParagraphIndex, paragraphSpans, and intra-paragraph ratios across multi-paragraph and split chunks", () => {
+    const paragraphs = [
+      "Đoạn một mở màn trong màn đêm tĩnh lặng của thôn Tàn Lão.",
+      "Đoạn hai dài hơn một chút để kiểm tra phân bổ thời lượng cuộn mượt theo độ dài ký tự thực tế.",
+      "Đoạn ba kết thúc cụm đầu tiên.",
+    ];
+    const base = splitVietnameseSentences(paragraphs);
+    const proChunks = groupSentencesForProTTS(base, 400, 400);
+
+    expect(proChunks).toHaveLength(1);
+    const merged = proChunks[0];
+    expect(merged.paragraphIndex).toBe(0);
+    expect(merged.endParagraphIndex).toBe(2);
+    expect(merged.paragraphSpans).toHaveLength(3);
+    expect(merged.paragraphSpans?.map((s) => s.paragraphIndex)).toEqual([0, 1, 2]);
+
+    // Early playback resolves to paragraph 0, mid-playback to paragraph 1, end to paragraph 2
+    const posStart = resolveReadingPosition(merged, 0.05);
+    const posMid = resolveReadingPosition(merged, 0.55);
+    const posEnd = resolveReadingPosition(merged, 0.95);
+    expect(posStart.paragraphIndex).toBe(0);
+    expect(posMid.paragraphIndex).toBe(1);
+    expect(posMid.localFrac).toBeGreaterThan(0.1);
+    expect(posMid.localFrac).toBeLessThan(0.95);
+    expect(posEnd.paragraphIndex).toBe(2);
+    expect(posEnd.localFrac).toBeGreaterThan(0.5);
+
+    // Splitting a multi-paragraph chunk on voice switch splits paragraphSpans cleanly
+    const splitRes = splitSwitchHeadChunk(proChunks, 0, 80, 100);
+    expect(splitRes.didSplit).toBe(true);
+    expect(splitRes.chunks).toHaveLength(2);
+    expect(splitRes.chunks[0].paragraphIndex).toBe(0);
+    expect(splitRes.chunks[0].endParagraphIndex).toBe(0);
+    expect(splitRes.chunks[1].paragraphIndex).toBe(1);
+    expect(splitRes.chunks[1].endParagraphIndex).toBe(2);
+
+    // Single long paragraph split across multiple TTS chunks keeps monotonic start/end ratios 0 -> 1
+    const longPara = Array.from(
+      { length: 8 },
+      (_, i) => `Câu số ${i + 1} mô tả bầu trời đêm đầy sao trên đỉnh núi Đại Khư.`
+    ).join(" ");
+    const ttsChunks = groupSentencesForTTS(splitVietnameseSentences([longPara]), 180, 140);
+    expect(ttsChunks.length).toBeGreaterThanOrEqual(3);
+    expect(ttsChunks[0].paragraphStartRatio).toBe(0);
+    expect(ttsChunks[ttsChunks.length - 1].paragraphEndRatio).toBe(1);
+    for (let i = 1; i < ttsChunks.length; i++) {
+      expect(ttsChunks[i].paragraphIndex).toBe(0);
+      expect(ttsChunks[i].endParagraphIndex).toBe(0);
+      expect(ttsChunks[i].paragraphStartRatio!).toBeGreaterThanOrEqual(
+        ttsChunks[i - 1].paragraphEndRatio!
+      );
+    }
   });
 });

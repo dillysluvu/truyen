@@ -126,7 +126,14 @@ function findChunkIndexForParagraph(
   paragraphIndex: number
 ): number {
   if (list.length === 0) return 0;
-  // Prefer exact or enclosing chunk (last chunk whose starting paragraphIndex <= target)
+  // Prefer the first chunk that explicitly spans paragraphIndex
+  const exactCover = list.findIndex(
+    (s) =>
+      s.paragraphIndex <= paragraphIndex &&
+      paragraphIndex <= (s.endParagraphIndex ?? s.paragraphIndex)
+  );
+  if (exactCover >= 0) return exactCover;
+  // Otherwise prefer last chunk whose starting paragraphIndex <= target
   let enclosingIdx = -1;
   for (let i = 0; i < list.length; i++) {
     if (list[i].paragraphIndex <= paragraphIndex) {
@@ -144,7 +151,10 @@ export type TTSCoreContextValue = Omit<TTSContextValue, "sleepTimer">;
 
 export interface TTSReaderStateValue {
   isActive: boolean;
+  isPlaying: boolean;
+  isLoading: boolean;
   activeChapterId: string | null;
+  activeSentence: TTSSentence | null;
   currentSentenceIndex: number;
   sentenceCount: number;
   currentParagraphIndex: number;
@@ -1066,13 +1076,17 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   );
 
   const activeChapterId = activeChapter?.id ?? null;
+  const activeSentence = sentences[currentSentenceIndex] ?? null;
   const sentenceCount = sentences.length;
   const autoScroll = settings.autoScroll;
 
   const readerStateValue = useMemo<TTSReaderStateValue>(
     () => ({
       isActive,
+      isPlaying,
+      isLoading,
       activeChapterId,
+      activeSentence,
       currentSentenceIndex,
       sentenceCount,
       currentParagraphIndex,
@@ -1083,7 +1097,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       isActive,
+      isPlaying,
+      isLoading,
       activeChapterId,
+      activeSentence,
       currentSentenceIndex,
       sentenceCount,
       currentParagraphIndex,

@@ -1,4 +1,4 @@
-import type { TTSSentence } from "@/types/novel";
+import type { TTSParagraphSpan, TTSSentence } from "@/types/novel";
 
 const MAX_SENTENCE_CHARS = 260;
 
@@ -120,18 +120,227 @@ export function splitVietnameseSentences(paragraphs: string[]): TTSSentence[] {
       }
     }
 
+    const totalParagraphChars = Math.max(
+      1,
+      paragraphSentences.reduce(
+        (sum, text, idx) => sum + text.length + (idx > 0 ? 1 : 0),
+        0
+      )
+    );
+    let charCursor = 0;
+
     for (let sIdx = 0; sIdx < paragraphSentences.length; sIdx++) {
+      const sentenceText = paragraphSentences[sIdx];
+      const startRatio = Math.min(1, Math.max(0, charCursor / totalParagraphChars));
+      const endRatio =
+        sIdx === paragraphSentences.length - 1
+          ? 1
+          : Math.min(
+              1,
+              Math.max(startRatio, (charCursor + sentenceText.length) / totalParagraphChars)
+            );
+      charCursor += sentenceText.length + 1;
+
       results.push({
         globalIndex,
         paragraphIndex: pIdx,
+        endParagraphIndex: pIdx,
+        paragraphStartRatio: startRatio,
+        paragraphEndRatio: endRatio,
+        paragraphSpans: [
+          {
+            paragraphIndex: pIdx,
+            charOffset: 0,
+            charLength: sentenceText.length,
+            paragraphStartRatio: startRatio,
+            paragraphEndRatio: endRatio,
+          },
+        ],
         sentenceIndex: sIdx,
-        text: paragraphSentences[sIdx],
+        text: sentenceText,
       });
       globalIndex++;
     }
   }
 
   return results;
+}
+
+function getNormalizedSpans(sentence: TTSSentence): TTSParagraphSpan[] {
+  if (sentence.paragraphSpans && sentence.paragraphSpans.length > 0) {
+    return sentence.paragraphSpans.map((sp) => ({ ...sp }));
+  }
+  const startRatio = sentence.paragraphStartRatio ?? 0;
+  const endRatio = sentence.paragraphEndRatio ?? 1;
+  return [
+    {
+      paragraphIndex: sentence.paragraphIndex,
+      charOffset: 0,
+      charLength: sentence.text.length,
+      paragraphStartRatio: startRatio,
+      paragraphEndRatio: endRatio,
+    },
+  ];
+}
+
+function cloneSentenceWithSpans(sentence: TTSSentence): TTSSentence {
+  const spans = getNormalizedSpans(sentence);
+  const first = spans[0];
+  const last = spans[spans.length - 1];
+  return {
+    ...sentence,
+    paragraphIndex: first.paragraphIndex,
+    endParagraphIndex: last.paragraphIndex,
+    paragraphStartRatio: first.paragraphStartRatio,
+    paragraphEndRatio: last.paragraphEndRatio,
+    paragraphSpans: spans,
+  };
+}
+
+function appendSentenceToChunk(
+  target: TTSSentence,
+  incoming: TTSSentence,
+  separator: string
+): void {
+  const spans = target.paragraphSpans ?? getNormalizedSpans(target);
+  const offsetDelta = target.text.length + separator.length;
+  target.text = `${target.text}${separator}${incoming.text}`;
+
+  const incomingSpans = getNormalizedSpans(incoming);
+  for (const sp of incomingSpans) {
+    const shiftedOffset = offsetDelta + sp.charOffset;
+    const prevSpan = spans[spans.length - 1];
+    if (prevSpan && prevSpan.paragraphIndex === sp.paragraphIndex) {
+      prevSpan.charLength = shiftedOffset + sp.charLength - prevSpan.charOffset;
+      prevSpan.paragraphEndRatio = Math.max(
+        prevSpan.paragraphEndRatio,
+        sp.paragraphEndRatio
+      );
+    } else {
+      spans.push({
+        paragraphIndex: sp.paragraphIndex,
+        charOffset: shiftedOffset,
+        charLength: sp.charLength,
+        paragraphStartRatio: sp.paragraphStartRatio,
+        paragraphEndRatio: sp.paragraphEndRatio,
+      });
+    }
+  }
+
+  const first = spans[0];
+  const last = spans[spans.length - 1];
+  target.paragraphIndex = first.paragraphIndex;
+  target.endParagraphIndex = last.paragraphIndex;
+  target.paragraphStartRatio = first.paragraphStartRatio;
+  target.paragraphEndRatio = last.paragraphEndRatio;
+  target.paragraphSpans = spans;
+}
+
+function sliceParagraphSpans(
+  source: TTSSentence,
+  sliceStart: number,
+  sliceEnd: number
+): TTSParagraphSpan[] {
+  const baseSpans = getNormalizedSpans(source);
+  const sliced: TTSParagraphSpan[] = [];
+
+  for (const sp of baseSpans) {
+    const spStart = sp.charOffset;
+    const spEnd = sp.charOffset + sp.charLength;
+    const ovStart = Math.max(sliceStart, spStart);
+    const ovEnd = Math.min(sliceEnd, spEnd);
+    if (ovEnd <= ovStart) continue;
+
+    const spLen = Math.max(1, sp.charLength);
+    const ratioRange = sp.paragraphEndRatio - sp.paragraphStartRatio;
+    const subStartRatio =
+      sp.paragraphStartRatio + ratioRange * ((ovStart - spStart) / spLen);
+    const subEndRatio =
+      sp.paragraphStartRatio + ratioRange * ((ovEnd - spStart) / spLen);
+
+    sliced.push({
+      paragraphIndex: sp.paragraphIndex,
+      charOffset: ovStart - sliceStart,
+      charLength: ovEnd - ovStart,
+      paragraphStartRatio: Math.min(1, Math.max(0, subStartRatio)),
+      paragraphEndRatio: Math.min(1, Math.max(0, subEndRatio)),
+    });
+  }
+
+  if (sliced.length === 0) {
+    return [
+      {
+        paragraphIndex: source.paragraphIndex,
+        charOffset: 0,
+        charLength: Math.max(0, sliceEnd - sliceStart),
+        paragraphStartRatio: source.paragraphStartRatio ?? 0,
+        paragraphEndRatio: source.paragraphEndRatio ?? 1,
+      },
+    ];
+  }
+
+  return sliced;
+}
+
+export interface ReadingPosition {
+  paragraphIndex: number;
+  /** Normalized vertical reading progress (0..1) inside paragraphIndex */
+  localFrac: number;
+}
+
+/**
+ * Resolves the exact target paragraph and intra-paragraph fraction (0..1)
+ * corresponding to a normalized audio playback fraction (0..1) within a chunk.
+ */
+export function resolveReadingPosition(
+  sentence: TTSSentence,
+  rawFrac: number
+): ReadingPosition {
+  const frac = Math.min(1, Math.max(0, Number.isFinite(rawFrac) ? rawFrac : 0));
+  const spans = sentence.paragraphSpans;
+
+  if (spans && spans.length > 0) {
+    const totalChars = Math.max(1, sentence.text.length);
+    const targetChar = frac * totalChars;
+
+    for (let i = 0; i < spans.length; i++) {
+      const sp = spans[i];
+      const spEnd = sp.charOffset + sp.charLength;
+      if (targetChar <= spEnd || i === spans.length - 1) {
+        const withinSpan = Math.min(
+          1,
+          Math.max(0, (targetChar - sp.charOffset) / Math.max(1, sp.charLength))
+        );
+        const localFrac =
+          sp.paragraphStartRatio +
+          (sp.paragraphEndRatio - sp.paragraphStartRatio) * withinSpan;
+        return {
+          paragraphIndex: sp.paragraphIndex,
+          localFrac: Math.min(1, Math.max(0, localFrac)),
+        };
+      }
+    }
+  }
+
+  const startP = sentence.paragraphIndex;
+  const endP = sentence.endParagraphIndex ?? startP;
+  const startR = sentence.paragraphStartRatio ?? 0;
+  const endR = sentence.paragraphEndRatio ?? 1;
+
+  if (endP <= startP) {
+    return {
+      paragraphIndex: startP,
+      localFrac: Math.min(1, Math.max(0, startR + (endR - startR) * frac)),
+    };
+  }
+
+  const spanCount = endP - startP + 1;
+  const pos = frac * spanCount;
+  const offset = Math.min(spanCount - 1, Math.floor(pos));
+  return {
+    paragraphIndex: startP + offset,
+    localFrac: Math.min(1, Math.max(0, pos - offset)),
+  };
 }
 
 /**
@@ -160,10 +369,10 @@ export function groupSentencesForTTS(
       last.paragraphIndex === s.paragraphIndex &&
       last.text.length + 1 + s.text.length <= currentLimit
     ) {
-      last.text = `${last.text} ${s.text}`;
+      appendSentenceToChunk(last, s, " ");
       continue;
     }
-    grouped.push({ ...s });
+    grouped.push(cloneSentenceWithSpans(s));
   }
 
   const sentenceCounters = new Map<number, number>();
@@ -197,11 +406,12 @@ export function groupSentencesForProTTS(
     const currentLimit =
       grouped.length === 1 ? effectiveFirstLimit : maxChars;
     if (last && last.text.length + 1 + s.text.length <= currentLimit) {
-      const separator = last.paragraphIndex === s.paragraphIndex ? " " : "\n";
-      last.text = `${last.text}${separator}${s.text}`;
+      const lastPara = last.endParagraphIndex ?? last.paragraphIndex;
+      const separator = lastPara === s.paragraphIndex ? " " : "\n";
+      appendSentenceToChunk(last, s, separator);
       continue;
     }
-    grouped.push({ ...s });
+    grouped.push(cloneSentenceWithSpans(s));
   }
 
   return grouped.map((g, idx) => ({
@@ -275,18 +485,40 @@ export function splitSwitchHeadChunk(
     splitAt = lastSpace >= 35 ? lastSpace + 1 : maxHeadChars;
   }
 
-  const headText = text.slice(0, splitAt).trim();
-  const tailText = text.slice(splitAt).trim();
+  const headRaw = text.slice(0, splitAt);
+  const headLeadTrim = headRaw.length - headRaw.trimStart().length;
+  const headText = headRaw.trim();
+  const tailRaw = text.slice(splitAt);
+  const tailLeadTrim = tailRaw.length - tailRaw.trimStart().length;
+  const tailText = tailRaw.trim();
   if (!headText || tailText.length < 12) {
     return { chunks, headIndex: targetIndex, didSplit: false };
   }
 
+  const headStart = headLeadTrim;
+  const headEnd = headStart + headText.length;
+  const tailStart = splitAt + tailLeadTrim;
+  const tailEnd = tailStart + tailText.length;
+
+  const headSpans = sliceParagraphSpans(target, headStart, headEnd);
+  const tailSpans = sliceParagraphSpans(target, tailStart, tailEnd);
+
   const headChunk: TTSSentence = {
     ...target,
+    paragraphIndex: headSpans[0].paragraphIndex,
+    endParagraphIndex: headSpans[headSpans.length - 1].paragraphIndex,
+    paragraphStartRatio: headSpans[0].paragraphStartRatio,
+    paragraphEndRatio: headSpans[headSpans.length - 1].paragraphEndRatio,
+    paragraphSpans: headSpans,
     text: headText,
   };
   const tailChunk: TTSSentence = {
     ...target,
+    paragraphIndex: tailSpans[0].paragraphIndex,
+    endParagraphIndex: tailSpans[tailSpans.length - 1].paragraphIndex,
+    paragraphStartRatio: tailSpans[0].paragraphStartRatio,
+    paragraphEndRatio: tailSpans[tailSpans.length - 1].paragraphEndRatio,
+    paragraphSpans: tailSpans,
     text: tailText,
   };
 

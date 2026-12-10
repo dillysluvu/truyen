@@ -375,9 +375,29 @@ export interface TTSSettings {
   keepAwake: boolean;
 }
 
+export interface TTSParagraphSpan {
+  paragraphIndex: number;
+  /** Character offset of this paragraph slice inside TTSSentence.text */
+  charOffset: number;
+  /** Character length of this paragraph slice inside TTSSentence.text */
+  charLength: number;
+  /** Normalized start ratio (0..1) within its source paragraph */
+  paragraphStartRatio: number;
+  /** Normalized end ratio (0..1) within its source paragraph */
+  paragraphEndRatio: number;
+}
+
 export interface TTSSentence {
   globalIndex: number;
   paragraphIndex: number;
+  /** Last paragraph index covered by this chunk (equals paragraphIndex for single-paragraph chunks) */
+  endParagraphIndex?: number;
+  /** Normalized start ratio (0..1) within paragraphIndex when a long paragraph is split across chunks */
+  paragraphStartRatio?: number;
+  /** Normalized end ratio (0..1) within endParagraphIndex ?? paragraphIndex */
+  paragraphEndRatio?: number;
+  /** Ordered spans covering every paragraph slice contained in text */
+  paragraphSpans?: TTSParagraphSpan[];
   sentenceIndex: number;
   text: string;
 }
