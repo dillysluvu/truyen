@@ -16,7 +16,7 @@ const SILENT_MP3_DATA_URL =
   "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 const DEFAULT_FALLBACK_ICON = "/icons/icon-512.png";
-const PREFETCH_AHEAD_COUNT = 2;
+const PREFETCH_AHEAD_COUNT = 3;
 
 export interface MediaSessionMetadataInput {
   title: string;

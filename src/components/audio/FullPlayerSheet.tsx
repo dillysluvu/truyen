@@ -21,6 +21,27 @@ import { useTTS } from "@/lib/tts/TTSContext";
 const PRESET_SPEEDS = [0.85, 1.0, 1.25, 1.5, 2.0];
 const PRESET_TIMERS = [15, 30, 45, 60];
 
+interface ReadingStylePreset {
+  id: string;
+  label: string;
+  rate: number;
+  pitch: number;
+  voiceId?: string;
+}
+
+const READING_STYLE_PRESETS: ReadingStylePreset[] = [
+  { id: "warm-story", label: "Kể chuyện êm", rate: 1.0, pitch: -2 },
+  { id: "sleep-calm", label: "Đêm khuya dễ ngủ", rate: 0.9, pitch: -4 },
+  {
+    id: "epic-male",
+    label: "Tiên hiệp hào sảng",
+    rate: 1.05,
+    pitch: -4,
+    voiceId: "vi-VN-NamMinhNeural",
+  },
+  { id: "fast-clear", label: "Nghe nhanh rõ chữ", rate: 1.35, pitch: 0 },
+];
+
 function formatCountdown(totalSeconds: number): string {
   const hrs = Math.floor(totalSeconds / 3600);
   const mins = Math.floor((totalSeconds % 3600) / 60);
@@ -66,6 +87,9 @@ export function FullPlayerSheet() {
   const [customMinutes, setCustomMinutes] = useState("20");
   const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(
     null
+  );
+  const [genderFilter, setGenderFilter] = useState<"all" | "female" | "male">(
+    "all"
   );
 
   if (!isActive || !isExpanded || !activeNovel || !activeChapter) {
@@ -312,15 +336,91 @@ export function FullPlayerSheet() {
           </button>
         </div>
 
+        {/* Storytelling Style Presets */}
+        <div className="mb-4 space-y-2">
+          <label className="text-xs font-semibold uppercase tracking-wide">
+            Phong cách đọc tối ưu
+          </label>
+          <div className="grid grid-cols-2 gap-1.5">
+            {READING_STYLE_PRESETS.map((preset) => {
+              const active =
+                Math.abs(settings.rate - preset.rate) < 0.01 &&
+                settings.pitch === preset.pitch &&
+                (!preset.voiceId || settings.voiceId === preset.voiceId);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    void updateSettings({
+                      rate: preset.rate,
+                      pitch: preset.pitch,
+                      ...(preset.voiceId ? { voiceId: preset.voiceId } : {}),
+                    });
+                  }}
+                  className="rounded-xl border px-2.5 py-2 text-left text-xs font-semibold transition-colors"
+                  style={{
+                    backgroundColor: active
+                      ? "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)"
+                      : "var(--reader-bg, #16171A)",
+                    borderColor: active
+                      ? "var(--reader-accent, #D99B52)"
+                      : "var(--reader-border, #2E313B)",
+                  }}
+                >
+                  <div>{preset.label}</div>
+                  <div
+                    className="text-[10px] font-normal mt-0.5"
+                    style={{ color: "var(--reader-muted, #9CA3AF)" }}
+                  >
+                    {preset.rate}x · {preset.pitch >= 0 ? `+${preset.pitch}` : preset.pitch}Hz
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Voice Selector */}
         <div className="mb-5 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-semibold uppercase tracking-wide">
-              Giọng đọc Neural Tiếng Việt
+              Giọng đọc Neural ({VIETNAMESE_NEURAL_VOICES.length})
             </label>
+            <div className="flex gap-1">
+              {(
+                [
+                  { id: "all", label: "Tất cả" },
+                  { id: "female", label: "Nữ" },
+                  { id: "male", label: "Nam" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setGenderFilter(tab.id)}
+                  className="rounded-lg border px-2 py-0.5 text-[11px] font-semibold"
+                  style={{
+                    backgroundColor:
+                      genderFilter === tab.id
+                        ? "var(--reader-accent, #D99B52)"
+                        : "transparent",
+                    borderColor:
+                      genderFilter === tab.id
+                        ? "var(--reader-accent, #D99B52)"
+                        : "var(--reader-border, #2E313B)",
+                    color: genderFilter === tab.id ? "#FFFFFF" : "inherit",
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-1 gap-2">
-            {VIETNAMESE_NEURAL_VOICES.map((voice) => {
+          <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto overscroll-contain pr-0.5">
+            {VIETNAMESE_NEURAL_VOICES.filter(
+              (v) => genderFilter === "all" || v.gender === genderFilter
+            ).map((voice) => {
               const selected = settings.voiceId === voice.id;
               return (
                 <div
@@ -345,9 +445,23 @@ export function FullPlayerSheet() {
                     }}
                     className="min-w-0 flex-1 text-left"
                   >
-                    <p className="text-sm font-semibold">{voice.name}</p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-sm font-semibold">{voice.name}</p>
+                      {voice.badge && (
+                        <span
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                          style={{
+                            backgroundColor:
+                              "color-mix(in srgb, var(--reader-accent, #D99B52) 18%, transparent)",
+                            color: "var(--reader-accent, #D99B52)",
+                          }}
+                        >
+                          {voice.badge}
+                        </span>
+                      )}
+                    </div>
                     <p
-                      className="text-xs truncate"
+                      className="text-xs truncate mt-0.5"
                       style={{ color: "var(--reader-muted, #9CA3AF)" }}
                     >
                       {voice.description}
@@ -367,7 +481,7 @@ export function FullPlayerSheet() {
                   >
                     {previewingVoiceId === voice.id
                       ? "Đang thử..."
-                      : "Nghe thử giọng"}
+                      : "Nghe thử"}
                   </button>
                 </div>
               );

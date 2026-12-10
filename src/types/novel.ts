@@ -216,6 +216,7 @@ export interface TTSVoiceOption {
   gender: "female" | "male";
   locale: string;
   provider: TTSProviderId;
+  badge?: string;
   description: string;
 }
 
@@ -226,7 +227,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     gender: "female",
     locale: "vi-VN",
     provider: "edge-tts",
-    description: "Giọng nữ miền Bắc tự nhiên, rõ chữ, hợp truyện tiên hiệp & huyền huyễn",
+    badge: "Thuần Việt",
+    description: "Giọng nữ miền Bắc tự nhiên, chuẩn dấu tiếng Việt, hợp tiên hiệp & huyền huyễn",
   },
   {
     id: "vi-VN-NamMinhNeural",
@@ -234,7 +236,53 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     gender: "male",
     locale: "vi-VN",
     provider: "edge-tts",
-    description: "Giọng nam trầm ổn, hợp truyện kiếm hiệp & kỳ ảo u tối",
+    badge: "Thuần Việt",
+    description: "Giọng nam trầm ổn, rõ chữ, hợp kiếm hiệp, tiên hiệp & kỳ ảo",
+  },
+  {
+    id: "en-US-AvaMultilingualNeural",
+    name: "Ava HD (Nữ - Kể chuyện)",
+    gender: "female",
+    locale: "multilingual",
+    provider: "edge-tts",
+    badge: "Đa ngữ HD",
+    description: "Giọng nữ biểu cảm, ấm áp kiểu sách nói, đọc tiếng Việt mượt mà",
+  },
+  {
+    id: "en-US-EmmaMultilingualNeural",
+    name: "Emma HD (Nữ - Trong trẻo)",
+    gender: "female",
+    locale: "multilingual",
+    provider: "edge-tts",
+    badge: "Đa ngữ HD",
+    description: "Giọng nữ sáng rõ, nhẹ nhàng, phù hợp truyện đô thị & đời thường",
+  },
+  {
+    id: "en-US-AndrewMultilingualNeural",
+    name: "Andrew HD (Nam - Ấm áp)",
+    gender: "male",
+    locale: "multilingual",
+    provider: "edge-tts",
+    badge: "Đa ngữ HD",
+    description: "Giọng nam điềm đạm, ấm giọng, nghe ban đêm rất êm tai",
+  },
+  {
+    id: "en-US-BrianMultilingualNeural",
+    name: "Brian HD (Nam - Kể chuyện)",
+    gender: "male",
+    locale: "multilingual",
+    provider: "edge-tts",
+    badge: "Đa ngữ HD",
+    description: "Giọng kể chuyện gần gũi, nhịp đều, giữ rõ chữ khi tăng tốc độ",
+  },
+  {
+    id: "en-AU-WilliamMultilingualNeural",
+    name: "William HD (Nam - Điềm tĩnh)",
+    gender: "male",
+    locale: "multilingual",
+    provider: "edge-tts",
+    badge: "Đa ngữ HD",
+    description: "Giọng trung trầm thanh thoát, hợp nghe nhanh lướt chương 1.25x–1.5x",
   },
 ];
 

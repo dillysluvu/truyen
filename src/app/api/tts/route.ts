@@ -1,17 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+import { normalizeVietnameseForTTS } from "@/lib/tts/textNormalizer";
+import { VIETNAMESE_NEURAL_VOICES } from "@/types/novel";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const ALLOWED_VOICES = new Set([
-  "vi-VN-HoaiMyNeural",
+const ALLOWED_VOICES = new Set(VIETNAMESE_NEURAL_VOICES.map((v) => v.id));
+
+// Voices that reliably deliver crisp 96kbps 24kHz mono MP3 on Edge TTS;
+// all others use 48kbps directly and any 96kbps transient drop falls back to 48kbps.
+const PREFER_96K_VOICES = new Set([
   "vi-VN-NamMinhNeural",
+  "en-US-AvaMultilingualNeural",
+  "en-US-EmmaMultilingualNeural",
+  "en-US-BrianMultilingualNeural",
+  "en-AU-WilliamMultilingualNeural",
 ]);
 
 const DEFAULT_VOICE = "vi-VN-HoaiMyNeural";
 const MAX_TEXT_LENGTH = 1500;
-const CACHE_MAX_ENTRIES = 40;
+const CACHE_MAX_ENTRIES = 120;
 
 // Lightweight LRU in-memory cache of recently synthesized MP3 buffers
 const audioCache = new Map<string, Buffer>();
@@ -69,7 +78,8 @@ async function synthesizeEdgeTTSOnce(
   text: string,
   voice: string,
   rate: number,
-  pitch: number
+  pitch: number,
+  outputFormat: OUTPUT_FORMAT
 ): Promise<Buffer> {
   const tts = new MsEdgeTTS({
     connectionTimeoutMs: 10000,
@@ -77,10 +87,7 @@ async function synthesizeEdgeTTSOnce(
   });
 
   try {
-    await tts.setMetadata(
-      voice,
-      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
-    );
+    await tts.setMetadata(voice, outputFormat);
 
     const { audioStream } = tts.toStream(text, {
       rate: formatRateProsody(rate),
@@ -132,18 +139,35 @@ async function synthesizeEdgeTTS(
     return cached;
   }
 
-  const maxAttempts = 3;
+  const formats: OUTPUT_FORMAT[] = PREFER_96K_VOICES.has(voice)
+    ? [
+        OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3,
+        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+      ]
+    : [
+        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+        OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
+      ];
+
   let lastError: unknown;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let attempt = 1; attempt <= formats.length; attempt++) {
     try {
-      const buffer = await synthesizeEdgeTTSOnce(text, voice, rate, pitch);
+      const buffer = await synthesizeEdgeTTSOnce(
+        text,
+        voice,
+        rate,
+        pitch,
+        formats[attempt - 1]
+      );
       setCachedAudio(cacheKey, buffer);
       return buffer;
     } catch (err) {
       lastError = err;
-      if (attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
+      if (attempt < formats.length) {
+        await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
       }
     }
   }
@@ -231,10 +255,11 @@ async function handleTTSRequest(
     );
   }
 
+  const normalized = normalizeVietnameseForTTS(rawText) || rawText;
   const text =
-    rawText.length > MAX_TEXT_LENGTH
-      ? rawText.slice(0, MAX_TEXT_LENGTH)
-      : rawText;
+    normalized.length > MAX_TEXT_LENGTH
+      ? normalized.slice(0, MAX_TEXT_LENGTH)
+      : normalized;
   const voice = normalizeVoice(params.voice);
   const rate = clampRate(params.rate);
   const pitch = clampPitch(params.pitch);
