@@ -1,8 +1,8 @@
 import { GoogleGenAI } from "@google/genai";
 import type { AIRequestPayload, AIResponsePayload } from "@/types/novel";
 
-const PRIMARY_MODEL = "gemini-2.5-flash";
-const FALLBACK_MODEL = "gemini-2.0-flash";
+const PRIMARY_MODEL = "gemini-3.8-flash";
+const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 function buildPrompt(payload: AIRequestPayload): string {
   const novelContext = payload.novelTitle
