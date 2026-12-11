@@ -111,12 +111,13 @@ targets:
         embed: true
         codeSign: true
       - sdk: ActivityKit.framework
+      - sdk: AppIntents.framework
       - sdk: WidgetKit.framework
       - sdk: SwiftData.framework
       - sdk: AVFoundation.framework
       - sdk: BackgroundTasks.framework
       - sdk: Network.framework
-      - sdk: Compression.framework
+      - sdk: libcompression.tbd
       - sdk: Security.framework
 
   MacThanhWidgets:
