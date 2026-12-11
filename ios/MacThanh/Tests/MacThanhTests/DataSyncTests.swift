@@ -986,27 +986,29 @@ final class DataSyncTests: XCTestCase {
         )
         let davTest = try await webdav.testConnection()
         XCTAssertTrue(davTest.contains("207"))
-        XCTAssertNil(try await webdav.pull())
+        let initialDavPull = try await webdav.pull()
+        XCTAssertNil(initialDavPull)
         try await webdav.push(payload: samplePayload)
-        XCTAssertEqual(try await webdav.pull()?.progress.first?.chapterIndex, 9)
+        let pulledDav = try await webdav.pull()
+        XCTAssertEqual(pulledDav?.progress.first?.chapterIndex, 9)
 
         // 2. GitHub Gist (auto-create then pull)
-        var resolvedId: String?
         let gist = GitHubGistSyncClient(
             token: "ghp_testtoken",
             gistId: "",
             urlSession: session,
-            onGistIdResolved: { resolvedId = $0 }
+            onGistIdResolved: { state.resolvedGistId = $0 }
         )
         try await gist.push(payload: samplePayload)
-        XCTAssertEqual(resolvedId, "gist-created-123")
+        XCTAssertEqual(state.resolvedGistId, "gist-created-123")
 
         let gistPuller = GitHubGistSyncClient(
             token: "ghp_testtoken",
             gistId: "gist-created-123",
             urlSession: session
         )
-        XCTAssertEqual(try await gistPuller.pull()?.progress.first?.chapterIndex, 9)
+        let pulledGist = try await gistPuller.pull()
+        XCTAssertEqual(pulledGist?.progress.first?.chapterIndex, 9)
 
         // 3. LAN Web Server
         let lan = WebServerSyncClient(
@@ -1014,9 +1016,11 @@ final class DataSyncTests: XCTestCase {
             token: "lan-secret",
             urlSession: session
         )
-        XCTAssertNil(try await lan.pull())
+        let initialLanPull = try await lan.pull()
+        XCTAssertNil(initialLanPull)
         try await lan.push(payload: samplePayload)
-        XCTAssertEqual(try await lan.pull()?.progress.first?.chapterIndex, 9)
+        let pulledLan = try await lan.pull()
+        XCTAssertEqual(pulledLan?.progress.first?.chapterIndex, 9)
     }
 
     @MainActor
@@ -1132,6 +1136,7 @@ private final class MockSyncServerState: @unchecked Sendable {
     private var _webdavStored: Data?
     private var _gistContent: String?
     private var _lanStored: Data?
+    private var _resolvedGistId: String?
 
     var webdavStored: Data? {
         get { lock.lock(); defer { lock.unlock() }; return _webdavStored }
@@ -1146,6 +1151,11 @@ private final class MockSyncServerState: @unchecked Sendable {
     var lanStored: Data? {
         get { lock.lock(); defer { lock.unlock() }; return _lanStored }
         set { lock.lock(); _lanStored = newValue; lock.unlock() }
+    }
+
+    var resolvedGistId: String? {
+        get { lock.lock(); defer { lock.unlock() }; return _resolvedGistId }
+        set { lock.lock(); _resolvedGistId = newValue; lock.unlock() }
     }
 }
 
@@ -1168,9 +1178,9 @@ private final class DataSyncMockURLProtocol: URLProtocol {
 
     override func startLoading() {
         let bodyData = request.httpBody ?? readStream(request.httpBodyStream)
-        box.lock.lock()
+        Self.box.lock.lock()
         let handler = Self.box.handler
-        box.lock.unlock()
+        Self.box.lock.unlock()
 
         guard let handler else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
