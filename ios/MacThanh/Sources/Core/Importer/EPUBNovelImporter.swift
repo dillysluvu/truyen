@@ -46,27 +46,70 @@ public struct EPUBNovelImporter: Sendable {
     )
     private static let drmMarkerRegex = compile(#"<(?:\w+:)?(?:EncryptedData|EncryptedKey|CipherData)\b"#)
     private static let strayAmpersandRegex = compile(#"&(?!(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);)"#)
+    private static let containerFullPathRegex = compile(#"full-path=["']([^"']+)["']"#)
+    private static let htmlTagRegex = compile(#"<[^>]+>"#)
+    private static let decimalEntityRegex = compile(#"&#(\d+);"#, caseInsensitive: false)
+    private static let hexEntityRegex = compile(#"&#x([0-9a-f]+);"#)
+    private static let navTocBlockRegex = compile(#"<nav\b[^>]*\b(?:epub:)?type=["'][^"']*\btoc\b[^"']*["'][^>]*>([\s\S]*?)<\/nav>"#)
+    private static let navAnyBlockRegex = compile(#"<nav\b[^>]*>([\s\S]*?)<\/nav>"#)
+    private static let navAnchorRegex = compile(#"<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>"#)
+    private static let imgSrcRegex = compile(#"<img\b[^>]*\bsrc=["']([^"']+)["']"#)
+    private static let svgImageHrefRegex = compile(#"<image\b[^>]*\b(?:xlink:)?href=["']([^"']+)["']"#)
+    private static let titleTagRegex = compile(#"<title[^>]*>([\s\S]*?)<\/title>"#)
+    private static let bodyTagRegex = compile(#"<body[^>]*>([\s\S]*?)<\/body>"#)
+    private static let scriptTagRegex = compile(#"<script[\s\S]*?<\/script>"#)
+    private static let styleTagRegex = compile(#"<style[\s\S]*?<\/style>"#)
+    private static let headingTagRegex = compile(#"<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>"#)
+    private static let lineBreakTagRegex = compile(#"<(?:br|hr)\s*\/?>"#)
+    private static let blockCloseTagRegex = compile(#"<\/(?:p|div|h[1-6]|li|blockquote|section|article|tr)>"#)
+    private static let anchorTagRegex = compile(#"<a\b[^>]*>([\s\S]*?)<\/a>"#)
+    private static let tocNavMarkerRegex = compile(#"<nav\b[^>]*\b(?:(?:epub:)?type=["'][^"']*\btoc\b|role=["'][^"']*\bdoc-toc\b)"#)
+    private static let bodyEpubTypeRegex = compile(#"<body\b[^>]*\b(?:epub:)?type=["']([^"']*)["']"#)
+    private static let spineTocAttrRegex = compile(#"<spine\b[^>]*\btoc=["']([^"']+)["']"#)
+    private static let metaTagRegex = compile(#"<meta\b([^>]+)\/?>"#)
+    private static let coverNameAttrRegex = compile(#"\bname=["'](cover)["']"#)
+    private static let contentAttrRegex = compile(#"\bcontent=["']([^"']+)["']"#)
+    private static let itemTagRegex = compile(#"<item\b([^>]+)\/?>"#)
+    private static let idAttrRegex = compile(#"\bid=["']([^"']+)["']"#)
+    private static let hrefAttrRegex = compile(#"\bhref=["']([^"']+)["']"#)
+    private static let mediaTypeAttrRegex = compile(#"\bmedia-type=["']([^"']+)["']"#)
+    private static let propertiesAttrRegex = compile(#"\bproperties=["']([^"']+)["']"#)
+    private static let itemrefTagRegex = compile(#"<itemref\b([^>]+)\/?>"#)
+    private static let idrefAttrRegex = compile(#"\bidref=["']([^"']+)["']"#)
+    private static let guideRefTagRegex = compile(#"<reference\b([^>]+)\/?>"#)
+    private static let typeAttrRegex = compile(#"\btype=["']([^"']+)["']"#)
+    private static let htmlStemSuffixRegex = compile(#"\.(x?html?|htm)$"#)
+    private static let epubExtensionSuffixRegex = compile(#"\.epub$"#)
+    private static let tokenSeparatorRegex = compile(#"[\s_.]+"#, caseInsensitive: false)
 
     public init() {}
 
-    public func parse(fileURL: URL, fileName: String? = nil) throws -> ParsedImportResult {
+    public func parse(
+        fileURL: URL,
+        fileName: String? = nil,
+        onProgress: (@Sendable (Int, Int) -> Void)? = nil
+    ) throws -> ParsedImportResult {
         let resolvedName = fileName ?? (fileURL.lastPathComponent.isEmpty ? "Truyện EPUB.epub" : fileURL.lastPathComponent)
         let resourceValues = try? fileURL.resourceValues(forKeys: [.isDirectoryKey])
         if resourceValues?.isDirectory == true {
             let directorySource = try DirectoryEPUBSource(rootURL: fileURL)
-            return try parse(source: directorySource, fileName: resolvedName)
+            return try parse(source: directorySource, fileName: resolvedName, onProgress: onProgress)
         }
 
         if let archive = try? Archive(url: fileURL, accessMode: .read) {
             let archiveSource = ArchiveEPUBSource(archive: archive)
-            return try parse(source: archiveSource, fileName: resolvedName)
+            return try parse(source: archiveSource, fileName: resolvedName, onProgress: onProgress)
         }
 
         let data = try Data(contentsOf: fileURL)
-        return try parse(data: data, fileName: resolvedName)
+        return try parse(data: data, fileName: resolvedName, onProgress: onProgress)
     }
 
-    public func parse(data: Data, fileName: String = "Truyện EPUB.epub") throws -> ParsedImportResult {
+    public func parse(
+        data: Data,
+        fileName: String = "Truyện EPUB.epub",
+        onProgress: (@Sendable (Int, Int) -> Void)? = nil
+    ) throws -> ParsedImportResult {
         let archive: Archive
         do {
             archive = try Archive(data: data, accessMode: .read)
@@ -75,12 +118,16 @@ public struct EPUBNovelImporter: Sendable {
         }
 
         let archiveSource = ArchiveEPUBSource(archive: archive)
-        return try parse(source: archiveSource, fileName: fileName)
+        return try parse(source: archiveSource, fileName: fileName, onProgress: onProgress)
     }
 
     // MARK: - Core EPUB Parsing Pipeline
 
-    private func parse(source: EPUBContentSource, fileName: String) throws -> ParsedImportResult {
+    private func parse(
+        source: EPUBContentSource,
+        fileName: String,
+        onProgress: (@Sendable (Int, Int) -> Void)?
+    ) throws -> ParsedImportResult {
         try checkDRMProtection(in: source)
 
         var opfPath: String?
@@ -92,9 +139,11 @@ public struct EPUBNovelImporter: Sendable {
             opfPath = source.allPaths.first(where: { $0.lowercased().hasSuffix(".opf") })
         }
 
-        var suggestedTitle = fileName
-            .replacingOccurrences(of: #"\.epub$"#, with: "", options: [.regularExpression, .caseInsensitive])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var suggestedTitle = VietnameseSpamStripper.replacingMatches(
+            Self.epubExtensionSuffixRegex,
+            in: fileName,
+            with: ""
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
         if suggestedTitle.isEmpty {
             suggestedTitle = "Truyện EPUB"
         }
@@ -298,81 +347,101 @@ public struct EPUBNovelImporter: Sendable {
         func extractChapters(
             from items: [SpineCandidate],
             minWords: Int,
-            ignoreExclusions: Bool
+            ignoreExclusions: Bool,
+            reportProgress: Bool
         ) {
             chapters.removeAll(keepingCapacity: true)
             totalRemovedSpam = 0
+            let totalItems = items.count
+            var processedCount = 0
 
             for spineItem in items {
-                let lowerPath = spineItem.path.lowercased()
-                if !ignoreExclusions {
-                    if excludedPaths.contains(lowerPath) { continue }
-                    if spineItem.properties.lowercased().split(separator: " ").contains("nav") { continue }
-                    if isExcludedFilenameOrId(hrefOrPath: spineItem.href, itemId: spineItem.id) { continue }
+                processedCount += 1
+                if reportProgress && (processedCount == 1 || processedCount % 20 == 0) {
+                    onProgress?(processedCount, totalItems)
                 }
 
-                guard let htmlData = source.readDataIfPresent(path: spineItem.path),
-                      let html = decodeHTMLString(htmlData) else {
-                    continue
-                }
+                autoreleasepool {
+                    let lowerPath = spineItem.path.lowercased()
+                    if !ignoreExclusions {
+                        if excludedPaths.contains(lowerPath) { return }
+                        if spineItem.properties.lowercased().split(separator: " ").contains("nav") { return }
+                        if isExcludedFilenameOrId(hrefOrPath: spineItem.href, itemId: spineItem.id) { return }
+                    }
 
-                let parsedPage = parseXHTMLPage(data: htmlData, html: html)
-                let stripResult = VietnameseSpamStripper.stripSpamLines(parsedPage.lines)
-                let rawParagraphs = VietnameseSpamStripper.splitParagraphs(stripResult.cleaned)
-                let tocLabel = tocLabelByPath[lowerPath]
+                    guard let htmlData = source.readDataIfPresent(path: spineItem.path),
+                          let html = decodeHTMLString(htmlData) else {
+                        return
+                    }
 
-                if !ignoreExclusions && isNonChapterEpubPage(
-                    parsed: parsedPage,
-                    tocLabel: tocLabel,
-                    cleanedParagraphs: rawParagraphs,
-                    suggestedTitle: suggestedTitle,
-                    suggestedAuthor: suggestedAuthor
-                ) {
-                    continue
-                }
+                    let parsedPage = parseXHTMLPage(data: htmlData, html: html)
+                    let stripResult = VietnameseSpamStripper.stripSpamLines(parsedPage.lines)
+                    let rawParagraphs = VietnameseSpamStripper.splitParagraphs(stripResult.cleaned)
+                    let tocLabel = tocLabelByPath[lowerPath]
 
-                if ignoreExclusions && isTocLikePage(parsedPage) {
-                    continue
-                }
+                    if !ignoreExclusions && isNonChapterEpubPage(
+                        parsed: parsedPage,
+                        tocLabel: tocLabel,
+                        cleanedParagraphs: rawParagraphs,
+                        suggestedTitle: suggestedTitle,
+                        suggestedAuthor: suggestedAuthor
+                    ) {
+                        return
+                    }
 
-                let chapterIndex = chapters.count + 1
-                let resolvedTitle = resolveEpubChapterTitle(
-                    chapterIndex: chapterIndex,
-                    headingTitle: parsedPage.headingTitle,
-                    headTitle: parsedPage.headTitle,
-                    tocLabel: tocLabel,
-                    firstParagraph: rawParagraphs.first,
-                    suggestedTitle: suggestedTitle
-                )
+                    if ignoreExclusions && isTocLikePage(parsedPage) {
+                        return
+                    }
 
-                let paragraphs = VietnameseSpamStripper.stripDuplicateChapterTitle(
-                    resolvedTitle,
-                    paragraphs: rawParagraphs
-                )
-                let wordCount = VietnameseSpamStripper.countWords(paragraphs)
-                if paragraphs.isEmpty || wordCount < minWords {
-                    continue
-                }
-
-                totalRemovedSpam += stripResult.removedCount
-                chapters.append(
-                    ParsedChapterInput(
-                        index: chapterIndex,
-                        title: resolvedTitle,
-                        paragraphs: paragraphs,
-                        wordCount: wordCount
+                    let chapterIndex = chapters.count + 1
+                    let resolvedTitle = resolveEpubChapterTitle(
+                        chapterIndex: chapterIndex,
+                        headingTitle: parsedPage.headingTitle,
+                        headTitle: parsedPage.headTitle,
+                        tocLabel: tocLabel,
+                        firstParagraph: rawParagraphs.first,
+                        suggestedTitle: suggestedTitle
                     )
-                )
+
+                    let paragraphs = VietnameseSpamStripper.stripDuplicateChapterTitle(
+                        resolvedTitle,
+                        paragraphs: rawParagraphs
+                    )
+                    let wordCount = VietnameseSpamStripper.countWords(paragraphs)
+                    if paragraphs.isEmpty || wordCount < minWords {
+                        return
+                    }
+
+                    totalRemovedSpam += stripResult.removedCount
+                    chapters.append(
+                        ParsedChapterInput(
+                            index: chapterIndex,
+                            title: resolvedTitle,
+                            paragraphs: paragraphs,
+                            wordCount: wordCount
+                        )
+                    )
+                }
+            }
+
+            if reportProgress && totalItems > 0 {
+                onProgress?(totalItems, totalItems)
             }
         }
 
         extractChapters(
             from: orderedSpineItems,
             minWords: VietnameseSpamStripper.minEPUBChapterWords,
-            ignoreExclusions: false
+            ignoreExclusions: false,
+            reportProgress: true
         )
         if chapters.isEmpty {
-            extractChapters(from: orderedSpineItems, minWords: 1, ignoreExclusions: false)
+            extractChapters(
+                from: orderedSpineItems,
+                minWords: 1,
+                ignoreExclusions: false,
+                reportProgress: true
+            )
         }
 
         // Rescue fallback when OPF spine yielded 0 chapters (e.g., broken OPF or combined HTML file)
@@ -382,7 +451,12 @@ public struct EPUBNovelImporter: Sendable {
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 .map { SpineCandidate(id: "", href: $0, path: $0, properties: "") }
 
-            extractChapters(from: allHTMLCandidates, minWords: 1, ignoreExclusions: true)
+            extractChapters(
+                from: allHTMLCandidates,
+                minWords: 1,
+                ignoreExclusions: true,
+                reportProgress: true
+            )
 
             // If still a single giant combined page with chapter headings, split with TXTNovelImporter
             if chapters.count <= 1 {
@@ -547,7 +621,7 @@ public struct EPUBNovelImporter: Sendable {
             return path
         }
         if let xml = decodeHTMLString(data),
-           let fallbackPath = firstCapture(pattern: #"full-path=["']([^"']+)["']"#, in: xml),
+           let fallbackPath = firstCapture(Self.containerFullPathRegex, in: xml),
            !fallbackPath.isEmpty {
             return fallbackPath
         }
@@ -619,73 +693,62 @@ public struct EPUBNovelImporter: Sendable {
         let title = extractXMLTagText(xml, tag: "title")
         let author = extractXMLTagText(xml, tag: "creator")
         let description = extractXMLTagText(xml, tag: "description")
-        let spineTocId = firstCapture(pattern: #"<spine\b[^>]*\btoc=["']([^"']+)["']"#, in: xml)
+        let spineTocId = firstCapture(Self.spineTocAttrRegex, in: xml)
 
         var coverMetaContent: String?
-        if let metaRegex = try? NSRegularExpression(pattern: #"<meta\b([^>]+)\/?>"#, options: [.caseInsensitive]) {
-            let range = NSRange(xml.startIndex..<xml.endIndex, in: xml)
-            for match in metaRegex.matches(in: xml, options: [], range: range) {
-                guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
-                let attrs = String(xml[attrRange])
-                if firstCapture(pattern: #"\bname=["'](cover)["']"#, in: attrs) != nil,
-                   let content = firstCapture(pattern: #"\bcontent=["']([^"']+)["']"#, in: attrs),
-                   !content.isEmpty {
-                    coverMetaContent = decodeXMLEntities(content).trimmingCharacters(in: .whitespacesAndNewlines)
-                    break
-                }
+        let xmlRange = NSRange(xml.startIndex..<xml.endIndex, in: xml)
+        for match in Self.metaTagRegex.matches(in: xml, options: [], range: xmlRange) {
+            guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
+            let attrs = String(xml[attrRange])
+            if firstCapture(Self.coverNameAttrRegex, in: attrs) != nil,
+               let content = firstCapture(Self.contentAttrRegex, in: attrs),
+               !content.isEmpty {
+                coverMetaContent = decodeXMLEntities(content).trimmingCharacters(in: .whitespacesAndNewlines)
+                break
             }
         }
 
         var manifest: [OPFManifestItem] = []
-        if let itemRegex = try? NSRegularExpression(pattern: #"<item\b([^>]+)\/?>"#, options: [.caseInsensitive]) {
-            let range = NSRange(xml.startIndex..<xml.endIndex, in: xml)
-            for match in itemRegex.matches(in: xml, options: [], range: range) {
-                guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
-                let attrs = String(xml[attrRange])
-                guard let id = firstCapture(pattern: #"\bid=["']([^"']+)["']"#, in: attrs),
-                      let href = firstCapture(pattern: #"\bhref=["']([^"']+)["']"#, in: attrs) else {
-                    continue
-                }
-                let mediaType = firstCapture(pattern: #"\bmedia-type=["']([^"']+)["']"#, in: attrs) ?? ""
-                let properties = firstCapture(pattern: #"\bproperties=["']([^"']+)["']"#, in: attrs) ?? ""
-                manifest.append(
-                    OPFManifestItem(
-                        id: decodeXMLEntities(id),
-                        href: decodeXMLEntities(href),
-                        mediaType: decodeXMLEntities(mediaType),
-                        properties: decodeXMLEntities(properties)
-                    )
-                )
+        for match in Self.itemTagRegex.matches(in: xml, options: [], range: xmlRange) {
+            guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
+            let attrs = String(xml[attrRange])
+            guard let id = firstCapture(Self.idAttrRegex, in: attrs),
+                  let href = firstCapture(Self.hrefAttrRegex, in: attrs) else {
+                continue
             }
+            let mediaType = firstCapture(Self.mediaTypeAttrRegex, in: attrs) ?? ""
+            let properties = firstCapture(Self.propertiesAttrRegex, in: attrs) ?? ""
+            manifest.append(
+                OPFManifestItem(
+                    id: decodeXMLEntities(id),
+                    href: decodeXMLEntities(href),
+                    mediaType: decodeXMLEntities(mediaType),
+                    properties: decodeXMLEntities(properties)
+                )
+            )
         }
 
         var spineRefs: [String] = []
-        if let itemrefRegex = try? NSRegularExpression(pattern: #"<itemref\b([^>]+)\/?>"#, options: [.caseInsensitive]) {
-            let range = NSRange(xml.startIndex..<xml.endIndex, in: xml)
-            for match in itemrefRegex.matches(in: xml, options: [], range: range) {
-                guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
-                let attrs = String(xml[attrRange])
-                if let idref = firstCapture(pattern: #"\bidref=["']([^"']+)["']"#, in: attrs) {
-                    spineRefs.append(decodeXMLEntities(idref))
-                }
+        for match in Self.itemrefTagRegex.matches(in: xml, options: [], range: xmlRange) {
+            guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
+            let attrs = String(xml[attrRange])
+            if let idref = firstCapture(Self.idrefAttrRegex, in: attrs) {
+                spineRefs.append(decodeXMLEntities(idref))
             }
         }
 
         var guideRefs: [OPFGuideReference] = []
-        if let guideRegex = try? NSRegularExpression(pattern: #"<reference\b([^>]+)\/?>"#, options: [.caseInsensitive]) {
-            let range = NSRange(xml.startIndex..<xml.endIndex, in: xml)
-            for match in guideRegex.matches(in: xml, options: [], range: range) {
-                guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
-                let attrs = String(xml[attrRange])
-                if let type = firstCapture(pattern: #"\btype=["']([^"']+)["']"#, in: attrs),
-                   let href = firstCapture(pattern: #"\bhref=["']([^"']+)["']"#, in: attrs) {
-                    guideRefs.append(
-                        OPFGuideReference(
-                            type: decodeXMLEntities(type),
-                            href: decodeXMLEntities(href)
-                        )
+        for match in Self.guideRefTagRegex.matches(in: xml, options: [], range: xmlRange) {
+            guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
+            let attrs = String(xml[attrRange])
+            if let type = firstCapture(Self.typeAttrRegex, in: attrs),
+               let href = firstCapture(Self.hrefAttrRegex, in: attrs) {
+                guideRefs.append(
+                    OPFGuideReference(
+                        type: decodeXMLEntities(type),
+                        href: decodeXMLEntities(href)
                     )
-                }
+                )
             }
         }
 
@@ -728,42 +791,29 @@ public struct EPUBNovelImporter: Sendable {
 
     private func parseNavTocLabels(navHtml: String, navDir: String) -> [String: String] {
         var labels: [String: String] = [:]
-        let navRegex = try? NSRegularExpression(
-            pattern: #"<nav\b[^>]*\b(?:epub:)?type=["'][^"']*\btoc\b[^"']*["'][^>]*>([\s\S]*?)<\/nav>"#,
-            options: [.caseInsensitive]
-        )
-        let fallbackNavRegex = try? NSRegularExpression(
-            pattern: #"<nav\b[^>]*>([\s\S]*?)<\/nav>"#,
-            options: [.caseInsensitive]
-        )
 
         var scope = navHtml
         let fullRange = NSRange(navHtml.startIndex..<navHtml.endIndex, in: navHtml)
-        if let match = navRegex?.firstMatch(in: navHtml, options: [], range: fullRange) ??
-            fallbackNavRegex?.firstMatch(in: navHtml, options: [], range: fullRange),
+        if let match = Self.navTocBlockRegex.firstMatch(in: navHtml, options: [], range: fullRange) ??
+            Self.navAnyBlockRegex.firstMatch(in: navHtml, options: [], range: fullRange),
            let groupRange = Range(match.range(at: 1), in: navHtml) {
             scope = String(navHtml[groupRange])
         }
 
-        if let anchorRegex = try? NSRegularExpression(
-            pattern: #"<a\b[^>]*\bhref=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>"#,
-            options: [.caseInsensitive]
-        ) {
-            let scopeRange = NSRange(scope.startIndex..<scope.endIndex, in: scope)
-            for match in anchorRegex.matches(in: scope, options: [], range: scopeRange) {
-                guard let hrefRange = Range(match.range(at: 1), in: scope),
-                      let textRange = Range(match.range(at: 2), in: scope) else { continue }
-                let href = String(scope[hrefRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if href.isEmpty || href.hasPrefix("#") ||
-                    href.lowercased().hasPrefix("http:") ||
-                    href.lowercased().hasPrefix("https:") ||
-                    href.lowercased().hasPrefix("mailto:") {
-                    continue
-                }
-                let rawLabel = stripTagsAndDecodeEntities(String(scope[textRange]))
-                let resolved = resolveZipPath(baseDir: navDir, href: href)
-                setTocLabelIfBetter(&labels, resolvedPath: resolved, label: rawLabel)
+        let scopeRange = NSRange(scope.startIndex..<scope.endIndex, in: scope)
+        for match in Self.navAnchorRegex.matches(in: scope, options: [], range: scopeRange) {
+            guard let hrefRange = Range(match.range(at: 1), in: scope),
+                  let textRange = Range(match.range(at: 2), in: scope) else { continue }
+            let href = String(scope[hrefRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if href.isEmpty || href.hasPrefix("#") ||
+                href.lowercased().hasPrefix("http:") ||
+                href.lowercased().hasPrefix("https:") ||
+                href.lowercased().hasPrefix("mailto:") {
+                continue
             }
+            let rawLabel = stripTagsAndDecodeEntities(String(scope[textRange]))
+            let resolved = resolveZipPath(baseDir: navDir, href: href)
+            setTocLabelIfBetter(&labels, resolvedPath: resolved, label: rawLabel)
         }
         return labels
     }
@@ -816,15 +866,7 @@ public struct EPUBNovelImporter: Sendable {
             return nil
         }
 
-        let patterns = [
-            #"<img\b[^>]*\bsrc=["']([^"']+)["']"#,
-            #"<image\b[^>]*\b(?:xlink:)?href=["']([^"']+)["']"#,
-        ]
-
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-                continue
-            }
+        for regex in [Self.imgSrcRegex, Self.svgImageHrefRegex] {
             let range = NSRange(html.startIndex..<html.endIndex, in: html)
             if let match = regex.firstMatch(in: html, options: [], range: range),
                let srcRange = Range(match.range(at: 1), in: html) {
@@ -889,51 +931,39 @@ public struct EPUBNovelImporter: Sendable {
     }
 
     private func parseHTMLFallback(_ html: String) -> ParsedHTMLPage {
-        let headTitle = firstCapture(
-            pattern: #"<title[^>]*>([\s\S]*?)<\/title>"#,
-            in: html
-        ).map { collapseWhitespace(stripTagsAndDecodeEntities($0)) }.flatMap { $0.isEmpty ? nil : $0 }
+        let headTitle = firstCapture(Self.titleTagRegex, in: html)
+            .map { collapseWhitespace(stripTagsAndDecodeEntities($0)) }
+            .flatMap { $0.isEmpty ? nil : $0 }
 
         let bodyHtml: String
-        if let bodyContent = firstCapture(pattern: #"<body[^>]*>([\s\S]*?)<\/body>"#, in: html) {
+        if let bodyContent = firstCapture(Self.bodyTagRegex, in: html) {
             bodyHtml = bodyContent
         } else {
             bodyHtml = html
         }
 
-        let cleanedBody = bodyHtml
-            .replacingOccurrences(of: #"<script[\s\S]*?<\/script>"#, with: "", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"<style[\s\S]*?<\/style>"#, with: "", options: [.regularExpression, .caseInsensitive])
+        var cleanedBody = VietnameseSpamStripper.replacingMatches(Self.scriptTagRegex, in: bodyHtml, with: "")
+        cleanedBody = VietnameseSpamStripper.replacingMatches(Self.styleTagRegex, in: cleanedBody, with: "")
 
         var headings: [String] = []
-        if let headingRegex = try? NSRegularExpression(
-            pattern: #"<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>"#,
-            options: [.caseInsensitive]
-        ) {
-            let range = NSRange(cleanedBody.startIndex..<cleanedBody.endIndex, in: cleanedBody)
-            for match in headingRegex.matches(in: cleanedBody, options: [], range: range) {
-                if headings.count >= 2 { break }
-                if let textRange = Range(match.range(at: 2), in: cleanedBody) {
-                    let text = collapseWhitespace(stripTagsAndDecodeEntities(String(cleanedBody[textRange])))
-                    if !text.isEmpty {
-                        headings.append(text)
-                    }
+        let cleanedRange = NSRange(cleanedBody.startIndex..<cleanedBody.endIndex, in: cleanedBody)
+        for match in Self.headingTagRegex.matches(in: cleanedBody, options: [], range: cleanedRange) {
+            if headings.count >= 2 { break }
+            if let textRange = Range(match.range(at: 2), in: cleanedBody) {
+                let text = collapseWhitespace(stripTagsAndDecodeEntities(String(cleanedBody[textRange])))
+                if !text.isEmpty {
+                    headings.append(text)
                 }
             }
         }
 
         let headingTitle = Self.combineHeadingCandidates(headings)
 
-        let withBreaks = cleanedBody
-            .replacingOccurrences(of: #"<(?:br|hr)\s*\/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(
-                of: #"<\/(?:p|div|h[1-6]|li|blockquote|section|article|tr)>"#,
-                with: "\n",
-                options: [.regularExpression, .caseInsensitive]
-            )
+        var withBreaks = VietnameseSpamStripper.replacingMatches(Self.lineBreakTagRegex, in: cleanedBody, with: "\n")
+        withBreaks = VietnameseSpamStripper.replacingMatches(Self.blockCloseTagRegex, in: withBreaks, with: "\n")
 
         let plainText = decodeXMLEntities(
-            withBreaks.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+            VietnameseSpamStripper.replacingMatches(Self.htmlTagRegex, in: withBreaks, with: "")
         )
         let lines = plainText
             .split(separator: "\n", omittingEmptySubsequences: false)
@@ -942,41 +972,29 @@ public struct EPUBNovelImporter: Sendable {
 
         var anchorCount = 0
         var anchorTextLength = 0
-        if let anchorRegex = try? NSRegularExpression(
-            pattern: #"<a\b[^>]*>([\s\S]*?)<\/a>"#,
-            options: [.caseInsensitive]
-        ) {
-            let range = NSRange(cleanedBody.startIndex..<cleanedBody.endIndex, in: cleanedBody)
-            for match in anchorRegex.matches(in: cleanedBody, options: [], range: range) {
-                if let textRange = Range(match.range(at: 1), in: cleanedBody) {
-                    let stripped = stripTagsAndDecodeEntities(String(cleanedBody[textRange]))
-                        .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
-                    if !stripped.isEmpty {
-                        anchorCount += 1
-                        anchorTextLength += stripped.count
-                    }
+        for match in Self.anchorTagRegex.matches(in: cleanedBody, options: [], range: cleanedRange) {
+            if let textRange = Range(match.range(at: 1), in: cleanedBody) {
+                let compactCount = stripTagsAndDecodeEntities(String(cleanedBody[textRange]))
+                    .unicodeScalars
+                    .filter { !CharacterSet.whitespacesAndNewlines.contains($0) }
+                    .count
+                if compactCount > 0 {
+                    anchorCount += 1
+                    anchorTextLength += compactCount
                 }
             }
         }
 
-        let hasTocNavMarker =
-            (try? NSRegularExpression(
-                pattern: #"<nav\b[^>]*\b(?:(?:epub:)?type=["'][^"']*\btoc\b|role=["'][^"']*\bdoc-toc\b)"#,
-                options: [.caseInsensitive]
-            ))
-            .map { VietnameseSpamStripper.matches($0, in: cleanedBody) } ?? false
+        let hasTocNavMarker = VietnameseSpamStripper.matches(Self.tocNavMarkerRegex, in: cleanedBody)
 
-        let hasSemanticBody =
-            (try? NSRegularExpression(
-                pattern: #"<body\b[^>]*\b(?:epub:)?type=["']([^"']*)["']"#,
-                options: [.caseInsensitive]
-            ))
-            .flatMap { regex -> Bool? in
-                let range = NSRange(html.startIndex..<html.endIndex, in: html)
-                guard let m = regex.firstMatch(in: html, options: [], range: range),
-                      let r = Range(m.range(at: 1), in: html) else { return nil }
-                return VietnameseSpamStripper.matches(Self.semanticExcludedBodyTypeRegex, in: String(html[r]))
-            } ?? false
+        let htmlRange = NSRange(html.startIndex..<html.endIndex, in: html)
+        let hasSemanticBody: Bool
+        if let m = Self.bodyEpubTypeRegex.firstMatch(in: html, options: [], range: htmlRange),
+           let r = Range(m.range(at: 1), in: html) {
+            hasSemanticBody = VietnameseSpamStripper.matches(Self.semanticExcludedBodyTypeRegex, in: String(html[r]))
+        } else {
+            hasSemanticBody = false
+        }
 
         return ParsedHTMLPage(
             headingTitle: headingTitle,
@@ -1012,13 +1030,12 @@ public struct EPUBNovelImporter: Sendable {
         let beforeHash = hrefOrPath.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? hrefOrPath
         let clean = (beforeHash.removingPercentEncoding ?? beforeHash).trimmingCharacters(in: .whitespacesAndNewlines)
         let base = clean.split(separator: "/").last.map(String.init) ?? clean
-        return base.replacingOccurrences(of: #"\.(x?html?|htm)$"#, with: "", options: [.regularExpression, .caseInsensitive])
+        return VietnameseSpamStripper.replacingMatches(Self.htmlStemSuffixRegex, in: base, with: "")
     }
 
     private func normalizeTokenName(_ name: String) -> String {
         let stripped = VietnameseSpamStripper.stripVietnameseDiacritics(name).lowercased()
-        return stripped
-            .replacingOccurrences(of: #"[\s_.]+"#, with: "-", options: .regularExpression)
+        return VietnameseSpamStripper.replacingMatches(Self.tokenSeparatorRegex, in: stripped, with: "-")
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 
@@ -1027,10 +1044,9 @@ public struct EPUBNovelImporter: Sendable {
             return true
         }
 
-        let totalBodyChars = parsed.lines
-            .joined()
-            .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
-            .count
+        let totalBodyChars = parsed.lines.reduce(0) { sum, line in
+            sum + line.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.count
+        }
 
         if parsed.anchorCount >= 3 && totalBodyChars > 0 &&
             Double(parsed.anchorTextLength) / Double(totalBodyChars) >= 0.45 {
@@ -1103,28 +1119,36 @@ public struct EPUBNovelImporter: Sendable {
             }
         }
 
+        if parsed.lines.count > 25 && hasExplicitChapterHeading {
+            return false
+        }
+
         let normBookTitle = VietnameseSpamStripper.normalizeTitleForCompare(suggestedTitle)
         let normAuthor = suggestedAuthor.map { VietnameseSpamStripper.normalizeTitleForCompare($0) } ?? ""
         var metadataLineCount = 0
         var nonMetadataLines: [String] = []
+        var nonMetadataWords = 0
 
         for line in parsed.lines {
             if VietnameseSpamStripper.matches(VietnameseSpamStripper.metadataLineRegex, in: line) {
                 metadataLineCount += 1
                 continue
             }
-            let normLine = VietnameseSpamStripper.normalizeTitleForCompare(line)
-            if !normLine.isEmpty && (normLine == normBookTitle || (!normAuthor.isEmpty && normLine == normAuthor)) {
-                continue
-            }
-            if VietnameseSpamStripper.isSpamLine(line) {
-                continue
+            if line.count <= 140 {
+                let normLine = VietnameseSpamStripper.normalizeTitleForCompare(line)
+                if !normLine.isEmpty && (normLine == normBookTitle || (!normAuthor.isEmpty && normLine == normAuthor)) {
+                    continue
+                }
             }
             nonMetadataLines.append(line)
+            nonMetadataWords += VietnameseSpamStripper.countWords([line])
+            if nonMetadataWords >= 60 && metadataLineCount == 0 && hasExplicitChapterHeading {
+                return false
+            }
         }
 
         if metadataLineCount > 0 {
-            let proseWords = VietnameseSpamStripper.countWords(nonMetadataLines)
+            let proseWords = nonMetadataWords
             if metadataLineCount >= 2 &&
                 (proseWords < 40 || Double(metadataLineCount) >= Double(parsed.lines.count) * 0.45) {
                 return true
@@ -1226,12 +1250,15 @@ public struct EPUBNovelImporter: Sendable {
     }
 
     private func stripTagsAndDecodeEntities(_ text: String) -> String {
-        decodeXMLEntities(
-            text.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
-        )
+        let stripped = text.contains("<")
+            ? VietnameseSpamStripper.replacingMatches(Self.htmlTagRegex, in: text, with: " ")
+            : text
+        return decodeXMLEntities(stripped)
     }
 
     private func decodeXMLEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+
         var output = text
             .replacingOccurrences(of: "&nbsp;", with: " ", options: .caseInsensitive)
             .replacingOccurrences(of: "&amp;", with: "&", options: .caseInsensitive)
@@ -1255,8 +1282,8 @@ public struct EPUBNovelImporter: Sendable {
             .replacingOccurrences(of: "&reg;", with: "®", options: .caseInsensitive)
             .replacingOccurrences(of: "&trade;", with: "™", options: .caseInsensitive)
 
-        if let decRegex = try? NSRegularExpression(pattern: #"&#(\d+);"#) {
-            let matches = decRegex.matches(
+        if output.contains("&#") {
+            let matches = Self.decimalEntityRegex.matches(
                 in: output,
                 options: [],
                 range: NSRange(output.startIndex..<output.endIndex, in: output)
@@ -1268,15 +1295,13 @@ public struct EPUBNovelImporter: Sendable {
                       let scalar = UnicodeScalar(code) else { continue }
                 output.replaceSubrange(fullRange, with: String(scalar))
             }
-        }
 
-        if let hexRegex = try? NSRegularExpression(pattern: #"&#x([0-9a-f]+);"#, options: [.caseInsensitive]) {
-            let matches = hexRegex.matches(
+            let hexMatches = Self.hexEntityRegex.matches(
                 in: output,
                 options: [],
                 range: NSRange(output.startIndex..<output.endIndex, in: output)
             ).reversed()
-            for match in matches {
+            for match in hexMatches {
                 guard let fullRange = Range(match.range(at: 0), in: output),
                       let hexRange = Range(match.range(at: 1), in: output),
                       let code = UInt32(output[hexRange], radix: 16),
@@ -1289,14 +1314,10 @@ public struct EPUBNovelImporter: Sendable {
     }
 
     private func collapseWhitespace(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        VietnameseSpamStripper.collapseWhitespace(text)
     }
 
-    private func firstCapture(pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return nil
-        }
+    private func firstCapture(_ regex: NSRegularExpression, in text: String) -> String? {
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         guard let match = regex.firstMatch(in: text, options: [], range: range),
               let captureRange = Range(match.range(at: 1), in: text) else {
@@ -1305,9 +1326,17 @@ public struct EPUBNovelImporter: Sendable {
         return String(text[captureRange])
     }
 
-    private static func compile(_ pattern: String) -> NSRegularExpression {
+    private func firstCapture(pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        return firstCapture(regex, in: text)
+    }
+
+    private static func compile(_ pattern: String, caseInsensitive: Bool = true) -> NSRegularExpression {
+        let options: NSRegularExpression.Options = caseInsensitive ? [.caseInsensitive] : []
         do {
-            return try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            return try NSRegularExpression(pattern: pattern, options: options)
         } catch {
             preconditionFailure("Invalid EPUB regex pattern: \(pattern) -> \(error)")
         }
@@ -1545,9 +1574,7 @@ public struct EPUBNovelImporter: Sendable {
             let local = EPUBNovelImporter.localElementName(elementName)
             guard local == activeMetadataTag else { return }
 
-            let cleaned = activeBuffer
-                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleaned = VietnameseSpamStripper.collapseWhitespace(activeBuffer)
 
             if !cleaned.isEmpty {
                 switch local {
@@ -1634,9 +1661,7 @@ public struct EPUBNovelImporter: Sendable {
             switch local {
             case "text":
                 if inText, !labelStack.isEmpty {
-                    let cleaned = textBuffer
-                        .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cleaned = VietnameseSpamStripper.collapseWhitespace(textBuffer)
                     if labelStack[labelStack.count - 1].isEmpty {
                         labelStack[labelStack.count - 1] = cleaned
                     }
@@ -1777,9 +1802,7 @@ public struct EPUBNovelImporter: Sendable {
 
             if local == "title" && inHeadTitle {
                 inHeadTitle = false
-                let cleaned = headTitleBuffer
-                    .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleaned = VietnameseSpamStripper.collapseWhitespace(headTitleBuffer)
                 if !cleaned.isEmpty && headTitle == nil {
                     headTitle = cleaned
                 }
@@ -1789,9 +1812,7 @@ public struct EPUBNovelImporter: Sendable {
             guard inBody else { return }
 
             if local == activeHeadingTag {
-                let cleaned = headingBuffer
-                    .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleaned = VietnameseSpamStripper.collapseWhitespace(headingBuffer)
                 if !cleaned.isEmpty && headings.count < 2 {
                     headings.append(cleaned)
                 }
@@ -1801,11 +1822,12 @@ public struct EPUBNovelImporter: Sendable {
 
             if local == "a" && inAnchor {
                 inAnchor = false
-                let compact = anchorBuffer
-                    .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
-                if !compact.isEmpty {
+                let compactCount = anchorBuffer.unicodeScalars
+                    .filter { !CharacterSet.whitespacesAndNewlines.contains($0) }
+                    .count
+                if compactCount > 0 {
                     anchorCount += 1
-                    anchorTextLength += compact.count
+                    anchorTextLength += compactCount
                 }
                 anchorBuffer = ""
             }
@@ -1821,9 +1843,7 @@ public struct EPUBNovelImporter: Sendable {
         }
 
         private func flushCurrentLine() {
-            let cleaned = currentLineBuffer
-                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleaned = VietnameseSpamStripper.collapseWhitespace(currentLineBuffer)
             if !cleaned.isEmpty {
                 lines.append(cleaned)
             }

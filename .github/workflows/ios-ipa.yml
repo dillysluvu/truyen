@@ -86,6 +86,68 @@ jobs:
             -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.sim_id }}" \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Inject personal API keys from GitHub Secrets (Release build only)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+          AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          MASK = 0x5A
+
+          def encode_swift_bytes(raw: str) -> str:
+              s = (raw or "").strip()
+              if not s:
+                  return "[]"
+              encoded = [b ^ MASK for b in s.encode("utf-8")]
+              return "[" + ", ".join(str(x) for x in encoded) + "]"
+
+          gem = os.environ.get("GEMINI_API_KEY", "").strip()
+          az_key = os.environ.get("AZURE_SPEECH_KEY", "").strip()
+          az_reg = os.environ.get("AZURE_SPEECH_REGION", "").strip()
+
+          swift = f"""import Foundation
+
+          public enum BundledPersonalSecrets: Sendable {{
+              private static let obfuscationMask: UInt8 = 0x5A
+              private static let geminiApiKeyBytes: [UInt8] = {encode_swift_bytes(gem)}
+              private static let azureSpeechKeyBytes: [UInt8] = {encode_swift_bytes(az_key)}
+              private static let azureSpeechRegionBytes: [UInt8] = {encode_swift_bytes(az_reg)}
+
+              public static func decodeObfuscated(_ bytes: [UInt8], mask: UInt8) -> String {{
+                  guard !bytes.isEmpty else {{ return "" }}
+                  let decoded = bytes.map {{ $0 ^ mask }}
+                  return String(decoding: decoded, as: UTF8.self)
+                      .trimmingCharacters(in: .whitespacesAndNewlines)
+              }}
+
+              public static var geminiApiKey: String {{
+                  decodeObfuscated(geminiApiKeyBytes, mask: obfuscationMask)
+              }}
+
+              public static var azureSpeechKey: String {{
+                  decodeObfuscated(azureSpeechKeyBytes, mask: obfuscationMask)
+              }}
+
+              public static var azureSpeechRegion: String {{
+                  decodeObfuscated(azureSpeechRegionBytes, mask: obfuscationMask)
+              }}
+          }}
+          """
+
+          target = Path("ios/MacThanh/Sources/Core/Storage/BundledPersonalSecrets.swift")
+          # Strip 10-space indentation from triple-quoted template cleanly
+          lines = [line[10:] if line.startswith("          ") else line for line in swift.splitlines()]
+          target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print(
+              f"Injected BundledPersonalSecrets.swift (gemini_present={len(gem) > 0}, "
+              f"azure_key_present={len(az_key) > 0}, azure_region_present={len(az_reg) > 0})"
+          )
+          PY
+
       - name: Build unsigned Release iOS app
         run: |
           xcodebuild \

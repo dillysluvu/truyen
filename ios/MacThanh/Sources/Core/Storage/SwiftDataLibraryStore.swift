@@ -464,9 +464,12 @@ public actor SwiftDataLibraryStore: LibraryStoring {
         let deduplicated = deduplicateChaptersById(chapters)
         guard !deduplicated.isEmpty else { return }
 
+        let priorAutosave = modelContext.autosaveEnabled
+        modelContext.autosaveEnabled = false
+        defer { modelContext.autosaveEnabled = priorAutosave }
+
         let groupedByNovel = Dictionary(grouping: deduplicated, by: \.novelId)
-        var pendingOps = 0
-        let chunkSize = 200
+        let chunkSize = 100
 
         for (novelId, novelChapters) in groupedByNovel {
             let targetNovelId = novelId
@@ -476,28 +479,32 @@ public actor SwiftDataLibraryStore: LibraryStoring {
                 )
             )
             var existingById: [String: ChapterEntity] = [:]
-            existingById.reserveCapacity(existingEntities.count)
-            for entity in existingEntities {
-                existingById[entity.id] = entity
+            if !existingEntities.isEmpty {
+                existingById.reserveCapacity(existingEntities.count)
+                for entity in existingEntities {
+                    existingById[entity.id] = entity
+                }
             }
 
-            for chapter in novelChapters {
-                if let existing = existingById[chapter.id] {
-                    existing.update(from: chapter)
-                } else {
-                    let inserted = ChapterEntity.fromDTO(chapter)
-                    modelContext.insert(inserted)
-                    existingById[chapter.id] = inserted
-                }
-                pendingOps += 1
-                if pendingOps >= chunkSize {
+            var start = 0
+            while start < novelChapters.count {
+                let end = min(start + chunkSize, novelChapters.count)
+                try autoreleasepool {
+                    for idx in start..<end {
+                        let chapter = novelChapters[idx]
+                        if let existing = existingById[chapter.id] {
+                            existing.update(from: chapter)
+                        } else {
+                            modelContext.insert(ChapterEntity.fromDTO(chapter))
+                        }
+                    }
                     try modelContext.save()
-                    pendingOps = 0
                 }
+                start = end
             }
         }
 
-        if saveAtEnd || pendingOps > 0 {
+        if saveAtEnd {
             try modelContext.save()
         }
     }
@@ -564,8 +571,23 @@ public actor SwiftDataLibraryStore: LibraryStoring {
     }
 
     private func deduplicateChaptersById(_ chapters: [ChapterDTO]) -> [ChapterDTO] {
+        var seen = Set<String>()
+        seen.reserveCapacity(chapters.count)
+        var needsRebuild = false
+        for chapter in chapters {
+            if chapter.id.isEmpty || chapter.wordCount <= 0 || !seen.insert(chapter.id).inserted {
+                needsRebuild = true
+                break
+            }
+        }
+        if !needsRebuild {
+            return chapters
+        }
+
         var byId: [String: ChapterDTO] = [:]
+        byId.reserveCapacity(chapters.count)
         var order: [String] = []
+        order.reserveCapacity(chapters.count)
         for chapter in chapters {
             let normalizedId = chapter.id.isEmpty ? "\(chapter.novelId)::\(chapter.index)" : chapter.id
             let normalized = ChapterDTO(

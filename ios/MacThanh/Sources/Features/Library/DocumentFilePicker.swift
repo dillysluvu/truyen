@@ -64,6 +64,17 @@ public enum MacThanhDocumentTypes {
             }
         }
 
+        // `UIDocumentPickerViewController(forOpeningContentTypes:asCopy: true)` already creates
+        // an app-owned copy in tmp/Inbox on the same APFS volume -> O(1) instant move.
+        if sourceURL.path.contains("/tmp/") || sourceURL.path.contains("-Inbox") {
+            if fm.fileExists(atPath: destinationURL.path) {
+                try? fm.removeItem(at: destinationURL)
+            }
+            if (try? fm.moveItem(at: sourceURL, to: destinationURL)) != nil {
+                return destinationURL
+            }
+        }
+
         var coordinatorError: NSError?
         var copyError: Error?
         let coordinator = NSFileCoordinator()

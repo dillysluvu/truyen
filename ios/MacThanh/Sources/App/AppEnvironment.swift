@@ -156,6 +156,7 @@ public final class AppEnvironment {
         await themeManager.load(from: libraryStore)
         applyInitialBrightThemeIfNeeded()
         await migrateLegacySecretsIfNeeded()
+        seedBundledPersonalSecretsIfNeeded()
         await ttsController.updateSettings(themeManager.settings.tts)
 
         await drainPendingShareImports()
@@ -849,6 +850,23 @@ public final class AppEnvironment {
             settings.azureSpeechRegion = nil
             themeManager.applySettings(settings)
             await themeManager.saveNow(to: libraryStore)
+        }
+    }
+
+    private func seedBundledPersonalSecretsIfNeeded() {
+        let pairs: [(String, String)] = [
+            (MacThanhKeychainKeys.geminiApiKey, BundledPersonalSecrets.geminiApiKey),
+            (MacThanhKeychainKeys.azureSpeechKey, BundledPersonalSecrets.azureSpeechKey),
+            (MacThanhKeychainKeys.azureSpeechRegion, BundledPersonalSecrets.azureSpeechRegion),
+        ]
+
+        for (key, bundledValue) in pairs {
+            guard !bundledValue.isEmpty else { continue }
+            let existing = (try? keychain.loadSecret(forKey: key))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if existing == nil || existing?.isEmpty == true {
+                try? keychain.saveSecret(bundledValue, forKey: key)
+            }
         }
     }
 

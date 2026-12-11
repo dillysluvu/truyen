@@ -72,6 +72,11 @@ public final class DualBusAudioEngine {
     private var playbackGeneration: UInt64 = 0
     private var activeContinuation: CheckedContinuation<ScheduledSpeechOutcome, Error>?
 
+    private var fallbackPlayer: AVAudioPlayer?
+    private var fallbackDelegate: FallbackAudioPlayerDelegate?
+    private var fallbackTempFileURL: URL?
+
+    public private(set) var currentMasterVolume: Float = 1.0
     public var timePitchOverlap: Float { timePitchUnit.overlap }
     public var isTimePitchBypassed: Bool { timePitchUnit.bypass }
     public var isStudioEQBypassed: Bool { studioEQUnit.bypass }
@@ -95,11 +100,14 @@ public final class DualBusAudioEngine {
     public func configureAudioSession() throws {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(
-                .playback,
-                mode: .spokenAudio,
-                options: [.allowBluetoothA2DP, .allowAirPlay]
-            )
+            // Do NOT pass [.allowBluetoothA2DP, .allowAirPlay] to .playback — those options
+            // are only valid for .playAndRecord and throw OSStatus -50 (paramErr) on iPhone.
+            // .playback routes to Bluetooth A2DP and AirPlay automatically.
+            do {
+                try session.setCategory(.playback, mode: .spokenAudio, options: [])
+            } catch {
+                try session.setCategory(.playback)
+            }
             try session.setActive(true)
             isAudioSessionConfigured = true
         } catch {
@@ -113,10 +121,23 @@ public final class DualBusAudioEngine {
         }
         wireGraphIfNeeded()
         if !engine.isRunning {
+            engine.prepare()
             do {
                 try engine.start()
             } catch {
-                throw DualBusAudioError.engineStartFailed(error.localizedDescription)
+                // One clean self-healing reset and retry before bubbling up
+                engine.stop()
+                engine.reset()
+                ambientEngine?.detach()
+                isGraphWired = false
+                try configureAudioSession()
+                wireGraphIfNeeded()
+                engine.prepare()
+                do {
+                    try engine.start()
+                } catch {
+                    throw DualBusAudioError.engineStartFailed(error.localizedDescription)
+                }
             }
         }
     }
@@ -158,73 +179,76 @@ public final class DualBusAudioEngine {
             isTemporary = true
         }
 
-        let pcmBuffer: AVAudioPCMBuffer
+        // Prefer AVAudioEngine dual-bus playback; seamlessly fall back to AVAudioPlayer
+        // if AVAudioEngine fails to start or convert on device.
         do {
-            pcmBuffer = try Self.convertAudioFileToCanonicalBuffer(
+            try ensureEngineRunning()
+            let pcmBuffer = try Self.convertAudioFileToCanonicalBuffer(
                 at: fileURL,
                 targetFormat: canonicalFormat
             )
-        } catch {
+
+            // Converted PCM buffer is now in memory; delete temp encoded file immediately.
             if isTemporary {
                 removeTemporaryFile(fileURL)
             }
-            throw error
-        }
 
-        // Converted PCM buffer is now in memory; delete temp encoded file immediately.
-        if isTemporary {
-            removeTemporaryFile(fileURL)
-        }
+            applyTimePitch(rate: rate, pitch: pitch, applyClientSideRate: applyClientSideRate)
 
-        wireGraphIfNeeded()
-        applyTimePitch(rate: rate, pitch: pitch, applyClientSideRate: applyClientSideRate)
+            currentBufferFrameLength = AVAudioFramePosition(pcmBuffer.frameLength)
+            currentBufferSampleRate = max(1.0, pcmBuffer.format.sampleRate)
+            setSpeechDucking(active: true)
 
-        if !isAudioSessionConfigured {
-            try configureAudioSession()
-        }
-        if !engine.isRunning {
-            do {
-                try engine.start()
-            } catch {
-                throw DualBusAudioError.engineStartFailed(error.localizedDescription)
-            }
-        }
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<ScheduledSpeechOutcome, Error>) in
+                    self.activeContinuation = continuation
+                    self.speechPlayerNode.stop()
 
-        currentBufferFrameLength = AVAudioFramePosition(pcmBuffer.frameLength)
-        currentBufferSampleRate = max(1.0, pcmBuffer.format.sampleRate)
-        setSpeechDucking(active: true)
+                    self.speechPlayerNode.scheduleBuffer(
+                        pcmBuffer,
+                        at: nil,
+                        options: [],
+                        completionCallbackType: .dataPlayedBack
+                    ) { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            guard self.playbackGeneration == myGeneration else { return }
+                            self.finishActiveContinuation(with: .completed)
+                        }
+                    }
 
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<ScheduledSpeechOutcome, Error>) in
-                self.activeContinuation = continuation
-                self.speechPlayerNode.stop()
-
-                self.speechPlayerNode.scheduleBuffer(
-                    pcmBuffer,
-                    at: nil,
-                    options: [],
-                    completionCallbackType: .dataPlayedBack
-                ) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        guard self.playbackGeneration == myGeneration else { return }
-                        self.finishActiveContinuation(with: .completed)
+                    self.speechPlayerNode.play()
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.playbackGeneration == myGeneration {
+                        self.stopSpeech()
                     }
                 }
-
-                self.speechPlayerNode.play()
             }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if self.playbackGeneration == myGeneration {
-                    self.stopSpeech()
+        } catch {
+            if Task.isCancelled {
+                if isTemporary {
+                    removeTemporaryFile(fileURL)
                 }
+                throw error
             }
+
+            return try await playWithFallbackAudioPlayer(
+                fileURL: fileURL,
+                isTemporary: isTemporary,
+                rate: rate,
+                applyClientSideRate: applyClientSideRate,
+                generation: myGeneration
+            )
         }
     }
 
     public func pauseSpeech() {
+        if let fallbackPlayer, fallbackPlayer.isPlaying {
+            fallbackPlayer.pause()
+        }
         if speechPlayerNode.isPlaying {
             speechPlayerNode.pause()
         }
@@ -232,6 +256,17 @@ public final class DualBusAudioEngine {
     }
 
     public func resumeSpeech() throws {
+        if let fallbackPlayer {
+            if !isAudioSessionConfigured {
+                try? configureAudioSession()
+            }
+            if !fallbackPlayer.isPlaying {
+                fallbackPlayer.play()
+            }
+            setSpeechDucking(active: true)
+            return
+        }
+
         try ensureEngineRunning()
         if !speechPlayerNode.isPlaying {
             speechPlayerNode.play()
@@ -241,6 +276,7 @@ public final class DualBusAudioEngine {
 
     public func stopSpeech() {
         playbackGeneration &+= 1
+        stopFallbackPlayer()
         speechPlayerNode.stop()
         currentBufferFrameLength = 0
         setSpeechDucking(active: false)
@@ -256,21 +292,35 @@ public final class DualBusAudioEngine {
             // Map -20...+20 Hz offset into subtle -500...+500 cents
             timePitchUnit.pitch = safePitchHz * 25.0
             timePitchUnit.bypass = isUnity
+            fallbackPlayer?.rate = safeRate
         } else {
             timePitchUnit.rate = 1.0
             timePitchUnit.pitch = 0.0
             timePitchUnit.bypass = true
+            fallbackPlayer?.rate = 1.0
         }
     }
 
-    /// Applies the sleep-timer fade volume (`0.0...1.0`) to `engine.mainMixerNode.outputVolume`.
+    /// Clamps a master volume factor into `0.0...1.0`.
+    public nonisolated static func clampMasterVolume(_ volumeFactor: Double) -> Float {
+        volumeFactor.isFinite ? Float(min(1.0, max(0.0, volumeFactor))) : 1.0
+    }
+
+    /// Applies the sleep-timer fade volume (`0.0...1.0`) to `engine.mainMixerNode.outputVolume`
+    /// and any active fallback `AVAudioPlayer`.
     public func setMasterOutputVolume(_ volumeFactor: Double) {
-        let clamped = volumeFactor.isFinite ? Float(min(1.0, max(0.0, volumeFactor))) : 1.0
+        let clamped = Self.clampMasterVolume(volumeFactor)
+        currentMasterVolume = clamped
         engine.mainMixerNode.outputVolume = clamped
+        fallbackPlayer?.volume = clamped
     }
 
     /// Returns the normalized playback fraction (`0...1`) inside the currently playing audio buffer.
     public func currentPlaybackFraction() -> Double {
+        if let fallbackPlayer, fallbackPlayer.duration > 0 {
+            let frac = fallbackPlayer.currentTime / fallbackPlayer.duration
+            return min(1.0, max(0.0, frac))
+        }
         guard currentBufferFrameLength > 0,
               let nodeTime = speechPlayerNode.lastRenderTime,
               let playerTime = speechPlayerNode.playerTime(forNodeTime: nodeTime) else {
@@ -282,6 +332,9 @@ public final class DualBusAudioEngine {
 
     /// Returns elapsed and total seconds of the current audio buffer, if known.
     public func currentAudioTiming() -> (elapsed: TimeInterval, duration: TimeInterval) {
+        if let fallbackPlayer, fallbackPlayer.duration > 0 {
+            return (fallbackPlayer.currentTime, fallbackPlayer.duration)
+        }
         guard currentBufferFrameLength > 0, currentBufferSampleRate > 0 else {
             return (0, 0)
         }
@@ -524,6 +577,7 @@ public final class DualBusAudioEngine {
     }
 
     private func cancelActiveSpeech(outcome: ScheduledSpeechOutcome) {
+        stopFallbackPlayer()
         speechPlayerNode.stop()
         finishActiveContinuation(with: outcome)
     }
@@ -532,6 +586,110 @@ public final class DualBusAudioEngine {
         guard let continuation = activeContinuation else { return }
         activeContinuation = nil
         continuation.resume(returning: outcome)
+    }
+
+    private func failActiveContinuation(with error: Error) {
+        guard let continuation = activeContinuation else { return }
+        activeContinuation = nil
+        continuation.resume(throwing: error)
+    }
+
+    private func playWithFallbackAudioPlayer(
+        fileURL: URL,
+        isTemporary: Bool,
+        rate: Double,
+        applyClientSideRate: Bool,
+        generation: UInt64
+    ) async throws -> ScheduledSpeechOutcome {
+        if !isAudioSessionConfigured {
+            try? configureAudioSession()
+        }
+
+        let player: AVAudioPlayer
+        do {
+            player = try AVAudioPlayer(contentsOf: fileURL)
+        } catch {
+            if isTemporary {
+                removeTemporaryFile(fileURL)
+            }
+            throw DualBusAudioError.audioFileLoadFailed(error.localizedDescription)
+        }
+
+        player.enableRate = true
+        let safeRate = rate.isFinite ? Float(min(2.5, max(0.75, rate))) : 1.0
+        player.rate = applyClientSideRate ? safeRate : 1.0
+        player.volume = currentMasterVolume
+
+        let delegate = FallbackAudioPlayerDelegate(
+            onDidFinish: { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else {
+                        if isTemporary {
+                            try? FileManager.default.removeItem(at: fileURL)
+                        }
+                        return
+                    }
+                    guard self.playbackGeneration == generation else { return }
+                    self.stopFallbackPlayer()
+                    self.setSpeechDucking(active: false)
+                    self.finishActiveContinuation(with: .completed)
+                }
+            },
+            onDecodeError: { [weak self] error in
+                Task { @MainActor [weak self] in
+                    guard let self else {
+                        if isTemporary {
+                            try? FileManager.default.removeItem(at: fileURL)
+                        }
+                        return
+                    }
+                    guard self.playbackGeneration == generation else { return }
+                    self.stopFallbackPlayer()
+                    self.setSpeechDucking(active: false)
+                    self.failActiveContinuation(
+                        with: error ?? DualBusAudioError.audioFileLoadFailed("Lỗi giải mã âm thanh AVAudioPlayer.")
+                    )
+                }
+            }
+        )
+
+        player.delegate = delegate
+        player.prepareToPlay()
+
+        fallbackPlayer = player
+        fallbackDelegate = delegate
+        fallbackTempFileURL = isTemporary ? fileURL : nil
+        setSpeechDucking(active: true)
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<ScheduledSpeechOutcome, Error>) in
+                self.activeContinuation = continuation
+                if !player.play() {
+                    self.stopFallbackPlayer()
+                    self.setSpeechDucking(active: false)
+                    self.failActiveContinuation(
+                        with: DualBusAudioError.engineStartFailed("Không thể phát tệp âm thanh dự phòng.")
+                    )
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.playbackGeneration == generation {
+                    self.stopSpeech()
+                }
+            }
+        }
+    }
+
+    private func stopFallbackPlayer() {
+        fallbackPlayer?.stop()
+        fallbackPlayer = nil
+        fallbackDelegate = nil
+        if let tempURL = fallbackTempFileURL {
+            fallbackTempFileURL = nil
+            removeTemporaryFile(tempURL)
+        }
     }
 
     private func removeTemporaryFile(_ url: URL) {
@@ -672,5 +830,26 @@ private final class DualBusCleanupBag: @unchecked Sendable {
         for url in files {
             try? FileManager.default.removeItem(at: url)
         }
+    }
+}
+
+private final class FallbackAudioPlayerDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
+    private let onDidFinish: @Sendable (Bool) -> Void
+    private let onDecodeError: @Sendable (Error?) -> Void
+
+    init(
+        onDidFinish: @escaping @Sendable (Bool) -> Void,
+        onDecodeError: @escaping @Sendable (Error?) -> Void
+    ) {
+        self.onDidFinish = onDidFinish
+        self.onDecodeError = onDecodeError
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        onDidFinish(flag)
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        onDecodeError(error)
     }
 }

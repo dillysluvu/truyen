@@ -1111,6 +1111,136 @@ final class DataSyncTests: XCTestCase {
         XCTAssertFalse(pushedText.contains("geminiApiKey"))
         XCTAssertTrue(pushedText.contains("bm-remote-1"))
     }
+
+    // MARK: - Large EPUB Performance, Progress & BundledPersonalSecrets Tests
+
+    func testLarge250ChapterEPUBImportProgressAndSwiftDataBatchUpsert() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LargeEPUB-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let metaInfDir = tempDir.appendingPathComponent("META-INF", isDirectory: true)
+        let oebpsDir = tempDir.appendingPathComponent("OEBPS", isDirectory: true)
+        try FileManager.default.createDirectory(at: metaInfDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: oebpsDir, withIntermediateDirectories: true)
+
+        let containerXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+          <rootfiles>
+            <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+          </rootfiles>
+        </container>
+        """
+        try Data(containerXML.utf8).write(to: metaInfDir.appendingPathComponent("container.xml"))
+
+        let chapterCount = 250
+        var manifestItems = ""
+        var spineRefs = ""
+        for idx in 1...chapterCount {
+            manifestItems += "<item id=\"c\(idx)\" href=\"c\(idx).xhtml\" media-type=\"application/xhtml+xml\"/>\n"
+            spineRefs += "<itemref idref=\"c\(idx)\"/>\n"
+
+            let html = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+              <body>
+                <h1>Chương \(idx): Hành Trình Tập \(idx)</h1>
+                <p>Đoạn mở đầu của chương \(idx) kể về thiếu niên bước đi trong màn sương sớm nơi núi rừng Đại Khư hùng vĩ, mang theo thanh kiếm cũ và ý chí kiên cường không lùi bước trước gian nan thử thách.</p>
+                <p>Ánh nắng ban mai xuyên qua tán lá xanh thẳm, soi rọi con đường đá quanh co dẫn tới đỉnh núi mây phủ mờ sương.</p>
+              </body>
+            </html>
+            """
+            try Data(html.utf8).write(to: oebpsDir.appendingPathComponent("c\(idx).xhtml"))
+        }
+
+        let opfXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:title>Trường Thiên Tiểu Thuyết</dc:title>
+            <dc:creator>Mặc Khách</dc:creator>
+          </metadata>
+          <manifest>\(manifestItems)</manifest>
+          <spine>\(spineRefs)</spine>
+        </package>
+        """
+        try Data(opfXML.utf8).write(to: oebpsDir.appendingPathComponent("content.opf"))
+
+        let epubURL = tempDir.appendingPathComponent("Large250.epub")
+        let archive = try Archive(url: epubURL, accessMode: .create)
+        try archive.addEntry(with: "META-INF/container.xml", relativeTo: tempDir)
+        try archive.addEntry(with: "OEBPS/content.opf", relativeTo: tempDir)
+        for idx in 1...chapterCount {
+            try archive.addEntry(with: "OEBPS/c\(idx).xhtml", relativeTo: tempDir)
+        }
+
+        final class ProgressRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _events: [(Int, Int)] = []
+            func record(_ done: Int, _ total: Int) {
+                lock.lock()
+                _events.append((done, total))
+                lock.unlock()
+            }
+            var events: [(Int, Int)] {
+                lock.lock()
+                defer { lock.unlock() }
+                return _events
+            }
+        }
+
+        let recorder = ProgressRecorder()
+        let importer = CompositeNovelImporter()
+        let startTime = Date()
+        let outcome = try await importer.parseFile(at: epubURL) { done, total in
+            recorder.record(done, total)
+        }
+        let elapsed = Date().timeIntervalSince(startTime)
+
+        guard case .novel(let parsed) = outcome else {
+            return XCTFail("Expected .novel outcome for 250-chapter EPUB")
+        }
+
+        XCTAssertEqual(parsed.suggestedTitle, "Trường Thiên Tiểu Thuyết")
+        XCTAssertEqual(parsed.chapters.count, chapterCount)
+        XCTAssertEqual(parsed.chapters.first?.title, "Chương 1: Hành Trình Tập 1")
+        XCTAssertEqual(parsed.chapters.last?.title, "Chương 250: Hành Trình Tập 250")
+        XCTAssertLessThan(elapsed, 15.0)
+
+        let events = recorder.events
+        XCTAssertFalse(events.isEmpty)
+        XCTAssertEqual(events.last?.0, chapterCount)
+        XCTAssertEqual(events.last?.1, chapterCount)
+
+        // Verify chunked SwiftData batch upsert stores all 250 chapters cleanly
+        let container = try MacThanhModelContainer.create(inMemory: true)
+        let store = SwiftDataLibraryStore(modelContainer: container)
+        let novelId = "truong-thien-250"
+        try await store.upsertNovel(
+            NovelDTO(id: novelId, title: parsed.suggestedTitle, author: "Mặc Khách", chapterCount: chapterCount)
+        )
+        let dtos = parsed.chapters.map {
+            ChapterDTO(novelId: novelId, index: $0.index, title: $0.title, paragraphs: $0.paragraphs, wordCount: $0.wordCount)
+        }
+        try await store.upsertChapters(dtos)
+        let stored = try await store.fetchChapters(novelId: novelId)
+        XCTAssertEqual(stored.count, chapterCount)
+        XCTAssertEqual(stored.last?.index, chapterCount)
+    }
+
+    func testBundledPersonalSecretsDecodeObfuscated() {
+        let mask: UInt8 = 0x5A
+        let sample = "AIzaSy-Test-Key-123"
+        let encoded = Array(sample.utf8).map { $0 ^ mask }
+        XCTAssertEqual(BundledPersonalSecrets.decodeObfuscated(encoded, mask: mask), sample)
+        XCTAssertEqual(BundledPersonalSecrets.decodeObfuscated([], mask: mask), "")
+        // Committed repo defaults must remain empty
+        XCTAssertEqual(BundledPersonalSecrets.geminiApiKey, "")
+        XCTAssertEqual(BundledPersonalSecrets.azureSpeechKey, "")
+        XCTAssertEqual(BundledPersonalSecrets.azureSpeechRegion, "")
+    }
 }
 
 // MARK: - Test Doubles

@@ -563,6 +563,46 @@ final class AudioTTSTests: XCTestCase {
         )
         XCTAssertEqual(OfflineVoicePackManager.qualityTier(for: []), .unavailable)
     }
+
+    // MARK: - DualBusAudioEngine Session Resilience & Volume Clamping
+
+    @MainActor
+    func testDualBusAudioEngineSessionResilienceAndVolumeClamping() throws {
+        let ambient = ProceduralAmbientEngine()
+        let engine = DualBusAudioEngine(ambient: ambient, studioEQEnabled: true)
+
+        // Volume clamping invariants
+        XCTAssertEqual(DualBusAudioEngine.clampMasterVolume(-0.5), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(DualBusAudioEngine.clampMasterVolume(2.0), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(DualBusAudioEngine.clampMasterVolume(.nan), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(DualBusAudioEngine.clampMasterVolume(0.42), 0.42, accuracy: 0.0001)
+
+        engine.setMasterOutputVolume(0.35)
+        XCTAssertEqual(engine.currentMasterVolume, 0.35, accuracy: 0.0001)
+        engine.setMasterOutputVolume(1.5)
+        XCTAssertEqual(engine.currentMasterVolume, 1.0, accuracy: 0.0001)
+
+        // Rate bypass at 1.0x vs active at 1.25x and server-side rate bypass
+        engine.applyTimePitch(rate: 1.0, pitch: 0.0, applyClientSideRate: true)
+        XCTAssertTrue(engine.isTimePitchBypassed)
+        engine.applyTimePitch(rate: 1.25, pitch: 0.0, applyClientSideRate: true)
+        XCTAssertFalse(engine.isTimePitchBypassed)
+        engine.applyTimePitch(rate: 1.5, pitch: 5.0, applyClientSideRate: false)
+        XCTAssertTrue(engine.isTimePitchBypassed)
+
+        // Configure AVAudioSession without illegal .playback options (must not throw OSStatus -50)
+        XCTAssertNoThrow(try engine.configureAudioSession())
+        // Exercise self-healing engine start path (tolerant of headless CI VMs without audio HAL)
+        _ = try? engine.ensureEngineRunning()
+
+        // Pause/stop idempotency and fraction bounds when idle
+        engine.pauseSpeech()
+        engine.stopSpeech()
+        XCTAssertEqual(engine.currentPlaybackFraction(), 0.0, accuracy: 0.0001)
+        let timing = engine.currentAudioTiming()
+        XCTAssertEqual(timing.elapsed, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(timing.duration, 0.0, accuracy: 0.0001)
+    }
 }
 
 private final class AudioMockURLProtocol: URLProtocol {

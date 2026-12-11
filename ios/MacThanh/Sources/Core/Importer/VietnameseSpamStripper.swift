@@ -15,7 +15,7 @@ public enum VietnameseSpamStripper {
 
     // MARK: - Compiled Regex Patterns (matching src/lib/db/importer.ts)
 
-    private static let spamPatterns: [NSRegularExpression] = compileAll([
+    private static let spamPatternStrings: [String] = [
         #"truyện\s*(được\s*)?(đăng(?:\s*tải)?|cập\s*nhật|tải|chia\s*sẻ)\s*tại"#,
         #"đọc\s*(truyện\s*)?(full|nhanh\s*nhất|mới\s*nhất)?\s*tại"#,
         #"^nguồn\s*[:：]"#,
@@ -26,7 +26,11 @@ public enum VietnameseSpamStripper {
         #"^[=\-*~_#]{4,}$"#,
         #"^(chúc\s*các\s*bạn\s*đọc\s*truyện\s*vui\s*vẻ|cảm\s*ơn\s*đã\s*đọc)"#,
         #"^(bạn\s*đang\s*đọc\s*truyện\s*tại|mời\s*bạn\s*đọc\s*tiếp\s*tại)"#,
-    ], caseInsensitive: true)
+    ]
+
+    private static let combinedSpamRegex: NSRegularExpression = compile(
+        spamPatternStrings.map { "(?:\($0))" }.joined(separator: "|")
+    )
 
     public static let chapterHeadingRegex = compile(
         #"^(?:(?:quyển|tập|phần)\s*(?:thứ\s*)?\d+[\s:：.\-–—·]*)*(?:chương|hồi|tiết|chapter)\s*(?:thứ\s*)?\d+(?:\s*[:：.\-–—·]\s*.*)?$"#
@@ -74,19 +78,27 @@ public enum VietnameseSpamStripper {
         cleaned.reserveCapacity(lines.count)
         var removedCount = 0
 
-        for rawLine in lines {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                cleaned.append("")
-                continue
-            }
+        let chunkSize = 500
+        var index = 0
+        while index < lines.count {
+            let end = min(index + chunkSize, lines.count)
+            autoreleasepool {
+                for i in index..<end {
+                    let trimmed = lines[i].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        cleaned.append("")
+                        continue
+                    }
 
-            if isSpamLine(trimmed) {
-                removedCount += 1
-                continue
-            }
+                    if isSpamLine(trimmed) {
+                        removedCount += 1
+                        continue
+                    }
 
-            cleaned.append(trimmed)
+                    cleaned.append(trimmed)
+                }
+            }
+            index = end
         }
 
         return SpamStripResult(cleaned: cleaned, removedCount: removedCount)
@@ -94,8 +106,13 @@ public enum VietnameseSpamStripper {
 
     public static func isSpamLine(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        return spamPatterns.contains { matches($0, in: trimmed) }
+        guard !trimmed.isEmpty, trimmed.count <= 260 else { return false }
+        return matches(combinedSpamRegex, in: trimmed)
+    }
+
+    public static func collapseWhitespace(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .joined(separator: " ")
     }
 
     public static func splitParagraphs(_ lines: [String]) -> [String] {

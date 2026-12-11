@@ -7,10 +7,22 @@ public final class CompositeNovelImporter: NovelImporting {
     public init() {}
 
     public func parseFile(at url: URL) async throws -> ImportParseOutcome {
+        try await parseFile(at: url, onProgress: nil)
+    }
+
+    public func parseFile(
+        at url: URL,
+        onProgress: (@Sendable (Int, Int) -> Void)?
+    ) async throws -> ImportParseOutcome {
         let epub = epubImporter
         let txt = txtImporter
         return try await Task.detached(priority: .userInitiated) {
-            try Self.parseFileSynchronously(at: url, epubImporter: epub, txtImporter: txt)
+            try Self.parseFileSynchronously(
+                at: url,
+                epubImporter: epub,
+                txtImporter: txt,
+                onProgress: onProgress
+            )
         }.value
     }
 
@@ -36,12 +48,20 @@ public final class CompositeNovelImporter: NovelImporting {
 
     // MARK: - Synchronous Off-Main-Actor Helpers
 
+    private static func isTemporaryLocalURL(_ url: URL) -> Bool {
+        let tempPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        let urlPath = url.standardizedFileURL.path
+        return urlPath.hasPrefix(tempPath) || urlPath.contains("/tmp/")
+    }
+
     private static func parseFileSynchronously(
         at url: URL,
         epubImporter: EPUBNovelImporter,
-        txtImporter: TXTNovelImporter
+        txtImporter: TXTNovelImporter,
+        onProgress: (@Sendable (Int, Int) -> Void)?
     ) throws -> ImportParseOutcome {
-        let didAccess = url.startAccessingSecurityScopedResource()
+        let isTemp = isTemporaryLocalURL(url)
+        let didAccess = isTemp ? false : url.startAccessingSecurityScopedResource()
         defer {
             if didAccess {
                 url.stopAccessingSecurityScopedResource()
@@ -51,18 +71,23 @@ public final class CompositeNovelImporter: NovelImporting {
         let fileName = url.lastPathComponent.isEmpty ? "Truyện mới nhập" : url.lastPathComponent
         let ext = url.pathExtension.lowercased()
 
-        // Directory-package EPUBs (common on iCloud Drive / Apple Books) cannot be read via Data(contentsOf:)
         let resourceValues = try? url.resourceValues(forKeys: [.isDirectoryKey])
         if resourceValues?.isDirectory == true || ext == "epub" {
-            if resourceValues?.isDirectory == true {
-                return .novel(try epubImporter.parse(fileURL: url, fileName: fileName))
+            if isTemp || resourceValues?.isDirectory == true {
+                return .novel(
+                    try epubImporter.parse(fileURL: url, fileName: fileName, onProgress: onProgress)
+                )
             }
 
-            // Coordinated read for flat EPUBs: stream from URL if accessible, or copy to temp file
-            return try coordinateEPUBRead(at: url, fileName: fileName, epubImporter: epubImporter)
+            return try coordinateEPUBRead(
+                at: url,
+                fileName: fileName,
+                epubImporter: epubImporter,
+                onProgress: onProgress
+            )
         }
 
-        let data = try readCoordinatedData(from: url)
+        let data = isTemp ? (try Data(contentsOf: url)) : (try readCoordinatedData(from: url))
 
         switch ext {
         case "json":
@@ -71,7 +96,9 @@ public final class CompositeNovelImporter: NovelImporting {
             return .novel(try txtImporter.parse(data: data, fileName: fileName))
         default:
             if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
-                return .novel(try epubImporter.parse(data: data, fileName: fileName))
+                return .novel(
+                    try epubImporter.parse(data: data, fileName: fileName, onProgress: onProgress)
+                )
             }
             if let text = try? txtImporter.decodeTextData(data),
                text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
@@ -86,7 +113,8 @@ public final class CompositeNovelImporter: NovelImporting {
     private static func coordinateEPUBRead(
         at url: URL,
         fileName: String,
-        epubImporter: EPUBNovelImporter
+        epubImporter: EPUBNovelImporter,
+        onProgress: (@Sendable (Int, Int) -> Void)?
     ) throws -> ImportParseOutcome {
         var coordinatorError: NSError?
         var parseResult: Result<ParsedImportResult, Error>?
@@ -96,26 +124,38 @@ public final class CompositeNovelImporter: NovelImporting {
             parseResult = Result {
                 let values = try? coordinatedURL.resourceValues(forKeys: [.isDirectoryKey])
                 if values?.isDirectory == true {
-                    return try epubImporter.parse(fileURL: coordinatedURL, fileName: fileName)
+                    return try epubImporter.parse(
+                        fileURL: coordinatedURL,
+                        fileName: fileName,
+                        onProgress: onProgress
+                    )
                 }
                 do {
-                    return try epubImporter.parse(fileURL: coordinatedURL, fileName: fileName)
+                    return try epubImporter.parse(
+                        fileURL: coordinatedURL,
+                        fileName: fileName,
+                        onProgress: onProgress
+                    )
                 } catch {
-                    // Fallback: copy to temp location if Archive(url:) cannot open coordinated FileProvider path directly
                     let tempCopy = FileManager.default.temporaryDirectory
                         .appendingPathComponent("epub-copy-\(UUID().uuidString).epub")
                     defer { try? FileManager.default.removeItem(at: tempCopy) }
                     if (try? FileManager.default.copyItem(at: coordinatedURL, to: tempCopy)) != nil {
-                        return try epubImporter.parse(fileURL: tempCopy, fileName: fileName)
+                        return try epubImporter.parse(
+                            fileURL: tempCopy,
+                            fileName: fileName,
+                            onProgress: onProgress
+                        )
                     }
                     throw error
                 }
             }
         }
 
-        if let coordinatorError {
-            // Direct fallback for temp/test URLs if coordination is unavailable
-            return .novel(try epubImporter.parse(fileURL: url, fileName: fileName))
+        if coordinatorError != nil {
+            return .novel(
+                try epubImporter.parse(fileURL: url, fileName: fileName, onProgress: onProgress)
+            )
         }
 
         switch parseResult {
@@ -124,7 +164,9 @@ public final class CompositeNovelImporter: NovelImporting {
         case .failure(let error):
             throw error
         case .none:
-            return .novel(try epubImporter.parse(fileURL: url, fileName: fileName))
+            return .novel(
+                try epubImporter.parse(fileURL: url, fileName: fileName, onProgress: onProgress)
+            )
         }
     }
 

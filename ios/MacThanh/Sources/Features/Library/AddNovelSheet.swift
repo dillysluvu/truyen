@@ -41,6 +41,8 @@ public struct AddNovelSheet: View {
     @State private var rawContent: String = ""
 
     @State private var isParsingFile: Bool = false
+    @State private var fileParseProgressText: String?
+    @State private var fileParseFraction: Double = 0
     @State private var isSaving: Bool = false
     @State private var isSuggestingMetadata: Bool = false
     @State private var errorMessage: String?
@@ -134,11 +136,17 @@ public struct AddNovelSheet: View {
 
                     Text(
                         isParsingFile
-                            ? "Đang giải nén và phân tích tệp EPUB..."
+                            ? (fileParseProgressText ?? "Đang giải nén và phân tích tệp EPUB...")
                             : (parsedResult == nil ? "Chọn tệp từ Tệp / iCloud Drive" : (selectedFileName ?? "Chọn tệp khác"))
                     )
                     .font(FontRegistrar.font(for: .beVietnamPro, size: 15, weight: .semibold))
                     .foregroundStyle(palette.text)
+
+                    if isParsingFile {
+                        ProgressView(value: min(max(fileParseFraction, 0), 1))
+                            .tint(palette.accent)
+                            .padding(.horizontal, 12)
+                    }
 
                     Text("Hỗ trợ EPUB, TXT (UTF-8/UTF-16/1258), và JSON sao lưu")
                         .font(FontRegistrar.font(for: .beVietnamPro, size: 12))
@@ -549,13 +557,22 @@ public struct AddNovelSheet: View {
     private func handlePickedURL(_ localURL: URL) async {
         errorMessage = nil
         isParsingFile = true
+        fileParseFraction = 0.02
+        fileParseProgressText = "Đang giải nén và phân tích tệp EPUB..."
         defer {
             isParsingFile = false
+            fileParseProgressText = nil
             try? FileManager.default.removeItem(at: localURL)
         }
 
         do {
-            let outcome = try await environment.importer.parseFile(at: localURL)
+            let outcome = try await environment.importer.parseFile(at: localURL) { done, total in
+                Task { @MainActor in
+                    let safeTotal = max(1, total)
+                    fileParseFraction = Double(done) / Double(safeTotal)
+                    fileParseProgressText = "Đang đọc chương \(done)/\(safeTotal)..."
+                }
+            }
             switch outcome {
             case .novel(let parsed):
                 guard !parsed.chapters.isEmpty else {
@@ -659,6 +676,8 @@ public struct AddNovelSheet: View {
         isSaving = true
         defer { isSaving = false }
 
+        var detachedFileParsed: ParsedImportResult?
+
         do {
             var finalParsed: ParsedImportResult
             var sourceURLToSave: String?
@@ -666,6 +685,9 @@ public struct AddNovelSheet: View {
             switch mode {
             case .file:
                 guard let existing = parsedResult else { return }
+                // Release duplicate SwiftUI @State buffer before SwiftData inserts chapters.
+                parsedResult = nil
+                detachedFileParsed = existing
                 finalParsed = existing
 
             case .web:
@@ -718,6 +740,9 @@ public struct AddNovelSheet: View {
             dismiss()
             environment.openNovel(novel.id, chapterIndex: 1)
         } catch {
+            if mode == .file, parsedResult == nil, let restored = detachedFileParsed {
+                parsedResult = restored
+            }
             errorMessage = error.localizedDescription
         }
     }
