@@ -25,7 +25,8 @@ public struct ReaderView: View {
     @State private var aiPrefilledTerm: String?
 
     @State private var touchToListenEnabled: Bool = false
-    @State private var volumePageTurnEnabled: Bool = false
+    @AppStorage("macthanh.reader.volumePageTurnEnabled") private var volumePageTurnEnabled: Bool = false
+    @AppStorage("macthanh.reader.brightnessGestureEnabled") private var brightnessGestureEnabled: Bool = true
     @State private var brightnessHUDValue: CGFloat?
     @State private var dragStartBrightness: CGFloat?
 
@@ -103,6 +104,9 @@ public struct ReaderView: View {
             if isChromeVisible {
                 chromeOverlay
                     .transition(.opacity)
+            } else if let chapter = currentChapter {
+                minimalReadingFooter(chapter: chapter)
+                    .transition(.opacity)
             }
         }
         .navigationBarBackButtonHidden(true)
@@ -176,7 +180,8 @@ public struct ReaderView: View {
         .sheet(isPresented: $showSettingsSheet) {
             ReaderSettingsSheet(
                 touchToListenEnabled: $touchToListenEnabled,
-                volumePageTurnEnabled: $volumePageTurnEnabled
+                volumePageTurnEnabled: $volumePageTurnEnabled,
+                brightnessGestureEnabled: $brightnessGestureEnabled
             )
             .environment(environment)
             .environment(themeManager)
@@ -533,35 +538,63 @@ public struct ReaderView: View {
     }
 
     private var leftEdgeBrightnessGestureStrip: some View {
-        HStack {
-            Color.clear
-                .frame(width: 24)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 8)
-                        .onChanged { value in
-                            guard let screen = currentWindowSceneScreen else { return }
-                            if dragStartBrightness == nil {
-                                dragStartBrightness = screen.brightness
-                            }
-                            let baseline = dragStartBrightness ?? screen.brightness
-                            let delta = -value.translation.height / 280.0
-                            let updated = min(max(baseline + delta, 0.05), 1.0)
-                            screen.brightness = updated
-                            brightnessHUDValue = updated
-                        }
-                        .onEnded { _ in
-                            dragStartBrightness = nil
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                                withAnimation(.easeOut(duration: 0.25)) {
-                                    brightnessHUDValue = nil
+        Group {
+            if brightnessGestureEnabled {
+                HStack {
+                    Color.clear
+                        .frame(width: 24)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 12)
+                                .onChanged { value in
+                                    let dy = abs(value.translation.height)
+                                    let dx = abs(value.translation.width)
+                                    guard dy > dx * 1.5 else { return }
+                                    guard let screen = currentWindowSceneScreen else { return }
+                                    if dragStartBrightness == nil {
+                                        dragStartBrightness = screen.brightness
+                                    }
+                                    let baseline = dragStartBrightness ?? screen.brightness
+                                    let delta = -value.translation.height / 280.0
+                                    let updated = min(max(baseline + delta, 0.05), 1.0)
+                                    screen.brightness = updated
+                                    brightnessHUDValue = updated
                                 }
-                            }
-                        }
-                )
-            Spacer()
+                                .onEnded { _ in
+                                    dragStartBrightness = nil
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                                        withAnimation(.easeOut(duration: 0.25)) {
+                                            brightnessHUDValue = nil
+                                        }
+                                    }
+                                }
+                        )
+                    Spacer()
+                }
+                .ignoresSafeArea()
+            }
         }
-        .ignoresSafeArea()
+    }
+
+    private func minimalReadingFooter(chapter: ChapterDTO) -> some View {
+        let totalChapters = max(chapters.count, novel?.chapterCount ?? 1)
+        let totalParagraphs = max(chapter.paragraphs.count, 1)
+        let activeIdx = activeTTSParagraphIndex ?? visibleParagraphIndex
+        let percent = Int((Double(min(max(activeIdx + 1, 1), totalParagraphs)) / Double(totalParagraphs) * 100.0).rounded())
+
+        return VStack {
+            Spacer()
+            HStack {
+                Text("Chương \(chapter.index)/\(totalChapters)")
+                Spacer()
+                Text("\(percent)%")
+            }
+            .font(FontRegistrar.font(for: .beVietnamPro, size: 11, weight: .medium))
+            .foregroundStyle(palette.muted.opacity(0.8))
+            .padding(.horizontal, 18)
+            .padding(.bottom, 6)
+        }
+        .allowsHitTesting(false)
     }
 
     private func brightnessHUD(_ value: CGFloat) -> some View {

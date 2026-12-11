@@ -30,24 +30,6 @@ public enum AIAssistMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum AIAssistKeychainHelper {
-    static func loadGeminiAPIKey(from keychain: KeychainStoring) -> String? {
-        let candidateKeys = [
-            GeminiAPIClient.defaultKeychainKey,
-            "gemini_api_key",
-            "com.macthanh.geminiApiKey",
-        ]
-        for key in candidateKeys {
-            if let raw = try? keychain.loadSecret(forKey: key)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               !raw.isEmpty {
-                return raw
-            }
-        }
-        return nil
-    }
-}
-
 public struct AIAssistSheet: View {
     public let novel: NovelDTO
     public let currentChapter: ChapterDTO
@@ -59,12 +41,14 @@ public struct AIAssistSheet: View {
     public let store: LibraryStoring
     public let keychain: KeychainStoring
     public let onChapterSaved: ((ChapterDTO) -> Void)?
+    public let onOpenSettings: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedMode: AIAssistMode
     @State private var activeChapter: ChapterDTO
     @State private var summarizePreviousChapter = false
+    @State private var hasConfiguredKey = false
 
     // Summary state
     @State private var summaryText = ""
@@ -96,7 +80,8 @@ public struct AIAssistSheet: View {
         aiService: AIServiceProviding = GeminiAPIClient(),
         store: LibraryStoring,
         keychain: KeychainStoring,
-        onChapterSaved: ((ChapterDTO) -> Void)? = nil
+        onChapterSaved: ((ChapterDTO) -> Void)? = nil,
+        onOpenSettings: (() -> Void)? = nil
     ) {
         self.novel = novel
         self.currentChapter = currentChapter
@@ -108,6 +93,7 @@ public struct AIAssistSheet: View {
         self.store = store
         self.keychain = keychain
         self.onChapterSaved = onChapterSaved
+        self.onOpenSettings = onOpenSettings
         self.loreExtractor = CharacterLoreExtractor(
             aiService: aiService,
             store: store,
@@ -145,18 +131,22 @@ public struct AIAssistSheet: View {
                         palette: palette,
                         aiService: aiService,
                         store: store,
-                        keychain: keychain
-                    ) { updatedChapter in
-                        activeChapter = updatedChapter
-                        onChapterSaved?(updatedChapter)
-                    }
+                        keychain: keychain,
+                        onChapterSaved: { updatedChapter in
+                            activeChapter = updatedChapter
+                            onChapterSaved?(updatedChapter)
+                        },
+                        onOpenSettings: onOpenSettings
+                    )
                 case .characterWiki:
                     CharacterWikiView(
                         novel: novel,
                         currentChapterIndex: activeChapter.index,
                         palette: palette,
                         extractor: loreExtractor,
-                        store: store
+                        store: store,
+                        keychain: keychain,
+                        onOpenSettings: onOpenSettings
                     )
                 }
             }
@@ -166,6 +156,7 @@ public struct AIAssistSheet: View {
         .preferredColorScheme(palette.colorScheme)
         .tint(palette.accent)
         .task {
+            refreshKeyStatus()
             await loadGlossaryIndex()
             await loadCachedSummary(forPrevious: summarizePreviousChapter)
 
@@ -180,22 +171,35 @@ public struct AIAssistSheet: View {
                 await loadCachedSummary(forPrevious: newValue)
             }
         }
+        .onChange(of: selectedMode) { _, _ in
+            refreshKeyStatus()
+        }
     }
 
     // MARK: - Header & Mode Switcher
 
     private var sheetHeader: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: "sparkles")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(palette.accent)
-                .frame(width: 32, height: 32)
-                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 36, height: 36)
+                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(palette.highlightBorder, lineWidth: 1)
+                )
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Trợ lý AI Mặc Thanh")
-                    .font(.headline)
-                    .foregroundStyle(palette.text)
+                HStack(spacing: 6) {
+                    Text("Trợ lý AI Mặc Thanh")
+                        .font(.headline)
+                        .foregroundStyle(palette.text)
+
+                    Circle()
+                        .fill(hasConfiguredKey ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                }
                 Text("\(novel.title) · Chương \(activeChapter.index)")
                     .font(.caption)
                     .foregroundStyle(palette.muted)
@@ -227,15 +231,17 @@ public struct AIAssistSheet: View {
                 ForEach(AIAssistMode.allCases) { mode in
                     let isSelected = selectedMode == mode
                     Button {
-                        selectedMode = mode
+                        withAnimation(.snappy(duration: 0.22)) {
+                            selectedMode = mode
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: mode.systemImage)
-                                .font(.caption)
+                                .font(.caption.weight(.semibold))
                             Text(mode.title)
                                 .font(.subheadline.weight(.semibold))
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 13)
                         .padding(.vertical, 8)
                         .background(
                             isSelected ? palette.accent : palette.surfaceElevated,
@@ -247,6 +253,7 @@ public struct AIAssistSheet: View {
                         )
                         .foregroundStyle(isSelected ? palette.bg : palette.text)
                     }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 16)
@@ -267,7 +274,19 @@ public struct AIAssistSheet: View {
     private var summaryTabView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 10) {
+                if !hasConfiguredKey && summaryText.isEmpty {
+                    MissingGeminiKeyCard(
+                        palette: palette,
+                        keychain: keychain,
+                        featureDescription: "Thêm Gemini API Key để tóm tắt nhanh tình tiết chương hiện tại hoặc chương trước.",
+                        onOpenSettings: onOpenSettings
+                    ) {
+                        refreshKeyStatus()
+                        summaryError = nil
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
                     if let previousChapter {
                         Picker("Chương cần tóm tắt", selection: $summarizePreviousChapter) {
                             Text("Chương hiện tại (Ch.\(activeChapter.index))").tag(false)
@@ -281,13 +300,8 @@ public struct AIAssistSheet: View {
                             Task { await summarizeTargetChapter(bypassCache: false) }
                         } label: {
                             HStack(spacing: 8) {
-                                if isSummarizing {
-                                    ProgressView()
-                                        .tint(palette.bg)
-                                } else {
-                                    Image(systemName: "text.book.closed")
-                                }
-                                Text(isSummarizing ? "Đang tóm tắt..." : "Tóm tắt \(summaryTargetChapter.title)")
+                                Image(systemName: "text.book.closed")
+                                Text("Tóm tắt \(summaryTargetChapter.title)")
                                     .fontWeight(.semibold)
                                     .lineLimit(1)
                             }
@@ -326,10 +340,16 @@ public struct AIAssistSheet: View {
                 )
 
                 if let summaryError {
-                    errorBanner(summaryError)
+                    AIFeedbackBanner(text: summaryError, isError: true, palette: palette)
                 }
 
-                if !summaryText.isEmpty {
+                if isSummarizing {
+                    AILoadingCard(
+                        title: "Gemini đang tóm tắt chương...",
+                        subtitle: "Tổng hợp 3–5 ý chính giữ nguyên tên nhân vật & tình tiết.",
+                        palette: palette
+                    )
+                } else if !summaryText.isEmpty {
                     resultCard(
                         heading: summarizePreviousChapter
                             ? "Tóm tắt chương trước (\(summaryTargetChapter.title))"
@@ -337,11 +357,11 @@ public struct AIAssistSheet: View {
                         markdownBody: summaryText,
                         fromCache: summaryFromCache
                     )
-                } else if !isSummarizing {
+                } else if hasConfiguredKey {
                     emptyHintCard(
                         icon: "text.alignleft",
                         title: "Chưa có bản tóm tắt",
-                        message: "Nhấn nút phía trên để Gemini tóm tắt 3-5 ý chính và tự động lưu vào bộ nhớ đệm cho chương này."
+                        message: "Nhấn nút phía trên để Gemini tóm tắt 3–5 ý chính và tự động lưu bộ nhớ đệm cho chương này."
                     )
                 }
             }
@@ -354,37 +374,56 @@ public struct AIAssistSheet: View {
     private var explainTermTabView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if !hasConfiguredKey && termResultText.isEmpty {
+                    MissingGeminiKeyCard(
+                        palette: palette,
+                        keychain: keychain,
+                        featureDescription: "Thêm Gemini API Key để tra cứu nhân vật, cảnh giới tu luyện và thuật ngữ Hán-Việt theo ngữ cảnh.",
+                        onOpenSettings: onOpenSettings
+                    ) {
+                        refreshKeyStatus()
+                        termError = nil
+                    }
+                }
+
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Giải thích nhân vật / Cảnh giới / Thuật ngữ")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.muted)
 
                     HStack(spacing: 8) {
-                        TextField("VD: Trúc Cơ, Tần Mục, Kiếm Ý...", text: $termInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(palette.border, lineWidth: 1)
-                            )
-                            .foregroundStyle(palette.text)
-                            .onSubmit {
-                                Task { await explainTerm(termInput, bypassCache: false) }
+                        HStack(spacing: 6) {
+                            TextField("VD: Trúc Cơ, Hàn Lập, Kiếm Ý...", text: $termInput)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .foregroundStyle(palette.text)
+                                .onSubmit {
+                                    Task { await explainTerm(termInput, bypassCache: false) }
+                                }
+
+                            if !termInput.isEmpty {
+                                Button {
+                                    termInput = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(palette.muted)
+                                }
                             }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(palette.border, lineWidth: 1)
+                        )
 
                         Button {
                             Task { await explainTerm(termInput, bypassCache: false) }
                         } label: {
                             HStack(spacing: 6) {
-                                if isExplainingTerm {
-                                    ProgressView()
-                                        .tint(palette.bg)
-                                } else {
-                                    Image(systemName: "magnifyingglass")
-                                }
+                                Image(systemName: "magnifyingglass")
                                 Text("Hỏi")
                                     .fontWeight(.semibold)
                             }
@@ -424,6 +463,7 @@ public struct AIAssistSheet: View {
                                             .overlay(Capsule().stroke(palette.border, lineWidth: 1))
                                             .foregroundStyle(palette.text)
                                     }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -437,10 +477,16 @@ public struct AIAssistSheet: View {
                 }
 
                 if let termError {
-                    errorBanner(termError)
+                    AIFeedbackBanner(text: termError, isError: true, palette: palette)
                 }
 
-                if !termResultText.isEmpty {
+                if isExplainingTerm {
+                    AILoadingCard(
+                        title: "Đang tra cứu thuật ngữ...",
+                        subtitle: "Đối chiếu ngữ cảnh từ Chương \(activeChapter.index).",
+                        palette: palette
+                    )
+                } else if !termResultText.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         resultCard(
                             heading: termHeading.isEmpty ? "Giải thích thuật ngữ" : termHeading,
@@ -458,7 +504,7 @@ public struct AIAssistSheet: View {
                         }
                         .disabled(isExplainingTerm)
                     }
-                } else if !isExplainingTerm {
+                } else if hasConfiguredKey {
                     emptyHintCard(
                         icon: "character.book.closed",
                         title: "Tra cứu theo ngữ cảnh chương",
@@ -534,24 +580,11 @@ public struct AIAssistSheet: View {
         )
     }
 
-    private func errorBanner(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Color.red)
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(palette.text)
-            Spacer()
-        }
-        .padding(12)
-        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.red.opacity(0.5), lineWidth: 1)
-        )
-    }
-
     // MARK: - Actions & Cache Logic
+
+    private func refreshKeyStatus() {
+        hasConfiguredKey = AIAssistKeychainHelper.hasGeminiAPIKey(in: keychain)
+    }
 
     private func loadCachedSummary(forPrevious: Bool) async {
         let target = (forPrevious ? previousChapter : nil) ?? activeChapter
@@ -582,6 +615,7 @@ public struct AIAssistSheet: View {
         }
 
         guard let apiKey = AIAssistKeychainHelper.loadGeminiAPIKey(from: keychain) else {
+            hasConfiguredKey = false
             summaryError = GeminiAPIError.missingAPIKey.localizedDescription
             return
         }
@@ -640,6 +674,7 @@ public struct AIAssistSheet: View {
         }
 
         guard let apiKey = AIAssistKeychainHelper.loadGeminiAPIKey(from: keychain) else {
+            hasConfiguredKey = false
             termError = GeminiAPIError.missingAPIKey.localizedDescription
             return
         }
@@ -758,62 +793,4 @@ private struct GlossaryIndexItem: Identifiable, Codable, Equatable {
     let term: String
     let chapterIndex: Int
     let updatedAt: Int64
-}
-
-private struct AIMarkdownContentView: View {
-    let text: String
-    let palette: ReaderThemePalette
-
-    var body: some View {
-        let lines = text
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                if let bulletContent = extractBulletContent(from: line) {
-                    HStack(alignment: .top, spacing: 8) {
-                        Circle()
-                            .fill(palette.accent)
-                            .frame(width: 6, height: 6)
-                            .padding(.top, 7)
-
-                        inlineMarkdownText(bulletContent)
-                    }
-                } else {
-                    inlineMarkdownText(line)
-                }
-            }
-        }
-    }
-
-    private func extractBulletContent(from line: String) -> String? {
-        if line.hasPrefix("- ") {
-            return String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-        }
-        if line.hasPrefix("* ") {
-            return String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-        }
-        if line.hasPrefix("• ") {
-            return String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-        }
-        return nil
-    }
-
-    private func inlineMarkdownText(_ raw: String) -> some View {
-        let parsed = (try? AttributedString(
-            markdown: raw,
-            options: AttributedString.MarkdownParsingOptions(
-                interpretedSyntax: .inlineOnlyPreservingWhitespace
-            )
-        )) ?? AttributedString(raw)
-
-        return Text(parsed)
-            .font(.callout)
-            .foregroundStyle(palette.text)
-            .lineSpacing(5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
 }

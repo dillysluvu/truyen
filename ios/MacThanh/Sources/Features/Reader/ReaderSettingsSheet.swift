@@ -8,13 +8,16 @@ public struct ReaderSettingsSheet: View {
 
     @Binding public var touchToListenEnabled: Bool
     @Binding public var volumePageTurnEnabled: Bool
+    @Binding public var brightnessGestureEnabled: Bool
 
     public init(
         touchToListenEnabled: Binding<Bool>,
-        volumePageTurnEnabled: Binding<Bool>
+        volumePageTurnEnabled: Binding<Bool>,
+        brightnessGestureEnabled: Binding<Bool> = .constant(true)
     ) {
         self._touchToListenEnabled = touchToListenEnabled
         self._volumePageTurnEnabled = volumePageTurnEnabled
+        self._brightnessGestureEnabled = brightnessGestureEnabled
     }
 
     private var palette: ReaderThemePalette {
@@ -263,6 +266,9 @@ public struct ReaderSettingsSheet: View {
                 }
             ))
             .tint(palette.accent)
+
+            Toggle("Vuốt dọc cạnh trái chỉnh độ sáng", isOn: $brightnessGestureEnabled)
+                .tint(palette.accent)
 
             Toggle("Nút âm lượng cuộn đoạn (khi không phát audio)", isOn: $volumePageTurnEnabled)
                 .tint(palette.accent)

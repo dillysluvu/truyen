@@ -82,6 +82,10 @@ public struct StartSleepTimerIntent: AppIntent {
     @Parameter(title: "Số phút", default: 30)
     public var minutes: Int
 
+    public static var parameterSummary: some ParameterSummary {
+        Summary("Hẹn giờ ngủ Mặc Thanh sau \(\.$minutes) phút")
+    }
+
     public init() {}
 
     public init(minutes: Int) {

@@ -3,11 +3,20 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// Safely registers bundled Vietnamese reader fonts and resolves `SwiftUI.Font` instances
-/// with system serif/sans fallback when bundled TTF resources are absent.
+/// Safely registers bundled Vietnamese reader fonts, inspects exact PostScript names
+/// from font descriptors, and resolves `SwiftUI.Font` instances with graceful system fallback.
 public enum FontRegistrar {
+    private enum StyleSlot: Hashable {
+        case regular
+        case medium
+        case semibold
+        case bold
+        case italic
+    }
+
     private static let lock = NSLock()
     private static var hasRegistered = false
+    private static var resolvedPostScriptNames: [ReaderFontId: [StyleSlot: String]] = [:]
 
     private static let bundledFontFiles: [String] = [
         "Literata-Regular.ttf",
@@ -29,7 +38,7 @@ public enum FontRegistrar {
         "BeVietnamPro-Bold.ttf",
     ]
 
-    /// Registers bundled `.ttf` fonts once per process. Safe to call multiple times.
+    /// Registers bundled `.ttf` fonts once per process and caches exact PostScript names.
     public static func registerBundledFonts() {
         lock.lock()
         defer { lock.unlock() }
@@ -37,20 +46,31 @@ public enum FontRegistrar {
         hasRegistered = true
 
         var candidateURLs: [URL] = []
+        var seenPaths = Set<String>()
+
         for fileName in bundledFontFiles {
             let parts = fileName.split(separator: ".", maxSplits: 1)
             guard parts.count == 2 else { continue }
             let base = String(parts[0])
             let ext = String(parts[1])
-            if let url = Bundle.main.url(forResource: base, withExtension: ext, subdirectory: "Fonts") {
-                candidateURLs.append(url)
-            } else if let url = Bundle.main.url(forResource: base, withExtension: ext) {
-                candidateURLs.append(url)
+            if let url = Bundle.main.url(forResource: base, withExtension: ext, subdirectory: "Fonts")
+                ?? Bundle.main.url(forResource: base, withExtension: ext) {
+                if seenPaths.insert(url.path).inserted {
+                    candidateURLs.append(url)
+                }
             }
+        }
+
+        // Also discover any `.ttf` in `Fonts` subdirectory or bundle root dynamically.
+        let extraURLs = (Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") ?? [])
+            + (Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? [])
+        for url in extraURLs where seenPaths.insert(url.path).inserted {
+            candidateURLs.append(url)
         }
 
         guard !candidateURLs.isEmpty else { return }
         CTFontManagerRegisterFontURLs(candidateURLs as CFArray, .process, true, nil)
+        indexResolvedDescriptors(from: candidateURLs)
     }
 
     /// Resolves a `SwiftUI.Font` for a `ReaderFontId` at the requested point size and style.
@@ -62,21 +82,98 @@ public enum FontRegistrar {
     ) -> Font {
         registerBundledFonts()
 
-        let postScriptName = preferredPostScriptName(for: fontId, weight: weight, italic: italic)
-        if UIFont(name: postScriptName, size: size) != nil {
-            return .custom(postScriptName, size: size)
+        let slot = styleSlot(for: weight, italic: italic)
+
+        lock.lock()
+        let mappedName = resolvedPostScriptNames[fontId]?[slot]
+            ?? resolvedPostScriptNames[fontId]?[.regular]
+        lock.unlock()
+
+        if let mappedName, UIFont(name: mappedName, size: size) != nil {
+            let base = Font.custom(mappedName, size: size)
+            if mappedName == resolvedPostScriptNames[fontId]?[slot] {
+                return base
+            }
+            let weighted = base.weight(weight)
+            return italic ? weighted.italic() : weighted
         }
 
-        // Fall back to regular PostScript name for that family if bold/italic weight isn't bundled.
+        let fallbackCandidate = preferredPostScriptName(for: fontId, weight: weight, italic: italic)
+        if UIFont(name: fallbackCandidate, size: size) != nil {
+            return .custom(fallbackCandidate, size: size)
+        }
+
         if UIFont(name: fontId.regularFontName, size: size) != nil {
             let base = Font.custom(fontId.regularFontName, size: size).weight(weight)
             return italic ? base.italic() : base
         }
 
-        // Final graceful fallback to system serif or sans-serif.
         let design: Font.Design = fontId.isSerif ? .serif : .default
         let fallback = Font.system(size: size, weight: weight, design: design)
         return italic ? fallback.italic() : fallback
+    }
+
+    private static func indexResolvedDescriptors(from urls: [URL]) {
+        for url in urls {
+            guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] else {
+                continue
+            }
+            for descriptor in descriptors {
+                let psName = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String ?? ""
+                let family = CTFontDescriptorCopyAttribute(descriptor, kCTFontFamilyNameAttribute) as? String ?? ""
+                let style = CTFontDescriptorCopyAttribute(descriptor, kCTFontStyleNameAttribute) as? String ?? ""
+                guard !psName.isEmpty else { continue }
+
+                let combined = "\(url.lastPathComponent) \(family) \(psName)".lowercased()
+                guard let fontId = matchFontId(combined) else { continue }
+                let slot = matchStyleSlot(fileName: url.lastPathComponent, psName: psName, styleName: style)
+
+                var table = resolvedPostScriptNames[fontId] ?? [:]
+                if table[slot] == nil {
+                    table[slot] = psName
+                    resolvedPostScriptNames[fontId] = table
+                }
+            }
+        }
+    }
+
+    private static func matchFontId(_ text: String) -> ReaderFontId? {
+        if text.contains("literata") { return .literata }
+        if text.contains("lora") { return .lora }
+        if text.contains("merriweather") { return .merriweather }
+        if text.contains("be vietnam") || text.contains("bevietnam") { return .beVietnamPro }
+        return nil
+    }
+
+    private static func matchStyleSlot(fileName: String, psName: String, styleName: String) -> StyleSlot {
+        let combined = "\(fileName) \(psName) \(styleName)".lowercased()
+        if combined.contains("italic") {
+            return .italic
+        }
+        if combined.contains("semibold") || combined.contains("semi-bold") {
+            return .semibold
+        }
+        if combined.contains("bold") {
+            return .bold
+        }
+        if combined.contains("medium") {
+            return .medium
+        }
+        return .regular
+    }
+
+    private static func styleSlot(for weight: Font.Weight, italic: Bool) -> StyleSlot {
+        if italic { return .italic }
+        switch weight {
+        case .bold, .heavy, .black:
+            return .bold
+        case .semibold:
+            return .semibold
+        case .medium:
+            return .medium
+        default:
+            return .regular
+        }
     }
 
     private static func preferredPostScriptName(

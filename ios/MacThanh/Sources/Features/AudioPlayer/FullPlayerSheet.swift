@@ -24,10 +24,17 @@ public struct FullPlayerSheet: View {
         ttsController.playbackState == .playing || ttsController.playbackState == .loading
     }
 
+    private var isBatchDownloading: Bool {
+        if let progress = ttsController.batchDownloadProgress, !progress.isFinished {
+            return true
+        }
+        return false
+    }
+
     public var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 18) {
                     artworkAndTitleSection
                     statusNoticeSection
                     progressAndSentenceSection
@@ -76,22 +83,35 @@ public struct FullPlayerSheet: View {
     private var artworkAndTitleSection: some View {
         VStack(spacing: 12) {
             if let novel = ttsController.activeNovel {
-                BookCoverView(
-                    title: novel.title,
-                    author: novel.author,
-                    coverUrl: novel.coverUrl,
-                    coverAccent: novel.coverAccent,
-                    cornerRadius: 12
-                )
-                .frame(width: 132)
+                ZStack {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color(hex: novel.coverAccent).opacity(0.28), Color.clear],
+                                center: .center,
+                                startRadius: 10,
+                                endRadius: 130
+                            )
+                        )
+                        .frame(width: 240, height: 210)
+
+                    BookCoverView(
+                        title: novel.title,
+                        author: novel.author,
+                        coverUrl: novel.coverUrl,
+                        coverAccent: novel.coverAccent,
+                        cornerRadius: 14
+                    )
+                    .frame(width: 136)
+                }
 
                 Text(novel.title)
-                    .font(FontRegistrar.font(for: .literata, size: 20, weight: .bold))
+                    .font(FontRegistrar.font(for: .literata, size: 21, weight: .bold))
                     .foregroundStyle(palette.text)
                     .multilineTextAlignment(.center)
 
                 Text(ttsController.activeChapter?.title ?? "Chưa chọn chương")
-                    .font(FontRegistrar.font(for: .beVietnamPro, size: 14, weight: .medium))
+                    .font(FontRegistrar.font(for: .beVietnamPro, size: 14, weight: .semibold))
                     .foregroundStyle(palette.accent)
                     .multilineTextAlignment(.center)
             } else {
@@ -115,7 +135,7 @@ public struct FullPlayerSheet: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
 
         if let error = ttsController.errorMessage, !error.isEmpty {
@@ -128,12 +148,12 @@ public struct FullPlayerSheet: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
     private var progressAndSentenceSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if let sentence = ttsController.currentSentence {
                 Text(sentence.text)
                     .font(FontRegistrar.font(for: .literata, size: 15))
@@ -141,16 +161,22 @@ public struct FullPlayerSheet: View {
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
-                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(palette.border, lineWidth: 1)
+                    )
             }
 
             ProgressView(value: min(max(ttsController.progressFraction, 0), 1))
                 .tint(palette.accent)
 
             HStack {
-                Text("Câu \(ttsController.currentSentenceIndex + 1)")
+                Text("Câu \(ttsController.currentSentenceIndex + 1)/\(max(ttsController.sentences.count, 1))")
                 Spacer()
                 Text("\(Int((ttsController.progressFraction * 100).rounded()))%")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.accent)
             }
             .font(.caption)
             .foregroundStyle(palette.muted)
@@ -158,7 +184,7 @@ public struct FullPlayerSheet: View {
     }
 
     private var transportControlsSection: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 24) {
             Button {
                 jumpChapter(delta: -1)
             } label: {
@@ -175,12 +201,14 @@ public struct FullPlayerSheet: View {
             }
 
             Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 Task { await environment.toggleGlobalPlayback() }
             } label: {
                 ZStack {
                     Circle()
                         .fill(palette.accent)
-                        .frame(width: 64, height: 64)
+                        .frame(width: 68, height: 68)
+                        .shadow(color: palette.accent.opacity(0.35), radius: 12, x: 0, y: 6)
                     if ttsController.playbackState == .loading {
                         ProgressView()
                             .tint(palette.isDark ? .black : .white)
@@ -211,7 +239,7 @@ public struct FullPlayerSheet: View {
             )
         }
         .foregroundStyle(palette.text)
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 
     private var voiceSelectionSection: some View {
@@ -255,10 +283,14 @@ public struct FullPlayerSheet: View {
                             }
                             Spacer()
                         }
-                        .padding(10)
+                        .padding(11)
                         .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .fill(isSelected ? palette.accentSoft : palette.surfaceElevated)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(isSelected ? palette.accent.opacity(0.45) : palette.border, lineWidth: 1)
                         )
                     }
                     .buttonStyle(.plain)
@@ -329,10 +361,10 @@ public struct FullPlayerSheet: View {
                             Text(mode.displayName)
                                 .font(.caption.weight(.semibold))
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 9)
                                 .background(
                                     selected ? palette.accent : palette.surfaceElevated,
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 )
                                 .foregroundStyle(
                                     selected ? (palette.isDark ? Color.black : Color.white) : palette.text
@@ -394,7 +426,7 @@ public struct FullPlayerSheet: View {
                     .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
-                let columns = [GridItem(.adaptive(minimum: 84), spacing: 8)]
+                let columns = [GridItem(.adaptive(minimum: 88), spacing: 8)]
                 LazyVGrid(columns: columns, spacing: 8) {
                     ForEach([15, 30, 45, 60], id: \.self) { mins in
                         sleepTimerChip("\(mins) phút") {
@@ -415,13 +447,6 @@ public struct FullPlayerSheet: View {
                 }
             }
         }
-    }
-
-    private var isBatchDownloading: Bool {
-        if let progress = ttsController.batchDownloadProgress, !progress.isFinished {
-            return true
-        }
-        return false
     }
 
     private var batchPrefetchSection: some View {
@@ -506,7 +531,7 @@ public struct FullPlayerSheet: View {
                 .padding(.vertical, 9)
                 .background(
                     isDestructive ? Color.red.opacity(0.14) : palette.surfaceElevated,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
                 .foregroundStyle(isDestructive ? .red : palette.text)
         }
@@ -524,9 +549,9 @@ public struct FullPlayerSheet: View {
             content()
         }
         .padding(14)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(palette.border, lineWidth: 1)
         )
     }

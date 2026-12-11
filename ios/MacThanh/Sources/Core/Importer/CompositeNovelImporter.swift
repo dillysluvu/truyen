@@ -7,14 +7,7 @@ public final class CompositeNovelImporter: NovelImporting {
     public init() {}
 
     public func parseFile(at url: URL) async throws -> ImportParseOutcome {
-        let didAccess = url.startAccessingSecurityScopedResource()
-        defer {
-            if didAccess {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
-
-        let data = try Data(contentsOf: url)
+        let data = try readCoordinatedData(from: url)
         let fileName = url.lastPathComponent
         let ext = url.pathExtension.lowercased()
 
@@ -135,6 +128,10 @@ public final class CompositeNovelImporter: NovelImporting {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .nilIfEmpty ?? cleanFileName.nilIfEmpty ?? "Truyện JSON"
 
+            if chapters.isEmpty {
+                throw NovelImportError.emptyContent
+            }
+
             return .novel(
                 ParsedImportResult(
                     suggestedTitle: suggestedTitle,
@@ -150,6 +147,38 @@ public final class CompositeNovelImporter: NovelImporting {
         throw NovelImportError.invalidJSONFormat(
             "File JSON không phải định dạng sao lưu hoặc truyện hợp lệ."
         )
+    }
+
+    private func readCoordinatedData(from url: URL) throws -> Data {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        var coordinatorError: NSError?
+        var readResult: Result<Data, Error>?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { coordinatedURL in
+            readResult = Result { try Data(contentsOf: coordinatedURL) }
+        }
+
+        if let coordinatorError {
+            if let direct = try? Data(contentsOf: url) {
+                return direct
+            }
+            throw coordinatorError
+        }
+
+        switch readResult {
+        case .success(let data):
+            return data
+        case .failure(let error):
+            throw error
+        case .none:
+            return try Data(contentsOf: url)
+        }
     }
 }
 

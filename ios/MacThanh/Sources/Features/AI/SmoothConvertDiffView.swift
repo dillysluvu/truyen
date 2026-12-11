@@ -18,12 +18,15 @@ public struct SmoothConvertDiffView: View {
     public let store: LibraryStoring
     public let keychain: KeychainStoring
     public let onChapterSaved: ((ChapterDTO) -> Void)?
+    public let onOpenSettings: (() -> Void)?
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var activeChapter: ChapterDTO
     @State private var smoothedParagraphs: [String] = []
+    @State private var originalBackupParagraphs: [String]?
     @State private var layoutMode: PreviewLayoutMode = .byParagraph
+    @State private var hasConfiguredKey = true
     @State private var isGenerating = false
     @State private var isSaving = false
     @State private var hasSavedCurrentDraft = false
@@ -38,7 +41,8 @@ public struct SmoothConvertDiffView: View {
         aiService: AIServiceProviding,
         store: LibraryStoring,
         keychain: KeychainStoring,
-        onChapterSaved: ((ChapterDTO) -> Void)? = nil
+        onChapterSaved: ((ChapterDTO) -> Void)? = nil,
+        onOpenSettings: (() -> Void)? = nil
     ) {
         self.novelTitle = novelTitle
         self.chapter = chapter
@@ -47,28 +51,47 @@ public struct SmoothConvertDiffView: View {
         self.store = store
         self.keychain = keychain
         self.onChapterSaved = onChapterSaved
+        self.onOpenSettings = onOpenSettings
         self._activeChapter = State(initialValue: chapter)
     }
 
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if !hasConfiguredKey && smoothedParagraphs.isEmpty {
+                    MissingGeminiKeyCard(
+                        palette: palette,
+                        keychain: keychain,
+                        featureDescription: "Thêm Gemini API Key để biên tập văn convert thô thành văn phong tiếng Việt tự nhiên.",
+                        onOpenSettings: onOpenSettings
+                    ) {
+                        hasConfiguredKey = true
+                        errorMessage = nil
+                    }
+                }
+
                 headerCard
 
                 if let errorMessage {
-                    feedbackBanner(text: errorMessage, isError: true)
+                    AIFeedbackBanner(text: errorMessage, isError: true, palette: palette)
                 }
 
                 if let statusMessage {
-                    feedbackBanner(text: statusMessage, isError: false)
+                    AIFeedbackBanner(text: statusMessage, isError: false, palette: palette)
                 }
 
-                if smoothedParagraphs.isEmpty {
+                if isGenerating {
+                    AILoadingCard(
+                        title: "Gemini đang biên tập chương...",
+                        subtitle: "Trau chuốt câu chữ mượt mà nhưng giữ nguyên 100% cốt truyện & tên Hán-Việt.",
+                        palette: palette
+                    )
+                } else if smoothedParagraphs.isEmpty {
                     emptyPreviewCard
                 } else {
                     previewToolbar
                     diffContentSection
-                    saveActionButton
+                    saveActionButtons
                 }
             }
             .padding(16)
@@ -76,7 +99,8 @@ public struct SmoothConvertDiffView: View {
         .background(palette.bg)
         .task(id: chapter.id) {
             activeChapter = chapter
-            await loadCachedDraftIfAvailable()
+            hasConfiguredKey = AIAssistKeychainHelper.hasGeminiAPIKey(in: keychain)
+            await loadCachedState()
         }
     }
 
@@ -313,56 +337,67 @@ public struct SmoothConvertDiffView: View {
         )
     }
 
-    private var saveActionButton: some View {
-        Button {
-            Task { await saveSmoothedIntoChapter() }
-        } label: {
-            HStack(spacing: 8) {
-                if isSaving {
-                    ProgressView()
-                        .tint(palette.bg)
-                } else {
-                    Image(systemName: hasSavedCurrentDraft ? "checkmark.circle.fill" : "square.and.arrow.down.fill")
+    private var saveActionButtons: some View {
+        VStack(spacing: 10) {
+            Button {
+                Task { await saveSmoothedIntoChapter() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isSaving {
+                        ProgressView()
+                            .tint(palette.bg)
+                    } else {
+                        Image(systemName: hasSavedCurrentDraft ? "checkmark.circle.fill" : "square.and.arrow.down.fill")
+                    }
+                    Text(hasSavedCurrentDraft ? "Đã lưu bản biên tập vào chương" : "Lưu bản biên tập vào chương")
+                        .fontWeight(.semibold)
                 }
-                Text(hasSavedCurrentDraft ? "Đã lưu bản biên tập vào chương" : "Lưu bản biên tập vào chương")
-                    .fontWeight(.semibold)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(palette.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .foregroundStyle(palette.bg)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 13)
-            .background(palette.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .foregroundStyle(palette.bg)
-        }
-        .disabled(isSaving || isGenerating || smoothedParagraphs.isEmpty)
-    }
+            .disabled(isSaving || isGenerating || smoothedParagraphs.isEmpty)
 
-    private func feedbackBanner(text: String, isError: Bool) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? Color.red : palette.accent)
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(palette.text)
-            Spacer()
+            if let originalBackupParagraphs,
+               originalBackupParagraphs != activeChapter.paragraphs {
+                Button {
+                    Task { await restoreOriginalChapter(originalBackupParagraphs) }
+                } label: {
+                    Label("Khôi phục văn bản gốc trước biên tập", systemImage: "arrow.uturn.backward")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(palette.border, lineWidth: 1)
+                        )
+                        .foregroundStyle(palette.text)
+                }
+                .disabled(isSaving || isGenerating)
+            }
         }
-        .padding(12)
-        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(isError ? Color.red.opacity(0.5) : palette.highlightBorder, lineWidth: 1)
-        )
     }
 
     // MARK: - Actions
 
-    private func loadCachedDraftIfAvailable() async {
-        let cacheId = Self.makeSmoothCacheKey(novelId: activeChapter.novelId, chapterIndex: activeChapter.index)
-        guard let cached = try? await store.fetchAICache(id: cacheId) else {
-            return
+    private func loadCachedState() async {
+        let smoothId = Self.makeSmoothCacheKey(novelId: activeChapter.novelId, chapterIndex: activeChapter.index)
+        if let cached = try? await store.fetchAICache(id: smoothId) {
+            let parsed = Self.splitParagraphs(from: cached.result)
+            if !parsed.isEmpty && smoothedParagraphs.isEmpty {
+                smoothedParagraphs = parsed
+                hasSavedCurrentDraft = (parsed == activeChapter.paragraphs)
+            }
         }
-        let parsed = Self.splitParagraphs(from: cached.result)
-        if !parsed.isEmpty && smoothedParagraphs.isEmpty {
-            smoothedParagraphs = parsed
-            hasSavedCurrentDraft = (parsed == activeChapter.paragraphs)
+
+        let backupId = Self.makeOriginalBackupCacheKey(novelId: activeChapter.novelId, chapterIndex: activeChapter.index)
+        if let backupEntry = try? await store.fetchAICache(id: backupId) {
+            let parsedBackup = Self.splitParagraphs(from: backupEntry.result)
+            if !parsedBackup.isEmpty {
+                originalBackupParagraphs = parsedBackup
+            }
         }
     }
 
@@ -371,6 +406,7 @@ public struct SmoothConvertDiffView: View {
         statusMessage = nil
 
         guard let apiKey = AIAssistKeychainHelper.loadGeminiAPIKey(from: keychain) else {
+            hasConfiguredKey = false
             errorMessage = GeminiAPIError.missingAPIKey.localizedDescription
             return
         }
@@ -421,6 +457,22 @@ public struct SmoothConvertDiffView: View {
         isSaving = true
         defer { isSaving = false }
 
+        // Save original snapshot once before overwriting so user can revert cleanly.
+        let backupId = Self.makeOriginalBackupCacheKey(novelId: activeChapter.novelId, chapterIndex: activeChapter.index)
+        if originalBackupParagraphs == nil,
+           (try? await store.fetchAICache(id: backupId)) == nil {
+            let backupEntry = AICacheEntryDTO(
+                id: backupId,
+                novelId: activeChapter.novelId,
+                kind: "original-backup",
+                chapterIndex: activeChapter.index,
+                term: nil,
+                result: activeChapter.paragraphs.joined(separator: "\n\n")
+            )
+            try? await store.saveAICache(backupEntry)
+            originalBackupParagraphs = activeChapter.paragraphs
+        }
+
         let wordCount = smoothedParagraphs
             .joined(separator: " ")
             .split(whereSeparator: { $0.isWhitespace })
@@ -448,6 +500,40 @@ public struct SmoothConvertDiffView: View {
         }
     }
 
+    private func restoreOriginalChapter(_ originalParagraphs: [String]) async {
+        guard !originalParagraphs.isEmpty else { return }
+        errorMessage = nil
+        statusMessage = nil
+        isSaving = true
+        defer { isSaving = false }
+
+        let wordCount = originalParagraphs
+            .joined(separator: " ")
+            .split(whereSeparator: { $0.isWhitespace })
+            .count
+
+        let restoredChapter = ChapterDTO(
+            id: activeChapter.id,
+            novelId: activeChapter.novelId,
+            index: activeChapter.index,
+            title: activeChapter.title,
+            paragraphs: originalParagraphs,
+            wordCount: wordCount,
+            createdAt: activeChapter.createdAt,
+            updatedAt: EpochMillis.now()
+        )
+
+        do {
+            try await store.upsertChapters([restoredChapter])
+            activeChapter = restoredChapter
+            hasSavedCurrentDraft = (smoothedParagraphs == originalParagraphs)
+            statusMessage = "Đã khôi phục bản gốc cho \(restoredChapter.title)."
+            onChapterSaved?(restoredChapter)
+        } catch {
+            errorMessage = "Không thể khôi phục chương: \(error.localizedDescription)"
+        }
+    }
+
     private func copySmoothedText() {
         let joined = smoothedParagraphs.joined(separator: "\n\n")
         guard !joined.isEmpty else { return }
@@ -463,6 +549,10 @@ public struct SmoothConvertDiffView: View {
 
     private static func makeSmoothCacheKey(novelId: String, chapterIndex: Int) -> String {
         "smooth::\(novelId)::\(chapterIndex)"
+    }
+
+    private static func makeOriginalBackupCacheKey(novelId: String, chapterIndex: Int) -> String {
+        "original-backup::\(novelId)::\(chapterIndex)"
     }
 
     private static func splitParagraphs(from rawText: String) -> [String] {

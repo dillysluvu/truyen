@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 public struct BackupSheet: View {
     @Environment(AppEnvironment.self) private var environment
@@ -8,7 +7,7 @@ public struct BackupSheet: View {
 
     @State private var exportedFileURL: URL?
     @State private var backupSummary: BackupPayload?
-    @State private var showRestoreImporter: Bool = false
+    @State private var showRestorePicker: Bool = false
     @State private var pendingRestoreBackup: BackupPayload?
     @State private var statusMessage: String?
     @State private var errorMessage: String?
@@ -37,6 +36,7 @@ public struct BackupSheet: View {
                         ShareLink(item: exportedFileURL) {
                             Label("Xuất tệp sao lưu (.json)", systemImage: "square.and.arrow.up")
                                 .foregroundStyle(palette.accent)
+                                .fontWeight(.semibold)
                         }
                     }
                 } header: {
@@ -44,24 +44,28 @@ public struct BackupSheet: View {
                 } footer: {
                     Text("Tương thích 100% với Mặc Thanh Web. Khóa API Keychain không được xuất vào tệp JSON.")
                 }
+                .listRowBackground(palette.surface)
 
                 Section {
                     Button {
-                        showRestoreImporter = true
+                        showRestorePicker = true
                     } label: {
                         Label("Chọn tệp sao lưu (.json) để khôi phục", systemImage: "arrow.down.doc")
                             .foregroundStyle(palette.accent)
+                            .fontWeight(.semibold)
                     }
                     .disabled(isBusy)
                 } header: {
                     Text("Khôi phục từ tệp")
                 }
+                .listRowBackground(palette.surface)
 
                 if let statusMessage {
                     Section {
                         Label(statusMessage, systemImage: "checkmark.circle.fill")
                             .foregroundStyle(palette.accent)
                     }
+                    .listRowBackground(palette.surface)
                 }
 
                 if let errorMessage {
@@ -69,6 +73,7 @@ public struct BackupSheet: View {
                         Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.red)
                     }
+                    .listRowBackground(palette.surface)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -83,12 +88,17 @@ public struct BackupSheet: View {
             .task {
                 await prepareBackupFile()
             }
-            .fileImporter(
-                isPresented: $showRestoreImporter,
-                allowedContentTypes: [.json],
-                allowsMultipleSelection: false
-            ) { result in
-                Task { await handleRestoreFile(result) }
+            .sheet(isPresented: $showRestorePicker) {
+                DocumentFilePicker(
+                    contentTypes: MacThanhDocumentTypes.backupJsonTypes,
+                    onPick: { url in
+                        showRestorePicker = false
+                        Task { await handleRestoreURL(url) }
+                    },
+                    onCancel: {
+                        showRestorePicker = false
+                    }
+                )
             }
             .confirmationDialog(
                 "Khôi phục từ bản sao lưu?",
@@ -132,39 +142,26 @@ public struct BackupSheet: View {
         }
     }
 
-    private func handleRestoreFile(_ result: Result<[URL], Error>) async {
+    private func handleRestoreURL(_ url: URL) async {
         errorMessage = nil
         statusMessage = nil
 
-        switch result {
-        case .failure(let error):
-            errorMessage = error.localizedDescription
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer {
-                if didAccess {
-                    url.stopAccessingSecurityScopedResource()
-                }
+        do {
+            let data = try Data(contentsOf: url)
+            let outcome = try await environment.importer.parseBackupOrJSON(
+                data: data,
+                fileName: url.lastPathComponent
+            )
+            switch outcome {
+            case .backup(let payload):
+                pendingRestoreBackup = payload
+            case .novel(let parsed):
+                let novel = try await environment.persistParsedNovel(parsed)
+                await environment.refreshLibrary()
+                statusMessage = "Đã nhập truyện \"\(novel.title)\" từ JSON."
             }
-
-            do {
-                let data = try Data(contentsOf: url)
-                let outcome = try await environment.importer.parseBackupOrJSON(
-                    data: data,
-                    fileName: url.lastPathComponent
-                )
-                switch outcome {
-                case .backup(let payload):
-                    pendingRestoreBackup = payload
-                case .novel(let parsed):
-                    let novel = try await environment.persistParsedNovel(parsed)
-                    await environment.refreshLibrary()
-                    statusMessage = "Đã nhập truyện \"\(novel.title)\" từ JSON."
-                }
-            } catch {
-                errorMessage = "Tệp JSON không hợp lệ: \(error.localizedDescription)"
-            }
+        } catch {
+            errorMessage = "Tệp JSON không hợp lệ: \(error.localizedDescription)"
         }
     }
 

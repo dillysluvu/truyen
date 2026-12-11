@@ -45,7 +45,7 @@ public final class EdgeTTSProvider: TTSProvider, @unchecked Sendable {
     private let urlSession: URLSession
     private let timeoutSeconds: TimeInterval
 
-    public init(urlSession: URLSession = .shared, timeoutSeconds: TimeInterval = 12.0) {
+    public init(urlSession: URLSession = .shared, timeoutSeconds: TimeInterval = 9.0) {
         self.urlSession = urlSession
         self.timeoutSeconds = timeoutSeconds
     }
@@ -112,7 +112,7 @@ public final class EdgeTTSProvider: TTSProvider, @unchecked Sendable {
                 pitchProsody: pitchProsody
             )
         } catch {
-            if Task.isCancelled { throw error }
+            if Task.isCancelled || shouldSkipRetry(for: error) { throw error }
             return try await synthesizeChunk(
                 chunk: chunk,
                 edgeVoice: edgeVoice,
@@ -120,6 +120,19 @@ public final class EdgeTTSProvider: TTSProvider, @unchecked Sendable {
                 pitchProsody: pitchProsody
             )
         }
+    }
+
+    private func shouldSkipRetry(for error: Error) -> Bool {
+        if case EdgeTTSError.synthesisTimeout = error { return true }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            return nsError.code == NSURLErrorNotConnectedToInternet
+                || nsError.code == NSURLErrorNetworkConnectionLost
+                || nsError.code == NSURLErrorTimedOut
+                || nsError.code == NSURLErrorCannotFindHost
+                || nsError.code == NSURLErrorCannotConnectToHost
+        }
+        return false
     }
 
     private func synthesizeChunk(

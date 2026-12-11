@@ -6,10 +6,13 @@ public struct CharacterWikiView: View {
     public let palette: ReaderThemePalette
     public let extractor: CharacterLoreExtractor
     public let store: LibraryStoring
+    public let keychain: KeychainStoring?
+    public let onOpenSettings: (() -> Void)?
 
     @State private var entries: [CharacterLoreDTO] = []
     @State private var searchText = ""
     @State private var selectedCategory: LoreCategory = .all
+    @State private var hasConfiguredKey = true
     @State private var isLoading = false
     @State private var isExtracting = false
     @State private var errorMessage: String?
@@ -20,13 +23,17 @@ public struct CharacterWikiView: View {
         currentChapterIndex: Int,
         palette: ReaderThemePalette,
         extractor: CharacterLoreExtractor,
-        store: LibraryStoring
+        store: LibraryStoring,
+        keychain: KeychainStoring? = nil,
+        onOpenSettings: (() -> Void)? = nil
     ) {
         self.novel = novel
         self.currentChapterIndex = currentChapterIndex
         self.palette = palette
         self.extractor = extractor
         self.store = store
+        self.keychain = keychain
+        self.onOpenSettings = onOpenSettings
     }
 
     private var filteredEntries: [CharacterLoreDTO] {
@@ -56,23 +63,44 @@ public struct CharacterWikiView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if !hasConfiguredKey, let keychain {
+                    MissingGeminiKeyCard(
+                        palette: palette,
+                        keychain: keychain,
+                        featureDescription: "Thêm Gemini API Key để tự động trích xuất nhân vật, cảnh giới và thế lực từ các chương đã đọc.",
+                        onOpenSettings: onOpenSettings
+                    ) {
+                        hasConfiguredKey = true
+                        errorMessage = nil
+                    }
+                }
+
                 antiSpoilerHeaderCard
                 searchBar
                 categoryFilterRow
 
                 if let errorMessage {
-                    statusBanner(text: errorMessage, isError: true)
+                    AIFeedbackBanner(text: errorMessage, isError: true, palette: palette)
                 }
 
                 if let statusMessage {
-                    statusBanner(text: statusMessage, isError: false)
+                    AIFeedbackBanner(text: statusMessage, isError: false, palette: palette)
+                }
+
+                if isExtracting {
+                    AILoadingCard(
+                        title: "Đang trích xuất Wiki đến Chương \(currentChapterIndex)...",
+                        subtitle: "Chỉ phân tích đến Chương \(currentChapterIndex), tuyệt đối không đọc chương sau.",
+                        palette: palette
+                    )
                 }
 
                 if isLoading && entries.isEmpty {
-                    ProgressView("Đang tải Wiki nhân vật...")
-                        .tint(palette.accent)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 24)
+                    AILoadingCard(
+                        title: "Đang tải dữ liệu Wiki...",
+                        subtitle: "Đọc hồ sơ đã lưu cho \(novel.title).",
+                        palette: palette
+                    )
                 } else if filteredEntries.isEmpty {
                     emptyStateView
                 } else {
@@ -87,6 +115,7 @@ public struct CharacterWikiView: View {
         }
         .background(palette.bg)
         .task(id: "\(novel.id)::\(currentChapterIndex)") {
+            refreshKeyStatus()
             await loadVisibleLore()
         }
     }
@@ -97,16 +126,21 @@ public struct CharacterWikiView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "shield.checkered")
-                    .foregroundStyle(palette.accent)
-                Text("Wiki Chống Spoil · Tối đa Chương \(currentChapterIndex)")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.text)
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 30, height: 30)
+                    .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Wiki Chống Spoil · Tối đa Chương \(currentChapterIndex)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.text)
+                    Text("Ẩn hoàn toàn nhân vật và tình tiết từ Chương \(currentChapterIndex + 1) trở đi.")
+                        .font(.caption)
+                        .foregroundStyle(palette.muted)
+                }
                 Spacer()
             }
-
-            Text("Chỉ hiển thị nhân vật, cảnh giới và thế lực đã xuất hiện tính đến Chương \(currentChapterIndex). Dữ liệu các chương sau bị ẩn hoàn toàn.")
-                .font(.caption)
-                .foregroundStyle(palette.muted)
 
             Button {
                 Task { await updateLoreToCurrentChapter() }
@@ -118,7 +152,7 @@ public struct CharacterWikiView: View {
                     } else {
                         Image(systemName: "sparkles.rectangle.stack")
                     }
-                    Text(isExtracting ? "Đang trích xuất đến Ch.\(currentChapterIndex)..." : "Cập nhật tới chương này")
+                    Text(isExtracting ? "Đang cập nhật tới Chương \(currentChapterIndex)..." : "Cập nhật tới chương này")
                         .fontWeight(.semibold)
                 }
                 .frame(maxWidth: .infinity)
@@ -169,7 +203,9 @@ public struct CharacterWikiView: View {
                     let count = countForCategory(category)
                     let isSelected = selectedCategory == category
                     Button {
-                        selectedCategory = category
+                        withAnimation(.snappy(duration: 0.2)) {
+                            selectedCategory = category
+                        }
                     } label: {
                         Text("\(category.displayName) (\(count))")
                             .font(.caption.weight(.semibold))
@@ -185,6 +221,7 @@ public struct CharacterWikiView: View {
                             )
                             .foregroundStyle(isSelected ? palette.bg : palette.text)
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -285,24 +322,15 @@ public struct CharacterWikiView: View {
         )
     }
 
-    private func statusBanner(text: String, isError: Bool) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(isError ? Color.red : palette.accent)
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(palette.text)
-            Spacer()
-        }
-        .padding(12)
-        .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(isError ? Color.red.opacity(0.5) : palette.highlightBorder, lineWidth: 1)
-        )
-    }
-
     // MARK: - Data Operations
+
+    private func refreshKeyStatus() {
+        if let keychain {
+            hasConfiguredKey = AIAssistKeychainHelper.hasGeminiAPIKey(in: keychain)
+        } else {
+            hasConfiguredKey = true
+        }
+    }
 
     private func countForCategory(_ category: LoreCategory) -> Int {
         let safeEntries = CharacterLoreExtractor.filterAntiSpoiler(
@@ -331,6 +359,13 @@ public struct CharacterWikiView: View {
     private func updateLoreToCurrentChapter() async {
         errorMessage = nil
         statusMessage = nil
+        refreshKeyStatus()
+
+        if !hasConfiguredKey {
+            errorMessage = CharacterLoreError.missingAPIKey.localizedDescription
+            return
+        }
+
         isExtracting = true
         defer { isExtracting = false }
 
@@ -343,6 +378,9 @@ public struct CharacterWikiView: View {
             entries = updated
             statusMessage = "Đã cập nhật \(updated.count) mục Wiki tính đến Chương \(currentChapterIndex)."
         } catch {
+            if let loreErr = error as? CharacterLoreError, loreErr == .missingAPIKey {
+                hasConfiguredKey = false
+            }
             errorMessage = error.localizedDescription
         }
     }

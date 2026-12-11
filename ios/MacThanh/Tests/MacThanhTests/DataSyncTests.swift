@@ -1,4 +1,5 @@
 import XCTest
+import ZIPFoundation
 @testable import MacThanh
 
 final class DataSyncTests: XCTestCase {
@@ -559,5 +560,162 @@ final class DataSyncTests: XCTestCase {
 
         store.removePendingShareImport(id: queued.id, deleteFile: true)
         XCTAssertTrue(store.loadPendingShareImports().isEmpty)
+    }
+
+    // MARK: - Real-Device Import & Storage Edge-Case Tests
+
+    func testPlainTXTWithoutChapterHeadingsAndLongTextSplitting() throws {
+        let importer = TXTNovelImporter()
+
+        // 1. Short plain text without "Chương X" headings -> single Chương 1
+        let shortText = """
+        Trời chiều buông xuống trên con sông vắng.
+        Người thiếu niên lặng lẽ bước đi trên con đường mòn.
+        """
+        let shortResult = try importer.parse(
+            data: Data(shortText.utf8),
+            fileName: "Truyen Ngan.TXT"
+        )
+        XCTAssertEqual(shortResult.suggestedTitle, "Truyen Ngan")
+        XCTAssertEqual(shortResult.chapters.count, 1)
+        XCTAssertEqual(shortResult.chapters[0].title, "Chương 1")
+        XCTAssertEqual(shortResult.chapters[0].paragraphs.count, 2)
+
+        // 2. Very long unheaded plain text (>4500 words, >=12 paragraphs) -> auto-split into Phần 1..N
+        let paragraphSample = Array(repeating: "Phong vân biến ảo giữa chốn giang hồ rộng lớn vô biên", count: 50)
+            .joined(separator: " ")
+        let longText = Array(repeating: paragraphSample, count: 14).joined(separator: "\n")
+        let longResult = try importer.parse(
+            data: Data(longText.utf8),
+            fileName: "Truyen Dai.txt"
+        )
+        XCTAssertGreaterThan(longResult.chapters.count, 1)
+        XCTAssertEqual(longResult.chapters[0].title, "Phần 1")
+        XCTAssertEqual(longResult.chapters[1].title, "Phần 2")
+
+        // 3. Empty/spam-only TXT throws emptyContent cleanly
+        XCTAssertThrowsError(
+            try importer.parse(data: Data("Nguồn: https://example.com\n====".utf8), fileName: "empty.txt")
+        )
+    }
+
+    func testEPUBPercentEncodedPathsAndEntities() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacThanhEPUBTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let metaInfDir = tempDir.appendingPathComponent("META-INF", isDirectory: true)
+        let oebpsDir = tempDir.appendingPathComponent("OEBPS", isDirectory: true)
+        let textDir = oebpsDir.appendingPathComponent("Text", isDirectory: true)
+        try FileManager.default.createDirectory(at: metaInfDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: textDir, withIntermediateDirectories: true)
+
+        let containerXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+          <rootfiles>
+            <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+          </rootfiles>
+        </container>
+        """
+        let opfXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:title>Kiếm Ca Hành</dc:title>
+            <dc:creator>Cổ Phong</dc:creator>
+          </metadata>
+          <manifest>
+            <item id="ch1" href="Text/Chapter%201.xhtml" media-type="application/xhtml+xml"/>
+          </manifest>
+          <spine>
+            <itemref idref="ch1"/>
+          </spine>
+        </package>
+        """
+        let chapterXHTML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml">
+          <head><title>Chương 1</title></head>
+          <body>
+            <h1>Chương 1: Gió Đêm</h1>
+            <p>&ldquo;Ai đó?&rdquo; &mdash; tiếng quát vang lên giữa rừng trúc tĩnh mịch &amp; lạnh lẽo.</p>
+          </body>
+        </html>
+        """
+
+        try Data(containerXML.utf8).write(to: metaInfDir.appendingPathComponent("container.xml"))
+        try Data(opfXML.utf8).write(to: oebpsDir.appendingPathComponent("content.opf"))
+        try Data(chapterXHTML.utf8).write(to: textDir.appendingPathComponent("Chapter 1.xhtml"))
+
+        let epubURL = tempDir.appendingPathComponent("KiemCaHanh.EPUB")
+        let archive = try Archive(url: epubURL, accessMode: .create)
+        try archive.addEntry(with: "META-INF/container.xml", relativeTo: tempDir)
+        try archive.addEntry(with: "OEBPS/content.opf", relativeTo: tempDir)
+        try archive.addEntry(with: "OEBPS/Text/Chapter 1.xhtml", relativeTo: tempDir)
+
+        let importer = CompositeNovelImporter()
+        let outcome = try await importer.parseFile(at: epubURL)
+        guard case .novel(let parsed) = outcome else {
+            return XCTFail("Expected .novel outcome from EPUB")
+        }
+
+        XCTAssertEqual(parsed.suggestedTitle, "Kiếm Ca Hành")
+        XCTAssertEqual(parsed.suggestedAuthor, "Cổ Phong")
+        XCTAssertEqual(parsed.chapters.count, 1)
+        XCTAssertEqual(parsed.chapters[0].title, "Chương 1: Gió Đêm")
+        XCTAssertEqual(
+            parsed.chapters[0].paragraphs,
+            ["“Ai đó?” — tiếng quát vang lên giữa rừng trúc tĩnh mịch & lạnh lẽo."]
+        )
+    }
+
+    func testSwiftDataUniqueSlugAndAppendChaptersAndFallbackContainer() async throws {
+        // Persistent fallback container should open cleanly even without App Group entitlement
+        let persistentContainer = try MacThanhModelContainer.create(inMemory: false)
+        XCTAssertFalse(persistentContainer.configurations.isEmpty)
+
+        let memContainer = try MacThanhModelContainer.create(inMemory: true)
+        let store = SwiftDataLibraryStore(modelContainer: memContainer)
+
+        let slug1 = try await store.makeUniqueNovelId(from: "Kiếm Lai")
+        XCTAssertEqual(slug1, "kiem-lai")
+        try await store.upsertNovel(NovelDTO(id: slug1, title: "Kiếm Lai", author: "A", chapterCount: 1))
+
+        let slug2 = try await store.makeUniqueNovelId(from: "Kiếm Lai")
+        XCTAssertEqual(slug2, "kiem-lai-2")
+
+        // Duplicate IDs inside a single upsertChapters batch must not crash SwiftData @Attribute(.unique)
+        try await store.upsertChapters([
+            ChapterDTO(novelId: slug1, index: 1, title: "Chương 1 cũ", paragraphs: ["Cũ"], wordCount: 1),
+            ChapterDTO(novelId: slug1, index: 1, title: "Chương 1 mới", paragraphs: ["Mới"], wordCount: 1),
+        ])
+        let fetched = try await store.fetchChapters(novelId: slug1)
+        XCTAssertEqual(fetched.count, 1)
+        XCTAssertEqual(fetched.first?.title, "Chương 1 mới")
+
+        let appended = try await store.appendChapters(
+            [ParsedChapterInput(index: 1, title: "Chương 2", paragraphs: ["Nội dung 2"], wordCount: 2)],
+            toNovelId: slug1
+        )
+        XCTAssertEqual(appended, 1)
+        let afterAppend = try await store.fetchChapters(novelId: slug1)
+        XCTAssertEqual(afterAppend.count, 2)
+        XCTAssertEqual(afterAppend.last?.index, 2)
+    }
+
+    func testSyncCodeDecodeIgnoresWhitespaceZeroWidthAndSurroundingQuotes() throws {
+        let codec = SyncCodeCodec()
+        let payload = SyncPayload(
+            v: 1,
+            exportedAt: 1_765_300_999_000,
+            progress: [ReadingProgressDTO(novelId: "kiem-lai", chapterIndex: 4, paragraphIndex: 1, scrollPercent: 25, lastReadAt: 1_765_300_999_000)],
+            bookmarks: []
+        )
+        let rawCode = try codec.encode(payload: payload, preferGzip: false)
+        let messyPasted = "  “\(rawCode.prefix(12))\u{200B}\n\t\(rawCode.dropFirst(12))\u{FEFF}”  "
+        let decoded = try codec.decode(code: messyPasted)
+        XCTAssertEqual(decoded.progress.first?.chapterIndex, 4)
     }
 }

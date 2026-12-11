@@ -24,6 +24,12 @@ public struct PronunciationRulesView: View {
     @State private var editingRule: PronunciationRuleDTO?
     @State private var isPresentingEditor = false
 
+    private let samplePresets: [(label: String, text: String)] = [
+        ("Tiên hiệp", "Lâm Động thi triển Thanh Nguyên Kiếm Quyết, đột phá Trúc Cơ kỳ."),
+        ("Hán-Việt", "Chưởng môn Thanh Vân Tông truyền thụ Thái Cực Huyền Thanh Đạo."),
+        ("Chương số", "Chương IV: Hàn Lập rời Thất Huyền Môn ở TP. HCM."),
+    ]
+
     public init(
         store: LibraryStoring,
         novelId: String? = nil,
@@ -95,16 +101,7 @@ public struct PronunciationRulesView: View {
                 }
 
                 if let errorMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Color.red)
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(palette.text)
-                        Spacer()
-                    }
-                    .padding(12)
-                    .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    AIFeedbackBanner(text: errorMessage, isError: true, palette: palette)
                 }
 
                 testPreviewCard
@@ -135,14 +132,20 @@ public struct PronunciationRulesView: View {
 
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "text.word.spacing")
+                    .font(.headline)
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 34, height: 34)
+                    .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
                     Text("Quy tắc đọc phát âm TTS")
                         .font(.headline)
                         .foregroundStyle(palette.text)
                     Text(
                         novelTitle.map { "Áp dụng cho \($0) và quy tắc toàn cục" }
-                            ?? "Quy tắc thay thế từ Hán-Việt / tên riêng trước khi đọc giọng AI"
+                            ?? "Chuẩn hóa tên riêng / từ Hán-Việt trước khi đọc giọng AI"
                     )
                     .font(.caption)
                     .foregroundStyle(palette.muted)
@@ -172,15 +175,39 @@ public struct PronunciationRulesView: View {
     }
 
     private var testPreviewCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let didTransform = previewOutput != sampleText
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("Kiểm tra phát âm thử", systemImage: "waveform")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.accent)
                 Spacer()
-                Text("\(previewRules.count) quy tắc đang bật")
-                    .font(.caption2)
-                    .foregroundStyle(palette.muted)
+                Text("\(previewRules.count) quy tắc bật")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(palette.accentSoft, in: Capsule())
+                    .foregroundStyle(palette.accent)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(samplePresets, id: \.label) { preset in
+                        Button {
+                            sampleText = preset.text
+                        } label: {
+                            Text(preset.label)
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(palette.surfaceElevated, in: Capsule())
+                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+                                .foregroundStyle(palette.muted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
 
             TextField("Nhập câu mẫu để kiểm tra...", text: $sampleText, axis: .vertical)
@@ -195,16 +222,29 @@ public struct PronunciationRulesView: View {
                 .foregroundStyle(palette.text)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("KẾT QUẢ ĐỌC TTS")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(palette.muted)
+                HStack {
+                    Text("KẾT QUẢ ĐỌC TTS")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.muted)
+                    Spacer()
+                    Text(didTransform ? "Đã áp dụng quy tắc" : "Chưa có thay đổi")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(didTransform ? palette.accent : palette.muted)
+                }
                 Text(previewOutput.isEmpty ? "—" : previewOutput)
                     .font(.callout)
-                    .foregroundStyle(previewOutput != sampleText ? palette.accent : palette.text)
+                    .foregroundStyle(didTransform ? palette.accent : palette.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(10)
-            .background(palette.bg.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(
+                didTransform ? palette.highlightBg : palette.bg.opacity(0.65),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(didTransform ? palette.highlightBorder : Color.clear, lineWidth: 1)
+            )
         }
         .padding(14)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -217,10 +257,11 @@ public struct PronunciationRulesView: View {
     @ViewBuilder
     private var rulesSection: some View {
         if isLoading && rules.isEmpty {
-            ProgressView("Đang tải quy tắc...")
-                .tint(palette.accent)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 20)
+            AILoadingCard(
+                title: "Đang tải quy tắc phát âm...",
+                subtitle: "Đọc từ điển tùy chỉnh từ thư viện.",
+                palette: palette
+            )
         } else if visibleRules.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "text.badge.plus")
@@ -273,6 +314,11 @@ public struct PronunciationRulesView: View {
                             badge("Hoa/thường", highlighted: false)
                         }
                     }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    editingRule = rule
+                    isPresentingEditor = true
                 }
 
                 Spacer()
@@ -372,24 +418,30 @@ public struct PronunciationRulesView: View {
 
     private func saveRule(_ rule: PronunciationRuleDTO) async {
         errorMessage = nil
+        let previousRules = rules
+        if let idx = rules.firstIndex(where: { $0.id == rule.id }) {
+            rules[idx] = rule
+        } else {
+            rules.append(rule)
+        }
+
         do {
             try await store.upsertPronunciationRule(rule)
-            if let idx = rules.firstIndex(where: { $0.id == rule.id }) {
-                rules[idx] = rule
-            } else {
-                rules.append(rule)
-            }
         } catch {
+            rules = previousRules
             errorMessage = "Không thể lưu quy tắc: \(error.localizedDescription)"
         }
     }
 
     private func deleteRule(_ rule: PronunciationRuleDTO) async {
         errorMessage = nil
+        let previousRules = rules
+        rules.removeAll { $0.id == rule.id }
+
         do {
             try await store.deletePronunciationRule(id: rule.id)
-            rules.removeAll { $0.id == rule.id }
         } catch {
+            rules = previousRules
             errorMessage = "Không thể xóa quy tắc: \(error.localizedDescription)"
         }
     }
@@ -436,13 +488,16 @@ private struct PronunciationRuleEditorSheet: View {
         )
     }
 
+    private var sanitizedPattern: String {
+        pattern.trimmingCharacters(in: .newlines)
+    }
+
     private var regexValidationError: String? {
         guard isRegex else { return nil }
-        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !sanitizedPattern.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         do {
             _ = try NSRegularExpression(
-                pattern: trimmed,
+                pattern: sanitizedPattern,
                 options: isCaseSensitive ? [] : [.caseInsensitive]
             )
             return nil
@@ -452,7 +507,7 @@ private struct PronunciationRuleEditorSheet: View {
     }
 
     private var canSave: Bool {
-        !pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && regexValidationError == nil
+        !sanitizedPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && regexValidationError == nil
     }
 
     var body: some View {
@@ -467,11 +522,17 @@ private struct PronunciationRuleEditorSheet: View {
                         .autocorrectionDisabled()
                 }
 
-                if let regexValidationError {
+                if isRegex && !sanitizedPattern.trimmingCharacters(in: .whitespaces).isEmpty {
                     Section {
-                        Text(regexValidationError)
-                            .font(.caption)
-                            .foregroundStyle(Color.red)
+                        if let regexValidationError {
+                            Label(regexValidationError, systemImage: "xmark.octagon.fill")
+                                .font(.caption)
+                                .foregroundStyle(Color.red)
+                        } else {
+                            Label("Biểu thức Regex hợp lệ", systemImage: "checkmark.seal.fill")
+                                .font(.caption)
+                                .foregroundStyle(palette.accent)
+                        }
                     }
                 }
 
@@ -503,8 +564,8 @@ private struct PronunciationRuleEditorSheet: View {
                         let dto = PronunciationRuleDTO(
                             id: existingRule?.id ?? UUID().uuidString,
                             novelId: resolvedNovelId,
-                            pattern: pattern.trimmingCharacters(in: .whitespacesAndNewlines),
-                            replacement: replacement,
+                            pattern: sanitizedPattern,
+                            replacement: replacement.trimmingCharacters(in: .newlines),
                             isRegex: isRegex,
                             isCaseSensitive: isCaseSensitive,
                             isEnabled: isEnabled,

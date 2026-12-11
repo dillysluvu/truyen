@@ -122,10 +122,72 @@ public actor SwiftDataLibraryStore: LibraryStoring {
 
     public func upsertChapters(_ chapters: [ChapterDTO]) async throws {
         guard !chapters.isEmpty else { return }
-        for chapter in chapters {
+        let deduplicated = deduplicateChaptersById(chapters)
+        for chapter in deduplicated {
             try upsertChapterEntity(chapter)
         }
         try modelContext.save()
+    }
+
+    @discardableResult
+    public func appendChapters(
+        _ inputs: [ParsedChapterInput],
+        toNovelId novelId: String
+    ) async throws -> Int {
+        guard !inputs.isEmpty else { return 0 }
+        let existingChapters = try await fetchChapters(novelId: novelId)
+        let maxIndex = existingChapters.reduce(0) { max($0, $1.index) }
+        let now = EpochMillis.now()
+
+        let newChapters: [ChapterDTO] = inputs.enumerated().map { offset, input in
+            let nextIndex = maxIndex + offset + 1
+            return ChapterDTO(
+                id: "\(novelId)::\(nextIndex)",
+                novelId: novelId,
+                index: nextIndex,
+                title: input.title,
+                paragraphs: input.paragraphs,
+                wordCount: input.wordCount > 0 ? input.wordCount : countWords(input.paragraphs),
+                createdAt: now,
+                updatedAt: now
+            )
+        }
+
+        for chapter in newChapters {
+            try upsertChapterEntity(chapter)
+        }
+
+        if var novel = try await fetchNovel(id: novelId) {
+            novel.chapterCount = existingChapters.count + newChapters.count
+            novel.updatedAt = now
+            try upsertNovelEntity(novel)
+        }
+
+        try modelContext.save()
+        return newChapters.count
+    }
+
+    public func makeUniqueNovelId(from title: String) async throws -> String {
+        let folded = title
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
+            .lowercased()
+            .replacingOccurrences(of: "đ", with: "d")
+        let slug = folded
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: "-")
+        let base = slug.isEmpty ? "novel" : String(slug.prefix(42))
+
+        let existingIds = Set(try await fetchNovels().map(\.id))
+        if !existingIds.contains(base) {
+            return base
+        }
+
+        var suffix = 2
+        while existingIds.contains("\(base)-\(suffix)") {
+            suffix += 1
+        }
+        return "\(base)-\(suffix)"
     }
 
     // MARK: - Reading Progress
@@ -381,29 +443,23 @@ public actor SwiftDataLibraryStore: LibraryStoring {
             )
         }
 
-        for novel in payload.novels {
+        let deduplicatedNovels = deduplicateById(payload.novels) { $0.id }
+        for novel in deduplicatedNovels {
             try upsertNovelEntity(novel)
         }
 
-        for chapter in payload.chapters {
-            let normalized = ChapterDTO(
-                id: chapter.id.isEmpty ? "\(chapter.novelId)::\(chapter.index)" : chapter.id,
-                novelId: chapter.novelId,
-                index: chapter.index,
-                title: chapter.title,
-                paragraphs: chapter.paragraphs,
-                wordCount: chapter.wordCount > 0 ? chapter.wordCount : countWords(chapter.paragraphs),
-                createdAt: chapter.createdAt,
-                updatedAt: chapter.updatedAt
-            )
-            try upsertChapterEntity(normalized)
+        let deduplicatedChapters = deduplicateChaptersById(payload.chapters)
+        for chapter in deduplicatedChapters {
+            try upsertChapterEntity(chapter)
         }
 
-        for progress in payload.progress {
+        let deduplicatedProgress = deduplicateById(payload.progress) { $0.novelId }
+        for progress in deduplicatedProgress {
             try upsertProgressEntity(progress)
         }
 
-        for bookmark in payload.bookmarks {
+        let deduplicatedBookmarks = deduplicateById(payload.bookmarks) { $0.id }
+        for bookmark in deduplicatedBookmarks {
             try upsertBookmarkEntity(bookmark)
         }
 
@@ -472,6 +528,42 @@ public actor SwiftDataLibraryStore: LibraryStoring {
         } else {
             modelContext.insert(BookmarkEntity.fromDTO(bookmark))
         }
+    }
+
+    private func deduplicateChaptersById(_ chapters: [ChapterDTO]) -> [ChapterDTO] {
+        var byId: [String: ChapterDTO] = [:]
+        var order: [String] = []
+        for chapter in chapters {
+            let normalizedId = chapter.id.isEmpty ? "\(chapter.novelId)::\(chapter.index)" : chapter.id
+            let normalized = ChapterDTO(
+                id: normalizedId,
+                novelId: chapter.novelId,
+                index: chapter.index,
+                title: chapter.title,
+                paragraphs: chapter.paragraphs,
+                wordCount: chapter.wordCount > 0 ? chapter.wordCount : countWords(chapter.paragraphs),
+                createdAt: chapter.createdAt,
+                updatedAt: chapter.updatedAt
+            )
+            if byId[normalizedId] == nil {
+                order.append(normalizedId)
+            }
+            byId[normalizedId] = normalized
+        }
+        return order.compactMap { byId[$0] }
+    }
+
+    private func deduplicateById<T>(_ items: [T], id: (T) -> String) -> [T] {
+        var byId: [String: T] = [:]
+        var order: [String] = []
+        for item in items {
+            let key = id(item)
+            if byId[key] == nil {
+                order.append(key)
+            }
+            byId[key] = item
+        }
+        return order.compactMap { byId[$0] }
     }
 
     private func countWords(_ paragraphs: [String]) -> Int {

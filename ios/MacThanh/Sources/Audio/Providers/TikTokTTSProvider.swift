@@ -3,6 +3,7 @@ import Foundation
 public enum TikTokTTSError: LocalizedError, Sendable {
     case emptyText
     case invalidEndpoint
+    case timeout
     case httpError(Int, String?)
     case invalidPayload(String)
 
@@ -12,6 +13,8 @@ public enum TikTokTTSError: LocalizedError, Sendable {
             return "Văn bản tổng hợp TikTok TTS bị rỗng."
         case .invalidEndpoint:
             return "Địa chỉ máy chủ TikTok TTS không hợp lệ."
+        case .timeout:
+            return "Hết thời gian chờ phản hồi từ TikTok TTS."
         case .httpError(let status, let detail):
             return "Lỗi máy chủ TikTok TTS (HTTP \(status)): \(detail ?? "Không xác định")"
         case .invalidPayload(let detail):
@@ -166,7 +169,7 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (data, response) = try await urlSession.data(for: request)
+        let (data, response) = try await performRequestWithTimeout(request, timeoutSeconds: 15.0)
         guard let http = response as? HTTPURLResponse else {
             throw TikTokTTSError.invalidPayload("Phản hồi HTTP không hợp lệ.")
         }
@@ -179,6 +182,9 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
         }
 
         let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+        if contentType.contains("text/html") || contentType.contains("application/json") {
+            throw TikTokTTSError.invalidPayload("Máy chủ cá nhân không trả về luồng âm thanh.")
+        }
         let format: TTSAudioFormat = contentType.contains("wav") ? .wav : .mp3
         let fallbackHeader = http.value(forHTTPHeaderField: "X-TTS-Fallback")
         let engineHeader = http.value(forHTTPHeaderField: "X-TTS-Engine")?.lowercased() ?? "tiktok"
@@ -200,7 +206,7 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
         do {
             return try await synthesizeChunkOnce(chunk: chunk, tiktokVoice: tiktokVoice)
         } catch {
-            if Task.isCancelled { throw error }
+            if Task.isCancelled || shouldSkipRetry(for: error) { throw error }
             return try await synthesizeChunkOnce(chunk: chunk, tiktokVoice: tiktokVoice)
         }
     }
@@ -213,7 +219,7 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
         let body = TikTokGenerationRequest(text: chunk, voice: tiktokVoice)
         request.httpBody = try JSONEncoder().encode(body)
 
-        let (data, response) = try await urlSession.data(for: request)
+        let (data, response) = try await performRequestWithTimeout(request, timeoutSeconds: 12.0)
         guard let http = response as? HTTPURLResponse else {
             throw TikTokTTSError.invalidPayload("Phản hồi không phải HTTP.")
         }
@@ -230,6 +236,37 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
             throw TikTokTTSError.invalidPayload("Không thể giải mã base64 từ TikTok TTS.")
         }
         return audioBytes
+    }
+
+    private func performRequestWithTimeout(
+        _ request: URLRequest,
+        timeoutSeconds: TimeInterval
+    ) async throws -> (Data, URLResponse) {
+        try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
+            group.addTask { [urlSession] in
+                try await urlSession.data(for: request)
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+                throw TikTokTTSError.timeout
+            }
+            let result = try await group.next()!
+            group.cancelAll()
+            return result
+        }
+    }
+
+    private func shouldSkipRetry(for error: Error) -> Bool {
+        if case TikTokTTSError.timeout = error { return true }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            return nsError.code == NSURLErrorNotConnectedToInternet
+                || nsError.code == NSURLErrorNetworkConnectionLost
+                || nsError.code == NSURLErrorTimedOut
+                || nsError.code == NSURLErrorCannotFindHost
+                || nsError.code == NSURLErrorCannotConnectToHost
+        }
+        return false
     }
 }
 

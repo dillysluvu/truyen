@@ -134,7 +134,7 @@ final class AIStudioTests: XCTestCase {
         XCTAssertEqual(partial?.description, "Chưa có mô tả.")
     }
 
-    // MARK: - GeminiAPIClient URLProtocol Fallback
+    // MARK: - GeminiAPIClient URLProtocol Fallback & Error Handling
 
     func testGeminiAPIClientFallbackFromPrimaryToSecondaryModelOnHTTPError() async throws {
         let config = URLSessionConfiguration.ephemeral
@@ -230,12 +230,14 @@ final class AIStudioTests: XCTestCase {
         XCTAssertEqual(response.result, "Giải thích Trúc Cơ kỳ.")
     }
 
-    func testGeminiAPIClientReturnsErrorWhenAllModelsFail() async throws {
+    func testGeminiAPIClientReturnsVietnameseRateLimitErrorWhenAllModels429() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
         let session = URLSession(configuration: config)
 
+        var attempts = 0
         MockURLProtocol.setHandler { request in
+            attempts += 1
             let response = HTTPURLResponse(
                 url: request.url!,
                 statusCode: 429,
@@ -253,8 +255,100 @@ final class AIStudioTests: XCTestCase {
         )
 
         XCTAssertFalse(response.ok)
-        XCTAssertTrue(response.error?.contains("Lỗi gọi Gemini AI:") == true)
-        XCTAssertTrue(response.error?.contains("Quota exceeded") == true)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertTrue(response.error?.contains("429") == true)
+        XCTAssertTrue(response.error?.contains("giới hạn lượt gọi") == true)
+    }
+
+    func testGeminiAPIClientInvalidAPIKeyFailsFastWithoutRetry() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+
+        var attempts = 0
+        MockURLProtocol.setHandler { request in
+            attempts += 1
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 400,
+                httpVersion: nil,
+                headerFields: nil
+            )!
+            let data = #"{"error":{"code":400,"message":"API key not valid. Please pass a valid API key."}}"#.data(using: .utf8)!
+            return (response, data)
+        }
+
+        let client = GeminiAPIClient(urlSession: session)
+        let response = try await client.runAction(
+            AIRequestPayload(action: .summarizeChapter, content: "Nội dung chương 1."),
+            apiKey: "bad-key"
+        )
+
+        XCTAssertFalse(response.ok)
+        XCTAssertEqual(attempts, 1)
+        XCTAssertTrue(response.error?.contains("API Key không hợp lệ") == true)
+    }
+
+    func testGeminiAPIClientOfflineReturnsFriendlyVietnameseMessage() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+
+        MockURLProtocol.setHandler { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+
+        let client = GeminiAPIClient(urlSession: session, models: ["gemini-2.5-flash"])
+        let response = try await client.runAction(
+            AIRequestPayload(action: .summarizeChapter, content: "Nội dung chương."),
+            apiKey: "valid-key"
+        )
+
+        XCTAssertFalse(response.ok)
+        XCTAssertTrue(response.error?.contains("Không có kết nối mạng") == true)
+    }
+
+    func testGeminiAPIClientFiltersThoughtPartsAndHandlesSafetyFinishReason() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+
+        MockURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: nil
+            )!
+            let data = #"{"candidates":[{"content":{"parts":[{"text":"Internal chain of thought","thought":true},{"text":"Kết quả sạch sẽ."}]},"finishReason":"STOP"}]}"#.data(using: .utf8)!
+            return (response, data)
+        }
+
+        let client = GeminiAPIClient(urlSession: session)
+        let okResponse = try await client.runAction(
+            AIRequestPayload(action: .summarizeChapter, content: "Nội dung."),
+            apiKey: "valid-key"
+        )
+        XCTAssertTrue(okResponse.ok)
+        XCTAssertEqual(okResponse.result, "Kết quả sạch sẽ.")
+
+        MockURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: nil
+            )!
+            let data = #"{"candidates":[{"finishReason":"SAFETY"}]}"#.data(using: .utf8)!
+            return (response, data)
+        }
+
+        let blockedResponse = try await client.runAction(
+            AIRequestPayload(action: .summarizeChapter, content: "Nội dung."),
+            apiKey: "valid-key"
+        )
+        XCTAssertFalse(blockedResponse.ok)
+        XCTAssertTrue(blockedResponse.error?.contains("bộ lọc an toàn") == true)
     }
 
     // MARK: - CharacterLoreExtractor Anti-Spoiler Filtering

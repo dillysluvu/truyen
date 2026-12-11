@@ -5,6 +5,7 @@ public enum DualBusAudioError: LocalizedError, Sendable {
     case invalidAudioData
     case engineStartFailed(String)
     case audioFileLoadFailed(String)
+    case audioConversionFailed(String)
     case playbackInterrupted
 
     public var errorDescription: String? {
@@ -15,6 +16,8 @@ public enum DualBusAudioError: LocalizedError, Sendable {
             return "Không thể khởi động bộ phát âm thanh: \(detail)"
         case .audioFileLoadFailed(let detail):
             return "Không thể đọc tệp âm thanh: \(detail)"
+        case .audioConversionFailed(let detail):
+            return "Không thể chuyển đổi định dạng âm thanh: \(detail)"
         case .playbackInterrupted:
             return "Phát âm thanh bị gián đoạn."
         }
@@ -30,29 +33,38 @@ public enum ScheduledSpeechOutcome: Sendable, Equatable {
 /// Configures `AVAudioSession` (`.playback`, `.spokenAudio`) and manages the dual-bus
 /// `AVAudioEngine` audio graph:
 /// - Speech bus: `AVAudioPlayerNode` -> `AVAudioUnitTimePitch` -> `mainMixerNode`
+///   using a canonical 44.1 kHz stereo float32 PCM format converted via `AVAudioConverter`
+///   so 24 kHz mono MP3/WAV and 44.1 kHz M4A never cause graph format-mismatch crashes.
 /// - Ambient bus: `ProceduralAmbientEngine` -> `mainMixerNode` (with automatic ducking)
 @MainActor
 public final class DualBusAudioEngine {
-    public static let duckedAmbientFactor: Double = 0.42
-    public static let normalAmbientFactor: Double = 1.0
+    public nonisolated static let duckedAmbientFactor: Double = 0.42
+    public nonisolated static let normalAmbientFactor: Double = 1.0
+    public nonisolated static let canonicalSampleRate: Double = 44_100
+    public nonisolated static let canonicalChannelCount: AVAudioChannelCount = 2
+
+    public nonisolated static func makeCanonicalSpeechFormat() -> AVAudioFormat {
+        AVAudioFormat(standardFormatWithSampleRate: canonicalSampleRate, channels: canonicalChannelCount)!
+    }
 
     public var onInterruptionBegan: (() -> Void)?
     public var onInterruptionEnded: ((_ shouldResume: Bool) -> Void)?
     public var onRouteChangedPause: (() -> Void)?
+    public var onEngineConfigurationChanged: (() -> Void)?
 
     private let engine = AVAudioEngine()
     private let speechPlayerNode = AVAudioPlayerNode()
     private let timePitchUnit = AVAudioUnitTimePitch()
+    private let canonicalFormat = DualBusAudioEngine.makeCanonicalSpeechFormat()
     private weak var ambientEngine: ProceduralAmbientEngine?
 
     private let cleanupBag = DualBusCleanupBag()
 
     private var isAudioSessionConfigured = false
     private var isGraphWired = false
-    private var connectedSpeechFormat: AVAudioFormat?
 
-    private var currentAudioFileLength: AVAudioFramePosition = 0
-    private var currentAudioSampleRate: Double = 24_000
+    private var currentBufferFrameLength: AVAudioFramePosition = 0
+    private var currentBufferSampleRate: Double = DualBusAudioEngine.canonicalSampleRate
     private var playbackGeneration: UInt64 = 0
     private var activeContinuation: CheckedContinuation<ScheduledSpeechOutcome, Error>?
 
@@ -86,7 +98,7 @@ public final class DualBusAudioEngine {
         if !isAudioSessionConfigured {
             try configureAudioSession()
         }
-        wireGraphIfNeeded(speechFormat: nil)
+        wireGraphIfNeeded()
         if !engine.isRunning {
             do {
                 try engine.start()
@@ -98,8 +110,8 @@ public final class DualBusAudioEngine {
 
     // MARK: - Playback Controls
 
-    /// Plays encoded MP3/WAV/M4A audio `Data` (or an existing cached file URL) through
-    /// `AVAudioPlayerNode` -> `AVAudioUnitTimePitch` -> `mainMixerNode` and awaits completion.
+    /// Decodes MP3/WAV/M4A audio `Data` (or an existing cached file URL), converts it to the
+    /// canonical speech `AVAudioPCMBuffer`, schedules it on `speechPlayerNode`, and awaits completion.
     public func playAudio(
         data: Data,
         format: TTSAudioFormat,
@@ -132,18 +144,25 @@ public final class DualBusAudioEngine {
             isTemporary = true
         }
 
-        let audioFile: AVAudioFile
+        let pcmBuffer: AVAudioPCMBuffer
         do {
-            audioFile = try AVAudioFile(forReading: fileURL)
+            pcmBuffer = try Self.convertAudioFileToCanonicalBuffer(
+                at: fileURL,
+                targetFormat: canonicalFormat
+            )
         } catch {
             if isTemporary {
                 removeTemporaryFile(fileURL)
             }
-            throw DualBusAudioError.audioFileLoadFailed(error.localizedDescription)
+            throw error
         }
 
-        let processingFormat = audioFile.processingFormat
-        wireGraphIfNeeded(speechFormat: processingFormat)
+        // Converted PCM buffer is now in memory; delete temp encoded file immediately.
+        if isTemporary {
+            removeTemporaryFile(fileURL)
+        }
+
+        wireGraphIfNeeded()
         applyTimePitch(rate: rate, pitch: pitch, applyClientSideRate: applyClientSideRate)
 
         if !isAudioSessionConfigured {
@@ -153,15 +172,12 @@ public final class DualBusAudioEngine {
             do {
                 try engine.start()
             } catch {
-                if isTemporary {
-                    removeTemporaryFile(fileURL)
-                }
                 throw DualBusAudioError.engineStartFailed(error.localizedDescription)
             }
         }
 
-        currentAudioFileLength = audioFile.length
-        currentAudioSampleRate = max(1.0, processingFormat.sampleRate)
+        currentBufferFrameLength = AVAudioFramePosition(pcmBuffer.frameLength)
+        currentBufferSampleRate = max(1.0, pcmBuffer.format.sampleRate)
         setSpeechDucking(active: true)
 
         return try await withTaskCancellationHandler {
@@ -169,21 +185,14 @@ public final class DualBusAudioEngine {
                 self.activeContinuation = continuation
                 self.speechPlayerNode.stop()
 
-                self.speechPlayerNode.scheduleFile(
-                    audioFile,
+                self.speechPlayerNode.scheduleBuffer(
+                    pcmBuffer,
                     at: nil,
+                    options: [],
                     completionCallbackType: .dataPlayedBack
                 ) { [weak self] _ in
                     Task { @MainActor [weak self] in
-                        guard let self else {
-                            if isTemporary {
-                                try? FileManager.default.removeItem(at: fileURL)
-                            }
-                            return
-                        }
-                        if isTemporary {
-                            self.removeTemporaryFile(fileURL)
-                        }
+                        guard let self else { return }
                         guard self.playbackGeneration == myGeneration else { return }
                         self.finishActiveContinuation(with: .completed)
                     }
@@ -196,9 +205,6 @@ public final class DualBusAudioEngine {
                 guard let self else { return }
                 if self.playbackGeneration == myGeneration {
                     self.stopSpeech()
-                }
-                if isTemporary {
-                    self.removeTemporaryFile(fileURL)
                 }
             }
         }
@@ -222,7 +228,7 @@ public final class DualBusAudioEngine {
     public func stopSpeech() {
         playbackGeneration &+= 1
         speechPlayerNode.stop()
-        currentAudioFileLength = 0
+        currentBufferFrameLength = 0
         setSpeechDucking(active: false)
         finishActiveContinuation(with: .cancelled)
     }
@@ -246,56 +252,184 @@ public final class DualBusAudioEngine {
         engine.mainMixerNode.outputVolume = clamped
     }
 
-    /// Returns the normalized playback fraction (`0...1`) inside the currently playing audio file.
+    /// Returns the normalized playback fraction (`0...1`) inside the currently playing audio buffer.
     public func currentPlaybackFraction() -> Double {
-        guard currentAudioFileLength > 0,
+        guard currentBufferFrameLength > 0,
               let nodeTime = speechPlayerNode.lastRenderTime,
               let playerTime = speechPlayerNode.playerTime(forNodeTime: nodeTime) else {
             return 0.0
         }
-        let frac = Double(playerTime.sampleTime) / Double(currentAudioFileLength)
+        let frac = Double(playerTime.sampleTime) / Double(currentBufferFrameLength)
         return min(1.0, max(0.0, frac))
     }
 
-    /// Returns elapsed and total seconds of the current audio file, if known.
+    /// Returns elapsed and total seconds of the current audio buffer, if known.
     public func currentAudioTiming() -> (elapsed: TimeInterval, duration: TimeInterval) {
-        guard currentAudioFileLength > 0, currentAudioSampleRate > 0 else {
+        guard currentBufferFrameLength > 0, currentBufferSampleRate > 0 else {
             return (0, 0)
         }
-        let total = Double(currentAudioFileLength) / currentAudioSampleRate
+        let total = Double(currentBufferFrameLength) / currentBufferSampleRate
         let elapsed = currentPlaybackFraction() * total
         return (elapsed, total)
     }
 
-    // MARK: - Private Graph & Notification Helpers
+    // MARK: - Canonical PCM Conversion
 
-    private func wireGraphIfNeeded(speechFormat: AVAudioFormat?) {
-        if !isGraphWired {
-            engine.attach(speechPlayerNode)
-            engine.attach(timePitchUnit)
-            ambientEngine?.attach(to: engine, destination: engine.mainMixerNode)
-            isGraphWired = true
+    /// Decodes an audio file (MP3, WAV, M4A) and resamples/upmixes it into `targetFormat`
+    /// using `AVAudioConverter`, eliminating real-device format-mismatch graph crashes.
+    public nonisolated static func convertAudioFileToCanonicalBuffer(
+        at url: URL,
+        targetFormat: AVAudioFormat = makeCanonicalSpeechFormat()
+    ) throws -> AVAudioPCMBuffer {
+        let audioFile: AVAudioFile
+        do {
+            audioFile = try AVAudioFile(forReading: url)
+        } catch {
+            throw DualBusAudioError.audioFileLoadFailed(error.localizedDescription)
         }
 
-        let targetFormat = speechFormat ?? connectedSpeechFormat
-            ?? AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)
+        let sourceFormat = audioFile.processingFormat
+        let sourceLength = max(0, audioFile.length)
+        guard sourceLength > 0 else {
+            throw DualBusAudioError.invalidAudioData
+        }
 
-        if let targetFormat, !formatsEqual(connectedSpeechFormat, targetFormat) {
-            let wasRunning = engine.isRunning
-            if wasRunning {
-                speechPlayerNode.stop()
-                engine.disconnectNodeOutput(speechPlayerNode)
-                engine.disconnectNodeOutput(timePitchUnit)
+        // Fast-path if already matching sample rate, channels, and float32 non-interleaved format
+        if sourceFormat.sampleRate == targetFormat.sampleRate,
+           sourceFormat.channelCount == targetFormat.channelCount,
+           sourceFormat.commonFormat == targetFormat.commonFormat,
+           sourceFormat.isInterleaved == targetFormat.isInterleaved {
+            let capacity = AVAudioFrameCount(sourceLength)
+            guard let directBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
+                throw DualBusAudioError.audioConversionFailed("Không thể cấp phát bộ nhớ âm thanh.")
             }
-            engine.connect(speechPlayerNode, to: timePitchUnit, format: targetFormat)
-            engine.connect(timePitchUnit, to: engine.mainMixerNode, format: targetFormat)
-            connectedSpeechFormat = targetFormat
+            do {
+                try audioFile.read(into: directBuffer)
+                return directBuffer
+            } catch {
+                throw DualBusAudioError.audioFileLoadFailed(error.localizedDescription)
+            }
+        }
+
+        guard let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
+            throw DualBusAudioError.audioConversionFailed(
+                "Không hỗ trợ chuyển đổi từ \(sourceFormat.sampleRate)Hz (\(sourceFormat.channelCount)ch)."
+            )
+        }
+
+        let ratio = targetFormat.sampleRate / max(1.0, sourceFormat.sampleRate)
+        let estimatedOutFrames = AVAudioFrameCount(ceil(Double(sourceLength) * ratio)) + 4096
+        guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: estimatedOutFrames) else {
+            throw DualBusAudioError.audioConversionFailed("Không thể cấp phát bộ đệm đầu ra.")
+        }
+
+        let chunkSize: AVAudioFrameCount = 8192
+        guard let readBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: chunkSize) else {
+            throw DualBusAudioError.audioConversionFailed("Không thể cấp phát bộ đệm đọc.")
+        }
+
+        // Read all source frames into an intermediate buffer when modest, or stream chunk-by-chunk
+        let tempOutCapacity: AVAudioFrameCount = 8192
+        guard let tempOutBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: tempOutCapacity) else {
+            throw DualBusAudioError.audioConversionFailed("Không thể cấp phát bộ đệm chuyển đổi.")
+        }
+
+        var reachedEOF = false
+        var totalWrittenFrames: AVAudioFrameCount = 0
+
+        while true {
+            tempOutBuffer.frameLength = 0
+            var conversionError: NSError?
+
+            let status = converter.convert(to: tempOutBuffer, error: &conversionError) { _, outStatus in
+                if reachedEOF {
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+
+                readBuffer.frameLength = 0
+                do {
+                    try audioFile.read(into: readBuffer, frameCount: chunkSize)
+                } catch {
+                    reachedEOF = true
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+
+                if readBuffer.frameLength == 0 {
+                    reachedEOF = true
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+
+                outStatus.pointee = .haveData
+                return readBuffer
+            }
+
+            if let conversionError {
+                throw DualBusAudioError.audioConversionFailed(conversionError.localizedDescription)
+            }
+
+            if tempOutBuffer.frameLength > 0 {
+                appendPCMFrames(from: tempOutBuffer, into: outputBuffer, currentOffset: &totalWrittenFrames)
+            }
+
+            switch status {
+            case .endOfStream:
+                outputBuffer.frameLength = totalWrittenFrames
+                guard totalWrittenFrames > 0 else {
+                    throw DualBusAudioError.invalidAudioData
+                }
+                return outputBuffer
+            case .error:
+                throw DualBusAudioError.audioConversionFailed("Lỗi bộ chuyển đổi AVAudioConverter.")
+            case .inputRanDry, .haveData:
+                if reachedEOF && tempOutBuffer.frameLength == 0 {
+                    outputBuffer.frameLength = totalWrittenFrames
+                    guard totalWrittenFrames > 0 else {
+                        throw DualBusAudioError.invalidAudioData
+                    }
+                    return outputBuffer
+                }
+            @unknown default:
+                break
+            }
         }
     }
 
-    private func formatsEqual(_ lhs: AVAudioFormat?, _ rhs: AVAudioFormat?) -> Bool {
-        guard let lhs, let rhs else { return false }
-        return lhs.sampleRate == rhs.sampleRate && lhs.channelCount == rhs.channelCount
+    private nonisolated static func appendPCMFrames(
+        from source: AVAudioPCMBuffer,
+        into destination: AVAudioPCMBuffer,
+        currentOffset: inout AVAudioFrameCount
+    ) {
+        let framesToCopy = min(source.frameLength, destination.frameCapacity - currentOffset)
+        guard framesToCopy > 0,
+              let srcChannels = source.floatChannelData,
+              let dstChannels = destination.floatChannelData else {
+            return
+        }
+
+        let channels = Int(min(source.format.channelCount, destination.format.channelCount))
+        for ch in 0..<channels {
+            let dstPtr = dstChannels[ch].advanced(by: Int(currentOffset))
+            dstPtr.update(from: srcChannels[ch], count: Int(framesToCopy))
+        }
+        currentOffset += framesToCopy
+        destination.frameLength = currentOffset
+    }
+
+    // MARK: - Private Graph & Notification Helpers
+
+    private func wireGraphIfNeeded() {
+        guard !isGraphWired else { return }
+
+        engine.attach(speechPlayerNode)
+        engine.attach(timePitchUnit)
+        engine.connect(speechPlayerNode, to: timePitchUnit, format: canonicalFormat)
+        engine.connect(timePitchUnit, to: engine.mainMixerNode, format: canonicalFormat)
+
+        ambientEngine?.attach(to: engine, destination: engine.mainMixerNode)
+        isGraphWired = true
     }
 
     private func setSpeechDucking(active: Bool) {
@@ -354,6 +488,17 @@ public final class DualBusAudioEngine {
             }
         }
         cleanupBag.addObserver(routeChangeObserver)
+
+        let configChangeObserver = center.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleEngineConfigurationChange()
+            }
+        }
+        cleanupBag.addObserver(configChangeObserver)
     }
 
     private func handleInterruption(rawType: UInt?, rawOptions: UInt?) {
@@ -388,6 +533,20 @@ public final class DualBusAudioEngine {
             pauseSpeech()
             onRouteChangedPause?()
         }
+    }
+
+    private func handleEngineConfigurationChange() {
+        // AVAudioEngine stops automatically on hardware route reconfiguration (e.g. AirPods connect/disconnect).
+        // Preserve graph connections; restart cleanly if speech was active, or notify controller.
+        if speechPlayerNode.isPlaying {
+            do {
+                try ensureEngineRunning()
+            } catch {
+                pauseSpeech()
+                onRouteChangedPause?()
+            }
+        }
+        onEngineConfigurationChanged?()
     }
 }
 

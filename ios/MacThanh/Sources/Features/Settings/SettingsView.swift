@@ -1,8 +1,12 @@
 import SwiftUI
+import UIKit
 
 public struct SettingsView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(ThemeManager.self) private var themeManager
+
+    @AppStorage("macthanh.reader.brightnessGestureEnabled") private var brightnessGestureEnabled: Bool = true
+    @AppStorage("macthanh.reader.volumePageTurnEnabled") private var volumePageTurnEnabled: Bool = false
 
     @State private var geminiKeyInput: String = ""
     @State private var azureKeyInput: String = ""
@@ -24,8 +28,19 @@ public struct SettingsView: View {
         themeManager.activePalette
     }
 
+    private var hasGeminiKey: Bool {
+        !geminiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasAzureKey: Bool {
+        !azureKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public var body: some View {
         Form {
+            brandHeaderSection
+            themeSelectorSection
+            readingErgonomicsSection
             keychainSecretsSection
             syncAndBackupSection
             lanBonjourSyncSection
@@ -37,6 +52,7 @@ public struct SettingsView: View {
                     Label(statusBanner, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(palette.accent)
                 }
+                .listRowBackground(palette.surface)
             }
         }
         .scrollContentBackground(.hidden)
@@ -58,6 +74,92 @@ public struct SettingsView: View {
         }
     }
 
+    // MARK: - Brand Header & Theme Swatches
+
+    private var brandHeaderSection: some View {
+        Section {
+            HStack(spacing: 14) {
+                MacThanhLogoView(size: 52)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Mặc Thanh iOS")
+                        .font(FontRegistrar.font(for: .literata, size: 18, weight: .bold))
+                        .foregroundStyle(palette.text)
+                    Text("Thư Các Hiện Đại · Đọc truyện & Sách nói AI tiếng Việt")
+                        .font(.caption)
+                        .foregroundStyle(palette.muted)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
+        .listRowBackground(palette.surfaceElevated)
+    }
+
+    private var themeSelectorSection: some View {
+        Section("Bảng màu đọc Thư Các Hiện Đại") {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(themeManager.allPalettes) { item in
+                        let isSelected = item.id == themeManager.settings.theme.rawValue
+                        Button {
+                            guard let themeId = ReaderThemeId(rawValue: item.id) else { return }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            themeManager.update(persistTo: environment.libraryStore, debounceMilliseconds: 0) {
+                                $0.theme = themeId
+                            }
+                            Task { await environment.syncWidgetSnapshot() }
+                        } label: {
+                            VStack(spacing: 6) {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(item.bg)
+                                    .frame(width: 68, height: 50)
+                                    .overlay(
+                                        Text("Aa")
+                                            .font(FontRegistrar.font(for: themeManager.settings.fontFamily, size: 17, weight: .semibold))
+                                            .foregroundStyle(item.text)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(
+                                                isSelected ? item.accent : item.border,
+                                                lineWidth: isSelected ? 2.5 : 1
+                                            )
+                                    )
+                                Text(item.label)
+                                    .font(.caption2.weight(isSelected ? .bold : .regular))
+                                    .foregroundStyle(isSelected ? palette.accent : palette.text)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .listRowBackground(palette.surface)
+    }
+
+    private var readingErgonomicsSection: some View {
+        Section("Trải nghiệm đọc & Điều khiển") {
+            Toggle("Vuốt dọc cạnh trái chỉnh độ sáng", isOn: $brightnessGestureEnabled)
+                .tint(palette.accent)
+
+            Toggle("Nút âm lượng cuộn đoạn (tùy chọn)", isOn: $volumePageTurnEnabled)
+                .tint(palette.accent)
+
+            Toggle("Giữ màn hình sáng khi đọc", isOn: Binding(
+                get: { themeManager.settings.tts.keepAwake },
+                set: { val in
+                    themeManager.update(persistTo: environment.libraryStore) {
+                        $0.tts.keepAwake = val
+                    }
+                }
+            ))
+            .tint(palette.accent)
+        }
+        .listRowBackground(palette.surface)
+    }
+
     // MARK: - Keychain API Keys & Personal Server
 
     private var keychainSecretsSection: some View {
@@ -65,8 +167,18 @@ public struct SettingsView: View {
             Toggle("Hiện khóa API", isOn: $revealSecrets)
                 .tint(palette.accent)
 
-            secretFieldRow(title: "Gemini API Key", text: $geminiKeyInput, placeholder: "AIza...")
-            secretFieldRow(title: "Azure Speech Key", text: $azureKeyInput, placeholder: "Tùy chọn...")
+            secretFieldRow(
+                title: "Gemini API Key",
+                isConfigured: hasGeminiKey,
+                text: $geminiKeyInput,
+                placeholder: "AIza..."
+            )
+            secretFieldRow(
+                title: "Azure Speech Key",
+                isConfigured: hasAzureKey,
+                text: $azureKeyInput,
+                placeholder: "Tùy chọn..."
+            )
 
             HStack {
                 Text("Azure Region")
@@ -111,11 +223,28 @@ public struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func secretFieldRow(title: String, text: Binding<String>, placeholder: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(palette.muted)
+    private func secretFieldRow(
+        title: String,
+        isConfigured: Bool,
+        text: Binding<String>,
+        placeholder: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.muted)
+                Spacer()
+                Text(isConfigured ? "Đã cấu hình" : "Chưa có")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isConfigured ? palette.accent : palette.muted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(
+                        isConfigured ? palette.accentSoft : palette.surfaceElevated,
+                        in: Capsule()
+                    )
+            }
             if revealSecrets {
                 TextField(placeholder, text: text)
                     .font(.system(.subheadline, design: .monospaced))

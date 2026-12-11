@@ -23,11 +23,11 @@ public struct MacThanhLiveActivityWidget: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
-                        Image(systemName: context.state.isPlaying ? "waveform" : "books.vertical.fill")
+                        Image(systemName: context.state.isPlaying ? "waveform" : "book.pages.fill")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(accent)
                         Text("Mặc Thanh")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(size: 12, weight: .bold, design: .serif))
                             .foregroundStyle(ThemeTokens.softDark.text)
                             .lineLimit(1)
                     }
@@ -42,6 +42,7 @@ public struct MacThanhLiveActivityWidget: Widget {
                         Text(String(format: "%.2gx · %@", context.state.playbackRate, pctText))
                             .font(.system(size: 11, weight: .semibold).monospacedDigit())
                             .foregroundStyle(accent)
+                            .contentTransition(.numericText())
                             .padding(.trailing, 4)
                     }
                 }
@@ -49,7 +50,7 @@ public struct MacThanhLiveActivityWidget: Widget {
                 DynamicIslandExpandedRegion(.center) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(context.attributes.novelTitle)
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 14, weight: .bold, design: .serif))
                             .foregroundStyle(ThemeTokens.softDark.text)
                             .lineLimit(1)
                         Text(context.state.chapterTitle)
@@ -105,11 +106,13 @@ public struct MacThanhLiveActivityWidget: Widget {
                     Text(timerInterval: Date()...endDate, countsDown: true)
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(accent)
-                        .frame(maxWidth: 48)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: 44)
                 } else {
                     Text(pctText)
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(accent)
+                        .contentTransition(.numericText())
                 }
             } minimal: {
                 Image(systemName: context.state.isPlaying ? "waveform" : "headphones")
@@ -135,7 +138,7 @@ public struct MacThanhLiveActivityWidget: Widget {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(context.attributes.novelTitle)
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 14, weight: .bold, design: .serif))
                             .foregroundStyle(palette.text)
                             .lineLimit(1)
 

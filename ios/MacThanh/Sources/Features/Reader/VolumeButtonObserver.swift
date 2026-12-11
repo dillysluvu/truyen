@@ -4,7 +4,7 @@ import MediaPlayer
 import UIKit
 
 /// Safely observes hardware volume button presses via `AVAudioSession.outputVolume` KVO
-/// for hands-free page/paragraph navigation when enabled and not actively playing TTS.
+/// for opt-in hands-free page/paragraph navigation when TTS audio is not playing.
 @MainActor
 public final class VolumeButtonObserver {
     public var onVolumeUp: (() -> Void)?
@@ -14,6 +14,7 @@ public final class VolumeButtonObserver {
     private var lastVolume: Float = 0.5
     private var isResettingVolume = false
     private var isActive = false
+    private var lastEventTimestamp: TimeInterval = 0
     private weak var hiddenVolumeView: MPVolumeView?
 
     public init() {}
@@ -27,7 +28,7 @@ public final class VolumeButtonObserver {
         isActive = true
 
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, options: [.mixWithOthers])
+        try? session.setCategory(.ambient, options: [.mixWithOthers])
         try? session.setActive(true)
 
         let clampedInitial = min(max(session.outputVolume, 0.15), 0.85)
@@ -61,6 +62,13 @@ public final class VolumeButtonObserver {
 
         let delta = newVolume - lastVolume
         if abs(delta) < 0.005 { return }
+
+        let now = Date().timeIntervalSinceReferenceDate
+        guard now - lastEventTimestamp >= 0.14 else {
+            resetVolumeToBaseline()
+            return
+        }
+        lastEventTimestamp = now
 
         if delta > 0 {
             onVolumeUp?()

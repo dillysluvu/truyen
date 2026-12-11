@@ -64,14 +64,15 @@ public final class SleepTimerController {
         let previousFactor = state.volumeFactor
         state = outcome.state
 
-        if abs(previousFactor - state.volumeFactor) > 0.0001 || outcome.shouldStop {
-            onVolumeFactorChanged?(state.volumeFactor)
-        }
-
         if outcome.shouldStop {
             stopTicker()
             onTimerExpired?()
+            onVolumeFactorChanged?(state.volumeFactor)
             return true
+        }
+
+        if abs(previousFactor - state.volumeFactor) > 0.0001 {
+            onVolumeFactorChanged?(state.volumeFactor)
         }
         return false
     }

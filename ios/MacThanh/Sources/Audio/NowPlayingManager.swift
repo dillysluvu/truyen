@@ -157,6 +157,10 @@ public final class NowPlayingManager: NowPlayingUpdating {
             return cached
         }
 
+        if artworkCache.count >= 24 {
+            artworkCache.removeAll(keepingCapacity: true)
+        }
+
         if let dataImage = decodeCoverDataImage(novel.coverUrl),
            let pngData = dataImage.pngData(),
            let pngImage = UIImage(data: pngData) {

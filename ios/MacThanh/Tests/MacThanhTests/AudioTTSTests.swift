@@ -235,4 +235,130 @@ final class AudioTTSTests: XCTestCase {
         let crackleFade = min(Int(floor(sampleRate * 0.12)), crackleCount / 4)
         XCTAssertEqual(crackleSamples[0], crackleSamples[crackleCount - crackleFade], accuracy: 0.0001)
     }
+
+    // MARK: - DualBusAudioEngine Format Conversion
+
+    func testCanonicalBufferConversionFrom24kHzMonoWAV() throws {
+        // 0.1s of 24 kHz mono PCM16 samples wrapped in a RIFF/WAV header
+        let sampleCount = 2400
+        let pcm = Data(repeating: 0x00, count: sampleCount * 2)
+        let wavData = GeminiTTSProvider.wrapPCM16AsWAV(pcm, sampleRate: 24_000)
+
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macthanh-conv-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        try wavData.write(to: tempURL, options: .atomic)
+
+        let converted = try DualBusAudioEngine.convertAudioFileToCanonicalBuffer(at: tempURL)
+        XCTAssertEqual(converted.format.sampleRate, DualBusAudioEngine.canonicalSampleRate, accuracy: 0.1)
+        XCTAssertEqual(converted.format.channelCount, DualBusAudioEngine.canonicalChannelCount)
+        XCTAssertGreaterThan(converted.frameLength, 0)
+    }
+
+    // MARK: - Provider Fallback Chain
+
+    @MainActor
+    func testFallbackChainFromTikTokToEdgeWhenPrimaryFails() async throws {
+        let failingTikTok = MockTestTTSProvider(engine: .tiktok, shouldFail: true)
+        let workingEdge = MockTestTTSProvider(engine: .edge, shouldFail: false)
+        let workingGemini = MockTestTTSProvider(engine: .gemini, shouldFail: false)
+        let voice = VietnameseNeuralVoices.voice(for: "tiktok-huong")
+
+        let result = try await TTSPlaybackController.synthesizeWithFallbackChain(
+            text: "Xin chào đạo hữu.",
+            voice: voice,
+            settings: .default,
+            edge: workingEdge,
+            tiktok: failingTikTok,
+            gemini: workingGemini,
+            localNeural: UnconfiguredLocalNeuralTTSProvider()
+        )
+
+        XCTAssertEqual(result.engine, .edge)
+        XCTAssertNotNil(result.fallbackNotice)
+        XCTAssertFalse(result.audioData.isEmpty)
+    }
+
+    @MainActor
+    func testFallbackChainFromGeminiToNeuralWhenQuotaFails() async throws {
+        let workingTikTok = MockTestTTSProvider(engine: .tiktok, shouldFail: false)
+        let workingEdge = MockTestTTSProvider(engine: .edge, shouldFail: false)
+        let failingGemini = MockTestTTSProvider(engine: .gemini, shouldFail: true)
+        let voice = VietnameseNeuralVoices.voice(for: "pro-nu-bac-sang")
+
+        let result = try await TTSPlaybackController.synthesizeWithFallbackChain(
+            text: "Kiếm khí phá không.",
+            voice: voice,
+            settings: .default,
+            edge: workingEdge,
+            tiktok: workingTikTok,
+            gemini: failingGemini,
+            localNeural: UnconfiguredLocalNeuralTTSProvider()
+        )
+
+        XCTAssertEqual(result.engine, .tiktok)
+        XCTAssertNotNil(result.fallbackNotice)
+    }
+
+    // MARK: - SleepTimer Volume Restoration Ordering
+
+    @MainActor
+    func testSleepTimerRestoresVolumeAfterExpiryCallback() {
+        var events: [String] = []
+        let controller = SleepTimerController(
+            onVolumeFactorChanged: { factor in
+                events.append(String(format: "vol:%.2f", factor))
+            },
+            onTimerExpired: {
+                events.append("expired")
+            }
+        )
+
+        let startMs: Int64 = 10_000
+        controller.startDuration(minutes: 1, nowMs: startMs)
+        let endMs = startMs + 60_000
+
+        // Fade down to 50% at 5s remaining
+        XCTAssertFalse(controller.refresh(nowMs: endMs - 5_000))
+        XCTAssertEqual(controller.state.volumeFactor, 0.5, accuracy: 0.001)
+
+        // Expire: must fire onTimerExpired BEFORE restoring volume to 1.00
+        XCTAssertTrue(controller.refresh(nowMs: endMs))
+        XCTAssertEqual(controller.state.mode, .off)
+        XCTAssertEqual(controller.state.volumeFactor, 1.0, accuracy: 0.001)
+
+        guard let expiredIdx = events.firstIndex(of: "expired"),
+              let restoreIdx = events.lastIndex(of: "vol:1.00") else {
+            return XCTFail("Expected both expired and vol:1.00 events, got \(events)")
+        }
+        XCTAssertLessThan(expiredIdx, restoreIdx, "Pause/expired must occur before restoring volume to 1.0")
+    }
+}
+
+private struct MockTestTTSProvider: TTSProvider {
+    let providerId: TTSProviderId = .edgeTTS
+    let engine: TTSVoiceEngine
+    let shouldFail: Bool
+
+    func supports(voice: TTSVoiceOption) -> Bool {
+        voice.engine == engine
+    }
+
+    func synthesize(
+        text: String,
+        voice: TTSVoiceOption,
+        settings: TTSSettings
+    ) async throws -> TTSAudioSynthesisResult {
+        if shouldFail {
+            throw NSError(domain: "MockTestTTS", code: -1, userInfo: [NSLocalizedDescriptionKey: "Simulated failure"])
+        }
+        return TTSAudioSynthesisResult(
+            audioData: Data([0x01, 0x02, 0x03, 0x04]),
+            format: .mp3,
+            voiceId: voice.id,
+            engine: engine,
+            appliedClientSideRate: engine != .edge,
+            fallbackNotice: nil
+        )
+    }
 }

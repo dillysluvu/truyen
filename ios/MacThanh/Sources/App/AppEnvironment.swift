@@ -141,6 +141,7 @@ public final class AppEnvironment {
         }
 
         await themeManager.load(from: libraryStore)
+        applyInitialBrightThemeIfNeeded()
         await migrateLegacySecretsIfNeeded()
         await ttsController.updateSettings(themeManager.settings.tts)
 
@@ -331,11 +332,77 @@ public final class AppEnvironment {
         }
     }
 
+    public func cycleTheme() async {
+        let order: [ReaderThemeId] = [.warmLight, .sepia, .matcha, .softDark, .oledBlack]
+        let currentIndex = order.firstIndex(of: themeManager.settings.theme) ?? 0
+        let nextTheme = order[(currentIndex + 1) % order.count]
+        themeManager.update(persistTo: libraryStore, debounceMilliseconds: 0) {
+            $0.theme = nextTheme
+        }
+        await themeManager.saveNow(to: libraryStore)
+        await syncWidgetSnapshot()
+        let label = ReaderThemePalette.palette(for: nextTheme).label
+        showToast("Giao diện: \(label)")
+    }
+
+    public func deleteNovel(_ novel: NovelDTO) async {
+        if ttsController.currentNovelId == novel.id {
+            ttsController.stop()
+        }
+        do {
+            try await libraryStore.deleteNovel(id: novel.id)
+            await refreshLibrary()
+            await syncWidgetSnapshot()
+            showToast("Đã xóa \"\(novel.title)\"")
+        } catch {
+            showToast("Không thể xóa truyện: \(error.localizedDescription)")
+        }
+    }
+
+    public func exportNovelAsJSONFile(_ novel: NovelDTO) async -> URL? {
+        do {
+            let chapters = try await libraryStore.fetchChapters(novelId: novel.id)
+            let progress = try await libraryStore.fetchProgress(novelId: novel.id).map { [$0] } ?? []
+            let bookmarks = try await libraryStore.fetchBookmarks(novelId: novel.id)
+            let payload = BackupPayload(
+                version: 1,
+                exportedAt: EpochMillis.now(),
+                appName: "Mặc Thanh",
+                novels: [novel],
+                chapters: chapters,
+                progress: progress,
+                bookmarks: bookmarks,
+                settings: themeManager.settings
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(payload)
+            let safeSlug = novel.id.isEmpty ? "novel" : novel.id
+            let fileURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(safeSlug)-backup.json")
+            try data.write(to: fileURL, options: .atomic)
+            return fileURL
+        } catch {
+            showToast("Không thể xuất JSON: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     @discardableResult
     public func persistParsedNovel(_ parsed: ParsedImportResult) async throws -> NovelDTO {
+        guard !parsed.chapters.isEmpty else {
+            throw NSError(
+                domain: "MacThanhImport",
+                code: 1001,
+                userInfo: [NSLocalizedDescriptionKey: "Không tìm thấy nội dung chương hợp lệ để lưu."]
+            )
+        }
+
         let now = EpochMillis.now()
-        let novelId = makeUniqueNovelId(from: parsed.suggestedTitle)
-        let accents = ["#CFA25F", "#2C6B49", "#8F5422", "#5A7D9A", "#9B4D5B"]
+        let storedNovels = (try? await libraryStore.fetchNovels()) ?? novels
+        let existingIds = Set(storedNovels.map(\.id))
+        let novelId = makeUniqueNovelId(from: parsed.suggestedTitle, existingIds: existingIds)
+        let accents = ["#2C6B49", "#8F5422", "#CFA25F", "#4A6F8A", "#9B4D5B"]
         let accent = accents[abs(novelId.hashValue) % accents.count]
 
         let novel = NovelDTO(
@@ -353,10 +420,12 @@ public final class AppEnvironment {
             updatedAt: now
         )
 
-        let chapters = parsed.chapters.map { input in
-            ChapterDTO(
+        let chapters = parsed.chapters.enumerated().map { offset, input in
+            let chapterIndex = offset + 1
+            return ChapterDTO(
+                id: "\(novel.id)::\(chapterIndex)",
                 novelId: novel.id,
-                index: input.index,
+                index: chapterIndex,
                 title: input.title,
                 paragraphs: input.paragraphs,
                 wordCount: input.wordCount,
@@ -723,7 +792,19 @@ public final class AppEnvironment {
         }
     }
 
-    private func makeUniqueNovelId(from title: String) -> String {
+    private func applyInitialBrightThemeIfNeeded() {
+        let defaultsKey = "macthanh.didApplyInitialBrightTheme.v1"
+        guard !UserDefaults.standard.bool(forKey: defaultsKey) else { return }
+        UserDefaults.standard.set(true, forKey: defaultsKey)
+
+        if themeManager.settings.theme == .softDark {
+            themeManager.update(persistTo: libraryStore, debounceMilliseconds: 0) {
+                $0.theme = .warmLight
+            }
+        }
+    }
+
+    private func makeUniqueNovelId(from title: String, existingIds: Set<String>) -> String {
         let folded = title
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
             .lowercased()
@@ -733,10 +814,13 @@ public final class AppEnvironment {
             .filter { !$0.isEmpty }
             .joined(separator: "-")
         let base = slug.isEmpty ? "novel" : String(slug.prefix(42))
-        let existingIds = Set(novels.map(\.id))
         if !existingIds.contains(base) {
             return base
         }
-        return "\(base)-\(Int(EpochMillis.now() % 100_000))"
+        var suffix = Int(EpochMillis.now() % 100_000)
+        while existingIds.contains("\(base)-\(suffix)") {
+            suffix += 1
+        }
+        return "\(base)-\(suffix)"
     }
 }

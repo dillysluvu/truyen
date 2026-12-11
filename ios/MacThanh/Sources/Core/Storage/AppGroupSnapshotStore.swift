@@ -29,14 +29,23 @@ public final class AppGroupSnapshotStore: Sendable {
     }
 
     private var activeContainerURL: URL? {
-        overrideContainerURL ?? SharedAppGroup.containerURL
+        if let overrideContainerURL {
+            return overrideContainerURL
+        }
+        if let groupURL = SharedAppGroup.containerURL {
+            return groupURL
+        }
+        // Fallback for SideStore / AltStore builds where App Group entitlements are stripped
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("MacThanhSharedFallback", isDirectory: true)
     }
 
     private var activeDefaults: UserDefaults? {
         if overrideContainerURL != nil {
             return nil
         }
-        return UserDefaults(suiteName: suiteName)
+        return UserDefaults(suiteName: suiteName) ?? .standard
     }
 
     // MARK: - Widget Reading Snapshot

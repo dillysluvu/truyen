@@ -19,9 +19,13 @@ public final class ThemeManager {
     @ObservationIgnored
     private var persistTask: Task<Void, Never>?
 
-    public init(settings: ReaderSettings = .default) {
-        self.settings = settings
-        self.activePalette = ReaderThemePalette.palette(for: settings.theme)
+    public init(settings: ReaderSettings? = nil) {
+        var initial = settings ?? .default
+        if settings == nil {
+            initial.theme = .warmLight
+        }
+        self.settings = initial
+        self.activePalette = ReaderThemePalette.palette(for: initial.theme)
     }
 
     public var colorScheme: ColorScheme {

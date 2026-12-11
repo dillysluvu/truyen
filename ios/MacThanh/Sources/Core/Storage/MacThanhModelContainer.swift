@@ -40,16 +40,52 @@ public enum MacThanhModelContainer {
             in: .userDomainMask
         ).first,
            let fallbackURL = persistentStoreURL(in: appSupportBase) {
-            let configuration = ModelConfiguration(
-                "MacThanhStoreFallback",
-                schema: schema,
-                url: fallbackURL
-            )
-            return try ModelContainer(for: schema, configurations: [configuration])
+            do {
+                let configuration = ModelConfiguration(
+                    "MacThanhStoreFallback",
+                    schema: schema,
+                    url: fallbackURL
+                )
+                return try ModelContainer(for: schema, configurations: [configuration])
+            } catch {
+                // Fall through to Caches / default container if Application Support is restricted.
+            }
+        }
+
+        if let cachesBase = FileManager.default.urls(
+            for: .cachesDirectory,
+            in: .userDomainMask
+        ).first,
+           let cachesURL = persistentStoreURL(in: cachesBase) {
+            do {
+                let configuration = ModelConfiguration(
+                    "MacThanhStoreCaches",
+                    schema: schema,
+                    url: cachesURL
+                )
+                return try ModelContainer(for: schema, configurations: [configuration])
+            } catch {
+                // Fall through to default ModelConfiguration
+            }
         }
 
         let defaultConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         return try ModelContainer(for: schema, configurations: [defaultConfiguration])
+    }
+
+    public static func resolvedPersistentDirectoryURL() -> URL? {
+        if let groupURL = SharedAppGroup.containerURL,
+           let storeURL = persistentStoreURL(in: groupURL) {
+            return storeURL.deletingLastPathComponent()
+        }
+        if let appSupport = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first,
+           let storeURL = persistentStoreURL(in: appSupport) {
+            return storeURL.deletingLastPathComponent()
+        }
+        return nil
     }
 
     private static func persistentStoreURL(in baseDirectory: URL?) -> URL? {

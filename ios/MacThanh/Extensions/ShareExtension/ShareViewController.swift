@@ -72,7 +72,9 @@ public final class ShareViewController: UIViewController {
 
     private func processSharedItems() async {
         guard let inboxURL = Self.shareInboxDirectoryURL() else {
-            viewModel.state = .failed("Không thể truy cập vùng chứa dùng chung (App Group).")
+            viewModel.state = .failed(
+                "Không thể truy cập vùng chứa dùng chung (group.com.macthanh.app). Nếu dùng bản ký cá nhân/SideStore, hãy nhập tệp trực tiếp trong Mặc Thanh."
+            )
             return
         }
 
@@ -144,59 +146,96 @@ public final class ShareViewController: UIViewController {
         let epubExtIdentifier = UTType(filenameExtension: "epub")?.identifier
 
         if provider.hasItemConformingToTypeIdentifier(epubIdentifier) {
-            return await copyFileRepresentation(
+            if let result = await copyFileRepresentation(
                 provider: provider,
                 typeIdentifier: epubIdentifier,
                 fallbackExtension: "epub",
                 sourceType: "epub",
                 inboxURL: inboxURL
-            )
+            ) {
+                return result
+            }
         }
 
         if let epubExtIdentifier, provider.hasItemConformingToTypeIdentifier(epubExtIdentifier) {
-            return await copyFileRepresentation(
+            if let result = await copyFileRepresentation(
                 provider: provider,
                 typeIdentifier: epubExtIdentifier,
                 fallbackExtension: "epub",
                 sourceType: "epub",
                 inboxURL: inboxURL
-            )
+            ) {
+                return result
+            }
         }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.json.identifier) {
-            return await copyFileRepresentation(
+            if let result = await copyFileRepresentation(
                 provider: provider,
                 typeIdentifier: UTType.json.identifier,
                 fallbackExtension: "json",
                 sourceType: "json",
                 inboxURL: inboxURL
-            )
+            ) {
+                return result
+            }
         }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             if let fileResult = await loadFileURLItem(provider: provider, inboxURL: inboxURL) {
                 return fileResult
             }
+            if let repResult = await copyFileRepresentation(
+                provider: provider,
+                typeIdentifier: UTType.fileURL.identifier,
+                fallbackExtension: inferredExtension(from: provider.suggestedName) ?? "txt",
+                sourceType: inferredSourceType(fromExtension: inferredExtension(from: provider.suggestedName) ?? "txt"),
+                inboxURL: inboxURL
+            ) {
+                return repResult
+            }
         }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-            return await extractTextOrFile(
+            if let result = await extractTextOrFile(
                 provider: provider,
                 typeIdentifier: UTType.plainText.identifier,
                 inboxURL: inboxURL
-            )
+            ) {
+                return result
+            }
         }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.text.identifier) {
-            return await extractTextOrFile(
+            if let result = await extractTextOrFile(
                 provider: provider,
                 typeIdentifier: UTType.text.identifier,
                 inboxURL: inboxURL
-            )
+            ) {
+                return result
+            }
         }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            return await extractURLItem(provider: provider, inboxURL: inboxURL)
+            if let result = await extractURLItem(provider: provider, inboxURL: inboxURL) {
+                return result
+            }
+        }
+
+        // Fallback for apps (e.g. Telegram/Zalo) sharing .epub/.txt/.json under public.data or public.item
+        for fallbackIdentifier in [UTType.data.identifier, UTType.item.identifier] {
+            if provider.hasItemConformingToTypeIdentifier(fallbackIdentifier) {
+                let ext = inferredExtension(from: provider.suggestedName) ?? "txt"
+                if let result = await copyFileRepresentation(
+                    provider: provider,
+                    typeIdentifier: fallbackIdentifier,
+                    fallbackExtension: ext,
+                    sourceType: inferredSourceType(fromExtension: ext),
+                    inboxURL: inboxURL
+                ) {
+                    return result
+                }
+            }
         }
 
         return nil
@@ -209,16 +248,19 @@ public final class ShareViewController: UIViewController {
         sourceType: String,
         inboxURL: URL
     ) async -> ExtractedResult? {
-        await withCheckedContinuation { continuation in
+        let suggestedName = provider.suggestedName
+        return await withCheckedContinuation { continuation in
             provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { tempURL, _ in
                 guard let tempURL else {
                     continuation.resume(returning: nil)
                     return
                 }
 
+                // CRITICAL: Copy synchronously before returning from loadFileRepresentation,
+                // because iOS removes tempURL immediately once this callback exits.
                 let result = persistCopiedFile(
                     from: tempURL,
-                    suggestedName: provider.suggestedName,
+                    suggestedName: suggestedName,
                     fallbackExtension: fallbackExtension,
                     explicitSourceType: sourceType,
                     inboxURL: inboxURL
@@ -232,7 +274,8 @@ public final class ShareViewController: UIViewController {
         provider: NSItemProvider,
         inboxURL: URL
     ) async -> ExtractedResult? {
-        await withCheckedContinuation { continuation in
+        let suggestedName = provider.suggestedName
+        return await withCheckedContinuation { continuation in
             provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
                 guard let url = coerceURL(from: item), url.isFileURL else {
                     continuation.resume(returning: nil)
@@ -247,16 +290,11 @@ public final class ShareViewController: UIViewController {
                 }
 
                 let ext = url.pathExtension.lowercased()
-                let sourceType: String
-                switch ext {
-                case "epub": sourceType = "epub"
-                case "json": sourceType = "json"
-                default: sourceType = "txt"
-                }
+                let sourceType = inferredSourceType(fromExtension: ext)
 
                 let result = persistCopiedFile(
                     from: url,
-                    suggestedName: provider.suggestedName,
+                    suggestedName: suggestedName,
                     fallbackExtension: ext.isEmpty ? "txt" : ext,
                     explicitSourceType: sourceType,
                     inboxURL: inboxURL
@@ -271,15 +309,36 @@ public final class ShareViewController: UIViewController {
         typeIdentifier: String,
         inboxURL: URL
     ) async -> ExtractedResult? {
-        // First try loading as in-memory text/data; if unavailable, fall back to file representation.
+        let suggestedName = provider.suggestedName
         let loadedItemResult: ExtractedResult? = await withCheckedContinuation { continuation in
             provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
                 if let text = item as? String {
-                    continuation.resume(returning: persistRawText(text, suggestedName: provider.suggestedName, sourceType: "text", inboxURL: inboxURL))
+                    continuation.resume(
+                        returning: persistRawText(
+                            text,
+                            suggestedName: suggestedName,
+                            sourceType: "text",
+                            inboxURL: inboxURL
+                        )
+                    )
                 } else if let attributed = item as? NSAttributedString {
-                    continuation.resume(returning: persistRawText(attributed.string, suggestedName: provider.suggestedName, sourceType: "text", inboxURL: inboxURL))
-                } else if let data = item as? Data, let text = String(data: data, encoding: .utf8) {
-                    continuation.resume(returning: persistRawText(text, suggestedName: provider.suggestedName, sourceType: "text", inboxURL: inboxURL))
+                    continuation.resume(
+                        returning: persistRawText(
+                            attributed.string,
+                            suggestedName: suggestedName,
+                            sourceType: "text",
+                            inboxURL: inboxURL
+                        )
+                    )
+                } else if let data = item as? Data, let text = decodeTextData(data) {
+                    continuation.resume(
+                        returning: persistRawText(
+                            text,
+                            suggestedName: suggestedName,
+                            sourceType: "text",
+                            inboxURL: inboxURL
+                        )
+                    )
                 } else if let url = coerceURL(from: item), url.isFileURL {
                     let didAccess = url.startAccessingSecurityScopedResource()
                     defer {
@@ -287,13 +346,16 @@ public final class ShareViewController: UIViewController {
                             url.stopAccessingSecurityScopedResource()
                         }
                     }
-                    continuation.resume(returning: persistCopiedFile(
-                        from: url,
-                        suggestedName: provider.suggestedName,
-                        fallbackExtension: "txt",
-                        explicitSourceType: "txt",
-                        inboxURL: inboxURL
-                    ))
+                    let ext = url.pathExtension.lowercased()
+                    continuation.resume(
+                        returning: persistCopiedFile(
+                            from: url,
+                            suggestedName: suggestedName,
+                            fallbackExtension: ext.isEmpty ? "txt" : ext,
+                            explicitSourceType: inferredSourceType(fromExtension: ext),
+                            inboxURL: inboxURL
+                        )
+                    )
                 } else {
                     continuation.resume(returning: nil)
                 }
@@ -317,7 +379,8 @@ public final class ShareViewController: UIViewController {
         provider: NSItemProvider,
         inboxURL: URL
     ) async -> ExtractedResult? {
-        await withCheckedContinuation { continuation in
+        let suggestedName = provider.suggestedName
+        return await withCheckedContinuation { continuation in
             provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
                 guard let url = coerceURL(from: item) else {
                     continuation.resume(returning: nil)
@@ -332,27 +395,46 @@ public final class ShareViewController: UIViewController {
                         }
                     }
                     let ext = url.pathExtension.lowercased()
-                    let sourceType = ext == "epub" ? "epub" : (ext == "json" ? "json" : "txt")
-                    continuation.resume(returning: persistCopiedFile(
-                        from: url,
-                        suggestedName: provider.suggestedName,
-                        fallbackExtension: ext.isEmpty ? "txt" : ext,
-                        explicitSourceType: sourceType,
-                        inboxURL: inboxURL
-                    ))
+                    continuation.resume(
+                        returning: persistCopiedFile(
+                            from: url,
+                            suggestedName: suggestedName,
+                            fallbackExtension: ext.isEmpty ? "txt" : ext,
+                            explicitSourceType: inferredSourceType(fromExtension: ext),
+                            inboxURL: inboxURL
+                        )
+                    )
                     return
                 }
 
-                let title = provider.suggestedName ?? url.host ?? "Liên kết đã chia sẻ"
+                let title = suggestedName ?? url.host ?? "Liên kết đã chia sẻ"
                 let content = "\(title)\n\(url.absoluteString)"
-                continuation.resume(returning: persistRawText(
-                    content,
-                    suggestedName: title,
-                    sourceType: "url",
-                    inboxURL: inboxURL
-                ))
+                continuation.resume(
+                    returning: persistRawText(
+                        content,
+                        suggestedName: title,
+                        sourceType: "url",
+                        inboxURL: inboxURL
+                    )
+                )
             }
         }
+    }
+
+    private static func decodeTextData(_ data: Data) -> String? {
+        if let utf8 = String(data: data, encoding: .utf8) {
+            return utf8
+        }
+        if let utf16 = String(data: data, encoding: .utf16) {
+            return utf16
+        }
+        if let utf16LE = String(data: data, encoding: .utf16LittleEndian) {
+            return utf16LE
+        }
+        if let utf16BE = String(data: data, encoding: .utf16BigEndian) {
+            return utf16BE
+        }
+        return nil
     }
 
     private static func coerceURL(from item: NSSecureCoding?) -> URL? {
@@ -371,6 +453,23 @@ public final class ShareViewController: UIViewController {
         return nil
     }
 
+    private static func inferredExtension(from suggestedName: String?) -> String? {
+        guard let suggestedName, !suggestedName.isEmpty else { return nil }
+        let ext = URL(fileURLWithPath: suggestedName).pathExtension.lowercased()
+        return ext.isEmpty ? nil : ext
+    }
+
+    private static func inferredSourceType(fromExtension ext: String) -> String {
+        switch ext.lowercased() {
+        case "epub":
+            return "epub"
+        case "json":
+            return "json"
+        default:
+            return "txt"
+        }
+    }
+
     private static func persistCopiedFile(
         from sourceURL: URL,
         suggestedName: String?,
@@ -378,9 +477,13 @@ public final class ShareViewController: UIViewController {
         explicitSourceType: String,
         inboxURL: URL
     ) -> ExtractedResult? {
-        let originalName = sourceURL.lastPathComponent.isEmpty
-            ? "\(suggestedName ?? "Truyen").\(fallbackExtension)"
-            : sourceURL.lastPathComponent
+        let originalName: String
+        if !sourceURL.lastPathComponent.isEmpty {
+            originalName = sourceURL.lastPathComponent
+        } else {
+            originalName = "\(suggestedName ?? "Truyen").\(fallbackExtension)"
+        }
+
         let sanitizedOriginal = sanitizeFileName(originalName, fallbackExtension: fallbackExtension)
         let recordId = UUID().uuidString
         let storedFileName = "\(recordId)-\(sanitizedOriginal)"
@@ -398,12 +501,15 @@ public final class ShareViewController: UIViewController {
             let detectedExtension = destinationURL.pathExtension.lowercased()
             let resolvedSourceType: String
             switch detectedExtension {
-            case "epub": resolvedSourceType = "epub"
-            case "json": resolvedSourceType = "json"
-            default: resolvedSourceType = explicitSourceType
+            case "epub":
+                resolvedSourceType = "epub"
+            case "json":
+                resolvedSourceType = "json"
+            default:
+                resolvedSourceType = explicitSourceType
             }
 
-            let title = (destinationURL.deletingPathExtension().lastPathComponent)
+            let title = destinationURL.deletingPathExtension().lastPathComponent
                 .replacingOccurrences(of: "\(recordId)-", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let displayTitle = title.isEmpty ? (suggestedName ?? sanitizedOriginal) : title

@@ -28,16 +28,21 @@ public struct GlobalMiniPlayer: View {
                         author: novel.author,
                         coverUrl: novel.coverUrl,
                         coverAccent: novel.coverAccent,
-                        cornerRadius: 6,
+                        cornerRadius: 7,
                         showTitleOverlayOnFallback: false
                     )
                     .frame(width: 34)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(novel.title)
-                            .font(FontRegistrar.font(for: .beVietnamPro, size: 13, weight: .semibold))
-                            .foregroundStyle(palette.text)
-                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            if ttsController.playbackState == .playing {
+                                MiniEqualizerBars(color: palette.accent)
+                            }
+                            Text(novel.title)
+                                .font(FontRegistrar.font(for: .beVietnamPro, size: 13, weight: .semibold))
+                                .foregroundStyle(palette.text)
+                                .lineLimit(1)
+                        }
 
                         Text(subtitleText)
                             .font(FontRegistrar.font(for: .beVietnamPro, size: 11))
@@ -56,12 +61,12 @@ public struct GlobalMiniPlayer: View {
                                     .controlSize(.small)
                             } else {
                                 Image(systemName: isPlayingOrLoading ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 16, weight: .bold))
+                                    .font(.system(size: 15, weight: .bold))
                             }
                         }
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.isDark ? .black : .white)
                         .frame(width: 36, height: 36)
-                        .background(palette.accentSoft, in: Circle())
+                        .background(palette.accent, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(isPlayingOrLoading ? "Tạm dừng" : "Phát")
@@ -73,12 +78,13 @@ public struct GlobalMiniPlayer: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(palette.text)
                             .frame(width: 32, height: 32)
+                            .background(palette.surface, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Câu tiếp theo")
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.vertical, 9)
 
                 GeometryReader { proxy in
                     Rectangle()
@@ -92,13 +98,13 @@ public struct GlobalMiniPlayer: View {
                 .frame(height: 2.5)
             }
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(palette.surfaceElevated)
-                    .shadow(color: .black.opacity(0.24), radius: 12, x: 0, y: 5)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(palette.surfaceElevated.opacity(0.96))
+                    .shadow(color: Color.black.opacity(palette.isDark ? 0.34 : 0.14), radius: 14, x: 0, y: 6)
             )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(palette.border, lineWidth: 1)
             )
             .contentShape(Rectangle())
@@ -126,5 +132,27 @@ public struct GlobalMiniPlayer: View {
         let mins = clamped / 60
         let secs = clamped % 60
         return String(format: "%02d:%02d", mins, secs)
+    }
+}
+
+private struct MiniEqualizerBars: View {
+    let color: Color
+    @State private var animate = false
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(0..<3, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(color)
+                    .frame(width: 2.5, height: animate ? CGFloat([11, 6, 13][index]) : CGFloat([5, 12, 7][index]))
+                    .animation(
+                        .easeInOut(duration: 0.45 + Double(index) * 0.12)
+                            .repeatForever(autoreverses: true),
+                        value: animate
+                    )
+            }
+        }
+        .frame(height: 13)
+        .onAppear { animate = true }
     }
 }

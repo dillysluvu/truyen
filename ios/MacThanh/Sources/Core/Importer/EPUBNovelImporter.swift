@@ -278,61 +278,75 @@ public struct EPUBNovelImporter: Sendable {
         var chapters: [ParsedChapterInput] = []
         var totalRemovedSpam = 0
 
-        for spineItem in orderedSpineItems {
-            let lowerPath = spineItem.path.lowercased()
-            if excludedPaths.contains(lowerPath) { continue }
-            if spineItem.properties.lowercased().split(separator: " ").contains("nav") { continue }
-            if isExcludedFilenameOrId(hrefOrPath: spineItem.href, itemId: spineItem.id) { continue }
+        func extractChapters(minWords: Int) {
+            chapters.removeAll(keepingCapacity: true)
+            totalRemovedSpam = 0
 
-            guard let entry = findEntry(in: entriesByPath, path: spineItem.path),
-                  let htmlData = try? extractData(from: archive, entry: entry),
-                  let html = decodeHTMLString(htmlData) else {
-                continue
-            }
+            for spineItem in orderedSpineItems {
+                let lowerPath = spineItem.path.lowercased()
+                if excludedPaths.contains(lowerPath) { continue }
+                if spineItem.properties.lowercased().split(separator: " ").contains("nav") { continue }
+                if isExcludedFilenameOrId(hrefOrPath: spineItem.href, itemId: spineItem.id) { continue }
 
-            let parsedPage = parseXHTMLPage(data: htmlData, html: html)
-            let stripResult = VietnameseSpamStripper.stripSpamLines(parsedPage.lines)
-            let rawParagraphs = VietnameseSpamStripper.splitParagraphs(stripResult.cleaned)
-            let tocLabel = tocLabelByPath[lowerPath]
+                guard let entry = findEntry(in: entriesByPath, path: spineItem.path),
+                      let htmlData = try? extractData(from: archive, entry: entry),
+                      let html = decodeHTMLString(htmlData) else {
+                    continue
+                }
 
-            if isNonChapterEpubPage(
-                parsed: parsedPage,
-                tocLabel: tocLabel,
-                cleanedParagraphs: rawParagraphs,
-                suggestedTitle: suggestedTitle,
-                suggestedAuthor: suggestedAuthor
-            ) {
-                continue
-            }
+                let parsedPage = parseXHTMLPage(data: htmlData, html: html)
+                let stripResult = VietnameseSpamStripper.stripSpamLines(parsedPage.lines)
+                let rawParagraphs = VietnameseSpamStripper.splitParagraphs(stripResult.cleaned)
+                let tocLabel = tocLabelByPath[lowerPath]
 
-            let chapterIndex = chapters.count + 1
-            let resolvedTitle = resolveEpubChapterTitle(
-                chapterIndex: chapterIndex,
-                headingTitle: parsedPage.headingTitle,
-                headTitle: parsedPage.headTitle,
-                tocLabel: tocLabel,
-                firstParagraph: rawParagraphs.first,
-                suggestedTitle: suggestedTitle
-            )
+                if isNonChapterEpubPage(
+                    parsed: parsedPage,
+                    tocLabel: tocLabel,
+                    cleanedParagraphs: rawParagraphs,
+                    suggestedTitle: suggestedTitle,
+                    suggestedAuthor: suggestedAuthor
+                ) {
+                    continue
+                }
 
-            let paragraphs = VietnameseSpamStripper.stripDuplicateChapterTitle(
-                resolvedTitle,
-                paragraphs: rawParagraphs
-            )
-            let wordCount = VietnameseSpamStripper.countWords(paragraphs)
-            if paragraphs.isEmpty || wordCount < VietnameseSpamStripper.minEPUBChapterWords {
-                continue
-            }
-
-            totalRemovedSpam += stripResult.removedCount
-            chapters.append(
-                ParsedChapterInput(
-                    index: chapterIndex,
-                    title: resolvedTitle,
-                    paragraphs: paragraphs,
-                    wordCount: wordCount
+                let chapterIndex = chapters.count + 1
+                let resolvedTitle = resolveEpubChapterTitle(
+                    chapterIndex: chapterIndex,
+                    headingTitle: parsedPage.headingTitle,
+                    headTitle: parsedPage.headTitle,
+                    tocLabel: tocLabel,
+                    firstParagraph: rawParagraphs.first,
+                    suggestedTitle: suggestedTitle
                 )
-            )
+
+                let paragraphs = VietnameseSpamStripper.stripDuplicateChapterTitle(
+                    resolvedTitle,
+                    paragraphs: rawParagraphs
+                )
+                let wordCount = VietnameseSpamStripper.countWords(paragraphs)
+                if paragraphs.isEmpty || wordCount < minWords {
+                    continue
+                }
+
+                totalRemovedSpam += stripResult.removedCount
+                chapters.append(
+                    ParsedChapterInput(
+                        index: chapterIndex,
+                        title: resolvedTitle,
+                        paragraphs: paragraphs,
+                        wordCount: wordCount
+                    )
+                )
+            }
+        }
+
+        extractChapters(minWords: VietnameseSpamStripper.minEPUBChapterWords)
+        if chapters.isEmpty {
+            extractChapters(minWords: 1)
+        }
+
+        guard !chapters.isEmpty else {
+            throw NovelImportError.emptyContent
         }
 
         return ParsedImportResult(
@@ -351,14 +365,30 @@ public struct EPUBNovelImporter: Sendable {
     private func buildEntryIndex(from archive: Archive) -> [String: Entry] {
         var index: [String: Entry] = [:]
         for entry in archive where entry.type == .file {
-            index[entry.path.lowercased()] = entry
+            let normalized = normalizeLookupPath(entry.path)
+            index[normalized] = entry
+            if let decoded = normalized.removingPercentEncoding, decoded != normalized {
+                index[decoded] = entry
+            }
         }
         return index
     }
 
     private func findEntry(in entriesByPath: [String: Entry], path: String) -> Entry? {
-        let normalized = path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
-        return entriesByPath[normalized]
+        let normalized = normalizeLookupPath(path)
+        if let direct = entriesByPath[normalized] {
+            return direct
+        }
+        if let decoded = normalized.removingPercentEncoding {
+            return entriesByPath[decoded]
+        }
+        return nil
+    }
+
+    private func normalizeLookupPath(_ path: String) -> String {
+        path.replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .lowercased()
     }
 
     private func extractData(from archive: Archive, entry: Entry) throws -> Data {
@@ -381,7 +411,10 @@ public struct EPUBNovelImporter: Sendable {
 
     private func resolveZipPath(baseDir: String, href: String) -> String {
         let withoutFragment = href.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? href
-        let decoded = (withoutFragment.removingPercentEncoding ?? withoutFragment).trimmingCharacters(in: .whitespacesAndNewlines)
+        let withoutQuery = withoutFragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? withoutFragment
+        let decoded = (withoutQuery.removingPercentEncoding ?? withoutQuery)
+            .replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         let combined = baseDir.isEmpty ? decoded : "\(baseDir)/\(decoded)"
 
         var resolved: [String] = []
@@ -404,6 +437,11 @@ public struct EPUBNovelImporter: Sendable {
         parser.delegate = delegate
         if parser.parse(), let path = delegate.rootFilePath, !path.isEmpty {
             return path
+        }
+        if let xml = decodeHTMLString(data),
+           let fallbackPath = firstCapture(pattern: #"full-path=["']([^"']+)["']"#, in: xml),
+           !fallbackPath.isEmpty {
+            return fallbackPath
         }
         return nil
     }
@@ -971,6 +1009,20 @@ public struct EPUBNovelImporter: Sendable {
             .replacingOccurrences(of: "&quot;", with: "\"", options: .caseInsensitive)
             .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&apos;", with: "'", options: .caseInsensitive)
+            .replacingOccurrences(of: "&mdash;", with: "—", options: .caseInsensitive)
+            .replacingOccurrences(of: "&ndash;", with: "–", options: .caseInsensitive)
+            .replacingOccurrences(of: "&ldquo;", with: "“", options: .caseInsensitive)
+            .replacingOccurrences(of: "&rdquo;", with: "”", options: .caseInsensitive)
+            .replacingOccurrences(of: "&lsquo;", with: "‘", options: .caseInsensitive)
+            .replacingOccurrences(of: "&rsquo;", with: "’", options: .caseInsensitive)
+            .replacingOccurrences(of: "&hellip;", with: "…", options: .caseInsensitive)
+            .replacingOccurrences(of: "&laquo;", with: "«", options: .caseInsensitive)
+            .replacingOccurrences(of: "&raquo;", with: "»", options: .caseInsensitive)
+            .replacingOccurrences(of: "&bull;", with: "•", options: .caseInsensitive)
+            .replacingOccurrences(of: "&middot;", with: "·", options: .caseInsensitive)
+            .replacingOccurrences(of: "&copy;", with: "©", options: .caseInsensitive)
+            .replacingOccurrences(of: "&reg;", with: "®", options: .caseInsensitive)
+            .replacingOccurrences(of: "&trade;", with: "™", options: .caseInsensitive)
 
         if let decRegex = try? NSRegularExpression(pattern: #"&#(\d+);"#) {
             let matches = decRegex.matches(

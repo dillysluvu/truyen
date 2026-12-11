@@ -64,6 +64,7 @@ public final class TTSPlaybackController: AudioEngineControlling {
     private let progressTaskBox = ControllerTaskBox()
     private let batchTaskBox = ControllerTaskBox()
     private var playbackRunGeneration: UInt64 = 0
+    private var loadGeneration: UInt64 = 0
     private var isPausedForInterruption = false
     private var usingAVSpeechFallback = false
     private var currentAppliedClientSideRate = false
@@ -124,11 +125,17 @@ public final class TTSPlaybackController: AudioEngineControlling {
         startParagraphIndex: Int,
         sentences incomingSentences: [TTSSentence]
     ) async {
+        loadGeneration &+= 1
+        let myLoadGen = loadGeneration
         stopPlaybackInternal(clearChapter: false)
 
         if let storedSettings = try? await libraryStore.loadReaderSettings() {
+            guard loadGeneration == myLoadGen else { return }
             settings = storedSettings.tts
         }
+
+        let fetchedRules = (try? await libraryStore.fetchPronunciationRules(novelId: novel.id)) ?? []
+        guard loadGeneration == myLoadGen else { return }
 
         activeNovel = novel
         activeChapter = chapter
@@ -136,8 +143,7 @@ public final class TTSPlaybackController: AudioEngineControlling {
         currentChapterIndex = chapter.index
         errorMessage = nil
         fallbackNotice = nil
-
-        pronunciationRules = (try? await libraryStore.fetchPronunciationRules(novelId: novel.id)) ?? []
+        pronunciationRules = fetchedRules
 
         let baseSentences = incomingSentences.isEmpty
             ? VietnameseSentenceSplitter.splitVietnameseSentences(chapter.paragraphs)
@@ -164,9 +170,13 @@ public final class TTSPlaybackController: AudioEngineControlling {
     public func play() async {
         guard activeChapter != nil, !sentences.isEmpty else { return }
 
-        if case .paused = playbackState {
+        switch playbackState {
+        case .playing, .loading:
+            return
+        case .paused:
             isPausedForInterruption = false
             playbackState = .playing
+            dualBusEngine.setMasterOutputVolume(sleepTimerController.state.volumeFactor)
             if usingAVSpeechFallback {
                 avSpeechFallback.resume()
             } else {
@@ -182,9 +192,9 @@ public final class TTSPlaybackController: AudioEngineControlling {
             startProgressTicker()
             publishNowPlayingAndLiveActivity(isPlaying: true)
             return
+        case .idle, .error:
+            await startPlaybackLoop(from: currentSentenceIndex)
         }
-
-        await startPlaybackLoop(from: currentSentenceIndex)
     }
 
     public func pause() {
@@ -588,13 +598,13 @@ public final class TTSPlaybackController: AudioEngineControlling {
 
     // MARK: - Provider Orchestration Chain (Matching route.ts)
 
-    private static func synthesizeWithFallbackChain(
+    internal static func synthesizeWithFallbackChain(
         text: String,
         voice: TTSVoiceOption,
         settings: TTSSettings,
-        edge: EdgeTTSProvider,
-        tiktok: TikTokTTSProvider,
-        gemini: GeminiTTSProvider,
+        edge: any TTSProvider,
+        tiktok: any TTSProvider,
+        gemini: any TTSProvider,
         localNeural: LocalNeuralTTSProvider
     ) async throws -> TTSAudioSynthesisResult {
         switch voice.engine {
@@ -698,8 +708,8 @@ public final class TTSPlaybackController: AudioEngineControlling {
         text: String,
         gender: TTSVoiceGender,
         settings: TTSSettings,
-        edge: EdgeTTSProvider,
-        tiktok: TikTokTTSProvider,
+        edge: any TTSProvider,
+        tiktok: any TTSProvider,
         excludingVoiceId: String? = nil
     ) async throws -> TTSAudioSynthesisResult {
         let candidates: [TTSVoiceOption] = VietnameseNeuralVoices.all.filter { option in

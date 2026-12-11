@@ -1,16 +1,25 @@
 import SwiftUI
-import UniformTypeIdentifiers
+import UIKit
 
 public struct LibraryView: View {
+    private enum LibraryFilter: String, CaseIterable, Identifiable {
+        case all = "Tất cả"
+        case reading = "Đang đọc"
+        case completed = "Hoàn thành"
+        var id: String { rawValue }
+    }
+
     @Environment(AppEnvironment.self) private var environment
     @Environment(ThemeManager.self) private var themeManager
     @Environment(TTSPlaybackController.self) private var ttsController
 
     @State private var searchText: String = ""
-    @State private var showFileImporter: Bool = false
+    @State private var selectedFilter: LibraryFilter = .all
+    @State private var showQuickFilePicker: Bool = false
     @State private var showAddSheet: Bool = false
     @State private var showSyncSheet: Bool = false
     @State private var showBackupSheet: Bool = false
+    @State private var exportedNovelShareURL: URL?
     @State private var novelPendingDeletion: NovelDTO?
     @State private var importError: String?
 
@@ -22,9 +31,21 @@ public struct LibraryView: View {
 
     private var filteredNovels: [NovelDTO] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return environment.novels }
         return environment.novels.filter { novel in
-            novel.title.localizedCaseInsensitiveContains(query)
+            let matchesFilter: Bool
+            switch selectedFilter {
+            case .all:
+                matchesFilter = true
+            case .reading:
+                matchesFilter = environment.progressByNovelId[novel.id] != nil
+            case .completed:
+                matchesFilter = novel.status == .completed
+            }
+
+            guard matchesFilter else { return false }
+            guard !query.isEmpty else { return true }
+
+            return novel.title.localizedCaseInsensitiveContains(query)
                 || novel.author.localizedCaseInsensitiveContains(query)
                 || novel.genres.contains(where: { $0.localizedCaseInsensitiveContains(query) })
         }
@@ -39,28 +60,20 @@ public struct LibraryView: View {
             ?? environment.novels.first
     }
 
-    private var allowedImportTypes: [UTType] {
-        var types: [UTType] = [.plainText, .json]
-        if let epub = UTType(filenameExtension: "epub") {
-            types.insert(epub, at: 0)
-        }
-        return types
-    }
-
     private let gridColumns = [
-        GridItem(.adaptive(minimum: 148, maximum: 190), spacing: 16, alignment: .top)
+        GridItem(.adaptive(minimum: 152, maximum: 200), spacing: 16, alignment: .top)
     ]
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerBanner
+            VStack(alignment: .leading, spacing: 18) {
+                editorialHeaderCard
 
-                if searchText.isEmpty, let heroNovel = continueReadingNovel {
+                if searchText.isEmpty && selectedFilter == .all, let heroNovel = continueReadingNovel {
                     continueReadingCard(for: heroNovel)
                 }
 
-                librarySectionHeader
+                filterBar
 
                 if filteredNovels.isEmpty {
                     emptyStateView
@@ -73,15 +86,45 @@ public struct LibraryView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, ttsController.currentNovelId != nil ? 110 : 28)
+            .padding(.top, 10)
+            .padding(.bottom, ttsController.currentNovelId != nil ? 120 : 28)
         }
         .background(palette.bg.ignoresSafeArea())
         .navigationTitle("Tủ Sách")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Tìm tên truyện, tác giả, thể loại...")
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    Task { await environment.cycleTheme() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(palette.accent)
+                            .frame(width: 8, height: 8)
+                        Text(palette.label)
+                            .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
+                            .foregroundStyle(palette.text)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(palette.surfaceElevated, in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Đổi bảng màu đọc")
+            }
+
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Label("Thêm", systemImage: "plus.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(palette.accent)
+                }
+                .accessibilityLabel("Thêm truyện mới")
+
                 Menu {
                     Button {
                         showAddSheet = true
@@ -90,9 +133,9 @@ public struct LibraryView: View {
                     }
 
                     Button {
-                        showFileImporter = true
+                        showQuickFilePicker = true
                     } label: {
-                        Label("Nhập tệp (.epub, .txt, .json)", systemImage: "folder.badge.plus")
+                        Label("Nhập nhanh từ Tệp (.epub, .txt)", systemImage: "folder.badge.plus")
                     }
 
                     Divider()
@@ -106,34 +149,31 @@ public struct LibraryView: View {
                     Button {
                         showBackupSheet = true
                     } label: {
-                        Label("Sao lưu & Khôi phục", systemImage: "externaldrive.badge.icloud")
+                        Label("Sao lưu & Khôi phục JSON", systemImage: "externaldrive.badge.icloud")
                     }
                 } label: {
-                    Image(systemName: "plus.circle.fill")
+                    Image(systemName: "ellipsis.circle")
                         .font(.title3)
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.text)
                 }
-                .accessibilityLabel("Thêm truyện hoặc đồng bộ")
+                .accessibilityLabel("Tùy chọn thư viện")
             }
         }
         .refreshable {
             await environment.drainPendingShareImports()
             await environment.refreshLibrary()
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: allowedImportTypes,
-            allowsMultipleSelection: false
-        ) { result in
-            Task {
-                switch result {
-                case .success(let urls):
-                    guard let url = urls.first else { return }
-                    await environment.handleIncomingURL(url)
-                case .failure(let error):
-                    importError = error.localizedDescription
+        .sheet(isPresented: $showQuickFilePicker) {
+            DocumentFilePicker(
+                contentTypes: MacThanhDocumentTypes.novelImportTypes,
+                onPick: { url in
+                    showQuickFilePicker = false
+                    Task { await environment.handleIncomingURL(url) }
+                },
+                onCancel: {
+                    showQuickFilePicker = false
                 }
-            }
+            )
         }
         .sheet(isPresented: $showAddSheet) {
             AddNovelSheet()
@@ -150,6 +190,15 @@ public struct LibraryView: View {
                 .environment(environment)
                 .environment(themeManager)
         }
+        .sheet(isPresented: Binding(
+            get: { exportedNovelShareURL != nil },
+            set: { if !$0 { exportedNovelShareURL = nil } }
+        )) {
+            if let shareURL = exportedNovelShareURL {
+                NovelExportShareSheet(fileURL: shareURL, palette: palette)
+                    .presentationDetents([.medium])
+            }
+        }
         .confirmationDialog(
             "Xóa truyện khỏi tủ sách?",
             isPresented: Binding(
@@ -160,12 +209,8 @@ public struct LibraryView: View {
         ) {
             if let target = novelPendingDeletion {
                 Button("Xóa \"\(target.title)\"", role: .destructive) {
-                    Task {
-                        try? await environment.libraryStore.deleteNovel(id: target.id)
-                        await environment.refreshLibrary()
-                        await environment.syncWidgetSnapshot()
-                        novelPendingDeletion = nil
-                    }
+                    novelPendingDeletion = nil
+                    Task { await environment.deleteNovel(target) }
                 }
             }
             Button("Hủy", role: .cancel) {
@@ -184,38 +229,41 @@ public struct LibraryView: View {
         }
     }
 
-    private var headerBanner: some View {
+    private var editorialHeaderCard: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Thư Các Hiện Đại")
-                    .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-                    .textCase(.uppercase)
-                Text("Đọc sâu & nghe truyện giọng Việt")
-                    .font(FontRegistrar.font(for: .literata, size: 15, weight: .medium))
+            MacThanhLogoView(size: 46)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Mặc Thanh")
+                    .font(FontRegistrar.font(for: .literata, size: 19, weight: .bold))
+                    .foregroundStyle(palette.text)
+                Text("Thư Các Hiện Đại · \(environment.novels.count) tác phẩm")
+                    .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .medium))
                     .foregroundStyle(palette.muted)
             }
+
             Spacer()
+
             Button {
-                showSyncSheet = true
+                showAddSheet = true
             } label: {
-                Image(systemName: "qrcode.viewfinder")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(palette.accent)
-                    .padding(9)
-                    .background(palette.accentSoft, in: Circle())
+                Label("Thêm truyện", systemImage: "plus")
+                    .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(palette.accent, in: Capsule())
+                    .foregroundStyle(palette.isDark ? Color.black : Color.white)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Quét hoặc tạo mã đồng bộ")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(palette.surface)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(palette.surfaceElevated)
+                .shadow(color: Color.black.opacity(palette.isDark ? 0.22 : 0.06), radius: 10, x: 0, y: 4)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(palette.border, lineWidth: 1)
         )
     }
@@ -225,7 +273,7 @@ public struct LibraryView: View {
         let chapterIndex = progress?.chapterIndex ?? 1
         let percent = chapterPercent(novel: novel, progress: progress)
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 BookCoverView(
                     title: novel.title,
@@ -234,12 +282,21 @@ public struct LibraryView: View {
                     coverAccent: novel.coverAccent,
                     cornerRadius: 10
                 )
-                .frame(width: 84)
+                .frame(width: 86)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("ĐANG ĐỌC GẦN ĐÂY")
-                        .font(FontRegistrar.font(for: .beVietnamPro, size: 11, weight: .semibold))
-                        .foregroundStyle(palette.accent)
+                    HStack {
+                        Text("ĐANG ĐỌC TIẾP")
+                            .font(FontRegistrar.font(for: .beVietnamPro, size: 10, weight: .bold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(palette.accentSoft, in: Capsule())
+                        Spacer()
+                        Text("\(Int(percent.rounded()))%")
+                            .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .bold))
+                            .foregroundStyle(palette.accent)
+                    }
 
                     Text(novel.title)
                         .font(FontRegistrar.font(for: .literata, size: 18, weight: .bold))
@@ -251,16 +308,9 @@ public struct LibraryView: View {
                         .foregroundStyle(palette.muted)
                         .lineLimit(1)
 
-                    HStack(spacing: 8) {
-                        Text("Chương \(chapterIndex)/\(max(novel.chapterCount, 1))")
-                            .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .medium))
-                            .foregroundStyle(palette.text)
-                        Text("·")
-                            .foregroundStyle(palette.muted)
-                        Text("\(Int(percent.rounded()))%")
-                            .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
-                            .foregroundStyle(palette.accent)
-                    }
+                    Text("Chương \(chapterIndex)/\(max(novel.chapterCount, 1))")
+                        .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .medium))
+                        .foregroundStyle(palette.text)
 
                     ProgressView(value: percent, total: 100)
                         .tint(palette.accent)
@@ -275,7 +325,7 @@ public struct LibraryView: View {
                         .font(FontRegistrar.font(for: .beVietnamPro, size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .foregroundStyle(palette.isDark ? Color.black : Color.white)
                 }
                 .buttonStyle(.plain)
@@ -293,7 +343,7 @@ public struct LibraryView: View {
                         .font(FontRegistrar.font(for: .beVietnamPro, size: 14, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .foregroundStyle(palette.accent)
                 }
                 .buttonStyle(.plain)
@@ -301,31 +351,44 @@ public struct LibraryView: View {
         }
         .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(palette.surfaceElevated)
+                .shadow(color: Color.black.opacity(palette.isDark ? 0.24 : 0.07), radius: 12, x: 0, y: 5)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(palette.border, lineWidth: 1)
         )
     }
 
-    private var librarySectionHeader: some View {
-        HStack {
-            Text("Tất cả truyện (\(filteredNovels.count))")
-                .font(FontRegistrar.font(for: .beVietnamPro, size: 15, weight: .semibold))
-                .foregroundStyle(palette.text)
-
-            Spacer()
-
-            Button {
-                showAddSheet = true
-            } label: {
-                Label("Thêm truyện", systemImage: "plus")
-                    .font(FontRegistrar.font(for: .beVietnamPro, size: 13, weight: .medium))
-                    .foregroundStyle(palette.accent)
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            ForEach(LibraryFilter.allCases) { filter in
+                let isSelected = selectedFilter == filter
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        selectedFilter = filter
+                    }
+                } label: {
+                    Text(filter.rawValue)
+                        .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(
+                            isSelected ? palette.accent : palette.surface,
+                            in: Capsule()
+                        )
+                        .foregroundStyle(
+                            isSelected ? (palette.isDark ? Color.black : Color.white) : palette.text
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(isSelected ? Color.clear : palette.border, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            Spacer()
         }
     }
 
@@ -373,10 +436,20 @@ public struct LibraryView: View {
                     .lineLimit(1)
 
                 Text("\(novel.chapterCount) chương")
-                    .font(FontRegistrar.font(for: .beVietnamPro, size: 11, weight: .medium))
+                    .font(FontRegistrar.font(for: .beVietnamPro, size: 11, weight: .semibold))
                     .foregroundStyle(palette.accent)
             }
+            .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(palette.surfaceElevated)
+                    .shadow(color: Color.black.opacity(palette.isDark ? 0.18 : 0.04), radius: 6, x: 0, y: 2)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(palette.border, lineWidth: 1)
+            )
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -387,7 +460,7 @@ public struct LibraryView: View {
                     paragraphIndex: progress?.paragraphIndex
                 )
             } label: {
-                Label("Đọc truyện", systemImage: "book")
+                Label("Đọc tiếp", systemImage: "book")
             }
 
             Button {
@@ -399,7 +472,15 @@ public struct LibraryView: View {
                     )
                 }
             } label: {
-                Label("Nghe bằng TTS", systemImage: "headphones")
+                Label("Nghe ngay", systemImage: "headphones")
+            }
+
+            Button {
+                Task {
+                    exportedNovelShareURL = await environment.exportNovelAsJSONFile(novel)
+                }
+            } label: {
+                Label("Xuất JSON", systemImage: "square.and.arrow.up")
             }
 
             Divider()
@@ -414,10 +495,8 @@ public struct LibraryView: View {
 
     private var emptyStateView: some View {
         VStack(spacing: 12) {
-            Image(systemName: "books.vertical")
-                .font(.system(size: 38))
-                .foregroundStyle(palette.muted)
-            Text(searchText.isEmpty ? "Tủ sách chưa có truyện" : "Không tìm thấy truyện phù hợp")
+            MacThanhLogoView(size: 62)
+            Text(searchText.isEmpty ? "Chưa có truyện trong mục này" : "Không tìm thấy truyện phù hợp")
                 .font(FontRegistrar.font(for: .literata, size: 17, weight: .semibold))
                 .foregroundStyle(palette.text)
             Text("Nhập tệp EPUB, TXT hoặc dán nội dung truyện để bắt đầu đọc và nghe.")
@@ -429,7 +508,7 @@ public struct LibraryView: View {
             } label: {
                 Label("Thêm truyện ngay", systemImage: "plus.circle.fill")
                     .font(FontRegistrar.font(for: .beVietnamPro, size: 14, weight: .semibold))
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 18)
                     .padding(.vertical, 10)
                     .background(palette.accent, in: Capsule())
                     .foregroundStyle(palette.isDark ? Color.black : Color.white)
@@ -446,5 +525,45 @@ public struct LibraryView: View {
         let inChapter = min(max(progress.scrollPercent / 100.0, 0), 1)
         let ratio = (completedChapters + inChapter) / Double(novel.chapterCount)
         return min(max(ratio * 100.0, 0), 100)
+    }
+}
+
+private struct NovelExportShareSheet: View {
+    let fileURL: URL
+    let palette: ReaderThemePalette
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Image(systemName: "doc.text.fill")
+                    .font(.system(size: 44))
+                    .foregroundStyle(palette.accent)
+                Text(fileURL.lastPathComponent)
+                    .font(.headline)
+                    .foregroundStyle(palette.text)
+                Text("Tệp JSON tương thích 100% với Mặc Thanh Web.")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.muted)
+                ShareLink(item: fileURL) {
+                    Label("Chia sẻ / Lưu tệp JSON", systemImage: "square.and.arrow.up")
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(palette.isDark ? Color.black : Color.white)
+                }
+                .padding(.horizontal, 24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.bg)
+            .navigationTitle("Xuất truyện JSON")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { dismiss() }
+                }
+            }
+        }
     }
 }

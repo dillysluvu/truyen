@@ -85,7 +85,14 @@ public struct TXTNovelImporter: Sendable {
             }
         }
 
-        // 6. Legacy single-byte fallback
+        // 6. Legacy single-byte fallback (Windows-1258 Vietnamese first, then CP1252 / Latin1)
+        let winVietnameseCF = CFStringEncoding(CFStringEncodings.windowsVietnamese.rawValue)
+        let winVietnameseEncoding = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(winVietnameseCF)
+        )
+        if let cp1258 = String(data: data, encoding: winVietnameseEncoding) {
+            return cp1258
+        }
         if let cp1252 = String(data: data, encoding: .windowsCP1252) {
             return cp1252
         }
@@ -98,7 +105,11 @@ public struct TXTNovelImporter: Sendable {
 
     public func parse(data: Data, fileName: String = "Truyện mới nhập.txt") throws -> ParsedImportResult {
         let rawText = try decodeTextData(data)
-        return parse(rawText: rawText, fallbackTitle: fileName)
+        let result = parse(rawText: rawText, fallbackTitle: fileName)
+        guard !result.chapters.isEmpty else {
+            throw NovelImportError.emptyContent
+        }
+        return result
     }
 
     public func parse(rawText: String, fallbackTitle: String = "Truyện mới nhập") -> ParsedImportResult {
@@ -183,20 +194,54 @@ public struct TXTNovelImporter: Sendable {
                 )
             }
         } else {
-            let fallbackChapterTitle = "Chương 1"
             let allParagraphs = VietnameseSpamStripper.stripDuplicateChapterTitle(
-                fallbackChapterTitle,
+                "Chương 1",
                 paragraphs: VietnameseSpamStripper.splitParagraphs(preambleLines)
             )
             if !allParagraphs.isEmpty {
-                chapters.append(
-                    ParsedChapterInput(
-                        index: 1,
-                        title: fallbackChapterTitle,
-                        paragraphs: allParagraphs,
-                        wordCount: VietnameseSpamStripper.countWords(allParagraphs)
+                let totalWords = VietnameseSpamStripper.countWords(allParagraphs)
+                if allParagraphs.count >= 12 && totalWords > 4500 {
+                    // Split long unheaded plain text into ~2,500-word readable sections
+                    let targetWordsPerSection = 2500
+                    var bucket: [String] = []
+                    var bucketWords = 0
+                    for paragraph in allParagraphs {
+                        let pWords = VietnameseSpamStripper.countWords([paragraph])
+                        if !bucket.isEmpty && bucketWords + pWords > targetWordsPerSection {
+                            chapters.append(
+                                ParsedChapterInput(
+                                    index: chapters.count + 1,
+                                    title: "Phần \(chapters.count + 1)",
+                                    paragraphs: bucket,
+                                    wordCount: bucketWords
+                                )
+                            )
+                            bucket = []
+                            bucketWords = 0
+                        }
+                        bucket.append(paragraph)
+                        bucketWords += pWords
+                    }
+                    if !bucket.isEmpty {
+                        chapters.append(
+                            ParsedChapterInput(
+                                index: chapters.count + 1,
+                                title: "Phần \(chapters.count + 1)",
+                                paragraphs: bucket,
+                                wordCount: bucketWords
+                            )
+                        )
+                    }
+                } else {
+                    chapters.append(
+                        ParsedChapterInput(
+                            index: 1,
+                            title: "Chương 1",
+                            paragraphs: allParagraphs,
+                            wordCount: totalWords
+                        )
                     )
-                )
+                }
             }
         }
 

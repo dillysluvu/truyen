@@ -11,14 +11,14 @@ public struct ReadingTimelineEntry: TimelineEntry {
     public let isPlaceholder: Bool
 
     public var palette: ReaderThemePalette {
-        ThemeTokens.palette(forRawId: snapshot?.themeId ?? "soft-dark")
+        ThemeTokens.palette(forRawId: snapshot?.themeId ?? "warm-light")
     }
 
     public static let sampleSnapshot = WidgetReadingSnapshot(
         novelId: "sample-novel",
         novelTitle: "Phàm Nhân Tu Tiên",
         author: "Vong Ngữ",
-        coverAccentHex: "#CFA25F",
+        coverAccentHex: "#2C6B49",
         chapterIndex: 128,
         chapterTitle: "Chương 128: Trúc Cơ Kỳ",
         totalChapters: 2446,
@@ -26,7 +26,7 @@ public struct ReadingTimelineEntry: TimelineEntry {
         scrollPercent: 42,
         isPlaying: false,
         voiceName: "Nữ Bắc · Trầm Ấm",
-        themeId: "soft-dark"
+        themeId: "warm-light"
     )
 }
 
@@ -112,7 +112,11 @@ private struct MacThanhReadingWidgetEntryView: View {
             case .accessoryRectangular, .accessoryInline:
                 Color.clear
             default:
-                palette.bg
+                LinearGradient(
+                    colors: [palette.bg, palette.surface.opacity(0.65)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
             }
         }
     }
@@ -129,7 +133,7 @@ private struct MacThanhReadingWidgetEntryView: View {
                         .fill(accent)
                         .frame(width: 3, height: 14)
                     Text(snapshot.novelTitle)
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 13, weight: .bold, design: .serif))
                         .foregroundStyle(palette.text)
                         .lineLimit(1)
                     Spacer(minLength: 0)
@@ -144,13 +148,14 @@ private struct MacThanhReadingWidgetEntryView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Chương \(max(1, snapshot.chapterIndex))")
-                            .font(.system(size: 10, weight: .medium))
+                        Text("Ch.\(max(1, snapshot.chapterIndex))")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
                             .foregroundStyle(palette.muted)
                         Spacer()
                         Text("\(Int((progress * 100).rounded()))%")
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 10, weight: .bold).monospacedDigit())
                             .foregroundStyle(accent)
+                            .contentTransition(.numericText())
                     }
 
                     progressBar(value: progress, trackColor: palette.border, fillColor: accent)
@@ -174,15 +179,25 @@ private struct MacThanhReadingWidgetEntryView: View {
                 miniBookCover(snapshot: snapshot, accent: accent)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(snapshot.novelTitle)
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(palette.text)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("\(Int((progress * 100).rounded()))%")
-                            .font(.system(size: 11, weight: .bold).monospacedDigit())
-                            .foregroundStyle(accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(snapshot.novelTitle)
+                                .font(.system(size: 15, weight: .bold, design: .serif))
+                                .foregroundStyle(palette.text)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text("\(Int((progress * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                                .foregroundStyle(accent)
+                                .contentTransition(.numericText())
+                        }
+
+                        if !snapshot.author.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(snapshot.author)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(palette.muted.opacity(0.85))
+                                .lineLimit(1)
+                        }
                     }
 
                     Text(snapshot.chapterTitle)
@@ -198,8 +213,8 @@ private struct MacThanhReadingWidgetEntryView: View {
                         Spacer(minLength: 0)
 
                         HStack(spacing: 4) {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 10))
+                            Image(systemName: snapshot.isPlaying ? "waveform" : "headphones")
+                                .font(.system(size: 10, weight: .semibold))
                             Text(snapshot.voiceName)
                                 .font(.system(size: 10, weight: .medium))
                                 .lineLimit(1)
@@ -224,12 +239,14 @@ private struct MacThanhReadingWidgetEntryView: View {
                 HStack(spacing: 4) {
                     Image(systemName: snapshot.isPlaying ? "waveform" : "book.closed.fill")
                         .font(.system(size: 11, weight: .semibold))
+                        .widgetAccentable()
                     Text(snapshot.novelTitle)
                         .font(.system(size: 12, weight: .bold))
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Text("\(Int((progress * 100).rounded()))%")
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .contentTransition(.numericText())
                 }
 
                 Text(snapshot.chapterTitle)
@@ -257,7 +274,7 @@ private struct MacThanhReadingWidgetEntryView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Mặc Thanh")
                     .font(.system(size: 12, weight: .bold))
-                Text("Chưa có truyện đang đọc")
+                Text("Chạm để chọn truyện đọc")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -268,20 +285,20 @@ private struct MacThanhReadingWidgetEntryView: View {
     @ViewBuilder
     private var accessoryInlineView: some View {
         if let snapshot = entry.snapshot {
-            let pct = Int(clampedProgress(snapshot.scrollPercent) * 100)
+            let pct = Int((clampedProgress(snapshot.scrollPercent) * 100).rounded())
             Label {
                 Text("\(snapshot.novelTitle) · Ch.\(max(1, snapshot.chapterIndex)) (\(pct)%)")
             } icon: {
                 Image(systemName: snapshot.isPlaying ? "headphones" : "book.closed")
             }
         } else {
-            Label("Mặc Thanh · Mở để đọc", systemImage: "books.vertical")
+            Label("Mặc Thanh · Mở tủ sách", systemImage: "books.vertical")
         }
     }
 
     private func miniBookCover(snapshot: WidgetReadingSnapshot, accent: Color) -> some View {
         ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: [palette.surfaceElevated, palette.surface],
@@ -290,24 +307,23 @@ private struct MacThanhReadingWidgetEntryView: View {
                     )
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .stroke(palette.border, lineWidth: 1)
                 )
 
-            // Spine crease highlight
             HStack(spacing: 0) {
                 Rectangle()
                     .fill(accent)
                     .frame(width: 5)
                 Rectangle()
-                    .fill(Color.black.opacity(0.22))
+                    .fill(Color.black.opacity(palette.isDark ? 0.25 : 0.10))
                     .frame(width: 2)
                 Spacer()
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
 
             VStack(alignment: .leading, spacing: 4) {
-                Image(systemName: "books.vertical.fill")
+                Image(systemName: "book.pages.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(accent)
                 Spacer()
@@ -316,7 +332,7 @@ private struct MacThanhReadingWidgetEntryView: View {
                     .foregroundStyle(palette.text)
                 if snapshot.totalChapters > 0 {
                     Text("/ \(snapshot.totalChapters)")
-                        .font(.system(size: 9).monospacedDigit())
+                        .font(.system(size: 9, weight: .medium).monospacedDigit())
                         .foregroundStyle(palette.muted)
                 }
             }
@@ -324,7 +340,8 @@ private struct MacThanhReadingWidgetEntryView: View {
             .padding(.trailing, 8)
             .padding(.vertical, 10)
         }
-        .frame(width: 72)
+        .frame(width: 74)
+        .shadow(color: Color.black.opacity(palette.isDark ? 0.3 : 0.08), radius: 6, x: 0, y: 3)
     }
 
     private func playbackButton(isPlaying: Bool, accent: Color, compact: Bool) -> some View {
@@ -355,36 +372,44 @@ private struct MacThanhReadingWidgetEntryView: View {
                     .fill(trackColor)
                 Capsule(style: .continuous)
                     .fill(fillColor)
-                    .frame(width: max(4, proxy.size.width * value))
+                    .frame(width: value > 0 ? max(4, proxy.size.width * value) : 0)
             }
         }
         .frame(height: 5)
     }
 
     private func emptyHomeWidgetView(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "books.vertical.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(palette.accent)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(palette.accentSoft)
+                        .frame(width: 28, height: 28)
+                    Image(systemName: "book.pages.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                }
                 Text("Mặc Thanh")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 14, weight: .bold, design: .serif))
                     .foregroundStyle(palette.text)
             }
 
             Spacer(minLength: 0)
 
-            Text(compact ? "Chạm để mở tủ sách và nghe truyện." : "Chưa có truyện đang đọc. Mở Mặc Thanh để nhập EPUB/TXT và bắt đầu nghe.")
-                .font(.system(size: 11))
-                .foregroundStyle(palette.muted)
-                .lineLimit(compact ? 3 : 2)
+            Text(
+                compact
+                    ? "Chạm để mở tủ sách và nghe truyện."
+                    : "Chưa có truyện đang đọc. Mở Mặc Thanh để thêm EPUB/TXT và bắt đầu nghe."
+            )
+            .font(.system(size: 11))
+            .foregroundStyle(palette.muted)
+            .lineLimit(compact ? 3 : 2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func clampedProgress(_ scrollPercent: Double) -> Double {
-        let normalized = scrollPercent > 1.0 ? scrollPercent / 100.0 : scrollPercent
-        return min(1.0, max(0.0, normalized))
+        min(1.0, max(0.0, scrollPercent / 100.0))
     }
 
     private func resolvedAccent(for snapshot: WidgetReadingSnapshot) -> Color {

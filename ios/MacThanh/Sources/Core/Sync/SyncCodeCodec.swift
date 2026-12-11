@@ -40,12 +40,16 @@ public struct SyncCodeCodec: SyncCodeCoding {
     public init() {}
 
     public func encode(payload: SyncPayload, preferGzip: Bool = true) throws -> String {
+        let cleanSettings: SyncSettingsDTO? = payload.settings.flatMap { raw in
+            let sanitized = sanitizeSyncSettings(raw)
+            return hasAnyField(sanitized) ? sanitized : nil
+        }
         let sanitizedPayload = SyncPayload(
             v: 1,
             exportedAt: payload.exportedAt > 0 ? payload.exportedAt : EpochMillis.now(),
             progress: sanitizeProgressList(payload.progress),
             bookmarks: sanitizeBookmarkList(payload.bookmarks),
-            settings: payload.settings.map(sanitizeSyncSettings)
+            settings: cleanSettings
         )
 
         let encoder = JSONEncoder()
@@ -61,11 +65,10 @@ public struct SyncCodeCodec: SyncCodeCoding {
     }
 
     public func decode(code: String) throws -> SyncPayload {
-        let trimmed = code.replacingOccurrences(
-            of: #"\s+"#,
-            with: "",
-            options: .regularExpression
-        )
+        let trimmed = code
+            .replacingOccurrences(of: "[\u{200B}-\u{200D}\u{FEFF}]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’`"))
         guard !trimmed.isEmpty else {
             throw SyncCodeError.emptyCode
         }

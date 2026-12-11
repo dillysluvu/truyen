@@ -2,8 +2,12 @@ import Foundation
 
 public enum GeminiAPIError: LocalizedError, Sendable, Equatable {
     case missingAPIKey
+    case invalidAPIKey
     case emptyContent
     case invalidEndpoint(String)
+    case rateLimited
+    case safetyFiltered
+    case networkUnavailable(String)
     case httpError(statusCode: Int, message: String)
     case emptyResponse
     case invalidMetadataJSON
@@ -11,17 +15,34 @@ public enum GeminiAPIError: LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .missingAPIKey:
-            return "Chưa có Gemini API Key. Hãy thêm khóa API cá nhân trong mục Cài đặt."
+            return "Chưa có Gemini API Key. Hãy dán khóa API cá nhân hoặc thêm trong mục Cài đặt."
+        case .invalidAPIKey:
+            return "Gemini API Key không hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra lại khóa tại Google AI Studio."
         case .emptyContent:
             return "Nội dung đầu vào đang trống, không thể xử lý AI."
         case .invalidEndpoint(let model):
             return "Không thể tạo địa chỉ API hợp lệ cho mô hình \(model)."
+        case .rateLimited:
+            return "Đã vượt giới hạn lượt gọi Gemini (429). Vui lòng đợi vài giây rồi thử lại."
+        case .safetyFiltered:
+            return "Nội dung chương có chi tiết bị bộ lọc an toàn của Gemini từ chối xử lý."
+        case .networkUnavailable(let detail):
+            return detail
         case .httpError(let statusCode, let message):
-            return "HTTP \(statusCode): \(message)"
+            return "Lỗi Gemini (HTTP \(statusCode)): \(message)"
         case .emptyResponse:
             return "Không nhận được phản hồi từ Gemini."
         case .invalidMetadataJSON:
             return "AI trả về dữ liệu metadata chưa đúng định dạng JSON."
+        }
+    }
+
+    var shouldFallbackToNextModel: Bool {
+        switch self {
+        case .missingAPIKey, .invalidAPIKey, .emptyContent, .invalidEndpoint, .safetyFiltered, .invalidMetadataJSON:
+            return false
+        case .rateLimited, .networkUnavailable, .httpError, .emptyResponse:
+            return true
         }
     }
 }
@@ -96,6 +117,13 @@ public final class GeminiAPIClient: AIServiceProviding {
                 throw CancellationError()
             } catch let urlError as URLError where urlError.code == .cancelled {
                 throw CancellationError()
+            } catch let apiError as GeminiAPIError {
+                lastError = apiError
+                if !apiError.shouldFallbackToNextModel {
+                    break
+                }
+            } catch let urlError as URLError {
+                lastError = Self.mapURLError(urlError)
             } catch {
                 lastError = error
             }
@@ -250,6 +278,53 @@ public final class GeminiAPIClient: AIServiceProviding {
         return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func classifyHTTPStatus(
+        _ statusCode: Int,
+        apiMessage: String?,
+        model: String
+    ) -> GeminiAPIError {
+        let trimmed = apiMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lower = trimmed.lowercased()
+
+        switch statusCode {
+        case 401, 403:
+            return .invalidAPIKey
+        case 400:
+            if lower.contains("api key") || lower.contains("api_key") || lower.contains("permission") {
+                return .invalidAPIKey
+            }
+            let detail = trimmed.isEmpty ? "Dữ liệu gửi lên không hợp lệ." : trimmed
+            return .httpError(statusCode: 400, message: detail)
+        case 404:
+            return .httpError(statusCode: 404, message: "Mô hình \(model) hiện không khả dụng.")
+        case 429:
+            return .rateLimited
+        case 500 ... 599:
+            let detail = trimmed.isEmpty
+                ? "Máy chủ Gemini tạm thời quá tải, đang thử mô hình dự phòng."
+                : trimmed
+            return .httpError(statusCode: statusCode, message: detail)
+        default:
+            let detail = trimmed.isEmpty
+                ? HTTPURLResponse.localizedString(forStatusCode: statusCode)
+                : trimmed
+            return .httpError(statusCode: statusCode, message: detail)
+        }
+    }
+
+    static func mapURLError(_ error: URLError) -> GeminiAPIError {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+            return .networkUnavailable("Không có kết nối mạng. Vui lòng kiểm tra Wi-Fi hoặc dữ liệu di động.")
+        case .timedOut:
+            return .networkUnavailable("Kết nối tới Gemini quá thời gian chờ. Vui lòng thử lại.")
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .secureConnectionFailed:
+            return .networkUnavailable("Không thể kết nối tới máy chủ Gemini (\(error.localizedDescription)).")
+        default:
+            return .networkUnavailable("Lỗi kết nối mạng: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: - Private Networking
 
     private func generateContent(
@@ -283,22 +358,29 @@ public final class GeminiAPIClient: AIServiceProviding {
 
         guard (200 ..< 300).contains(httpResponse.statusCode) else {
             let apiErrorMessage = Self.extractErrorMessage(from: data)
-                ?? HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode)
-            throw GeminiAPIError.httpError(
-                statusCode: httpResponse.statusCode,
-                message: apiErrorMessage
+            throw Self.classifyHTTPStatus(
+                httpResponse.statusCode,
+                apiMessage: apiErrorMessage,
+                model: model
             )
         }
 
         let decoded = try JSONDecoder().decode(GenerateContentResponse.self, from: data)
         if let error = decoded.error {
-            throw GeminiAPIError.httpError(
-                statusCode: error.code ?? httpResponse.statusCode,
-                message: error.message ?? "Lỗi phản hồi từ Gemini."
+            throw Self.classifyHTTPStatus(
+                error.code ?? httpResponse.statusCode,
+                apiMessage: error.message,
+                model: model
             )
         }
 
-        guard let parts = decoded.candidates?.first?.content?.parts else {
+        let candidate = decoded.candidates?.first
+        let finishReason = candidate?.finishReason?.uppercased() ?? ""
+
+        guard let parts = candidate?.content?.parts else {
+            if finishReason == "SAFETY" || finishReason == "PROHIBITED_CONTENT" || finishReason == "BLOCKLIST" {
+                throw GeminiAPIError.safetyFiltered
+            }
             return ""
         }
 
@@ -307,6 +389,10 @@ public final class GeminiAPIClient: AIServiceProviding {
             .compactMap(\.text)
             .joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if text.isEmpty && (finishReason == "SAFETY" || finishReason == "PROHIBITED_CONTENT" || finishReason == "BLOCKLIST") {
+            throw GeminiAPIError.safetyFiltered
+        }
 
         return text
     }
@@ -341,6 +427,7 @@ private struct GenerateContentResponse: Decodable {
 
     struct ResponseCandidate: Decodable {
         let content: ResponseContent?
+        let finishReason: String?
     }
 
     struct ResponseContent: Decodable {
