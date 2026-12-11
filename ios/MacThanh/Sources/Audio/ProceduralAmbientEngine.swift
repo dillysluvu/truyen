@@ -6,12 +6,12 @@ import Foundation
 /// to `DualBusAudioEngine` or run standalone with smooth gain fades.
 @MainActor
 public final class ProceduralAmbientEngine: AmbientAudioControlling {
-    public static let minVolume: Double = 0.05
-    public static let maxVolume: Double = 0.35
-    public static let defaultVolume: Double = 0.15
-    public static let fadeInDuration: TimeInterval = 0.40
-    public static let fadeOutDuration: TimeInterval = 0.35
-    public static let defaultSampleRate: Double = 44_100
+    public nonisolated static let minVolume: Double = 0.05
+    public nonisolated static let maxVolume: Double = 0.35
+    public nonisolated static let defaultVolume: Double = 0.15
+    public nonisolated static let fadeInDuration: TimeInterval = 0.40
+    public nonisolated static let fadeOutDuration: TimeInterval = 0.35
+    public nonisolated static let defaultSampleRate: Double = 44_100
 
     public private(set) var mode: AmbientSoundMode = .off
     public private(set) var volume: Double = ProceduralAmbientEngine.defaultVolume
@@ -130,19 +130,19 @@ public final class ProceduralAmbientEngine: AmbientAudioControlling {
 
     // MARK: - Static DSP & Seamless Loop Buffer Generators
 
-    public static func clampVolume(_ volume: Double) -> Double {
+    public nonisolated static func clampVolume(_ volume: Double) -> Double {
         guard volume.isFinite else { return defaultVolume }
         return min(maxVolume, max(minVolume, volume))
     }
 
-    public static func clampUnitFactor(_ factor: Double) -> Double {
+    public nonisolated static func clampUnitFactor(_ factor: Double) -> Double {
         guard factor.isFinite else { return 1.0 }
         return min(1.0, max(0.0, factor))
     }
 
     /// Crossfades the tail of a buffer into its head so looping is seamless with zero audible clicks.
     /// Guarantees `samples[i] == samples[count - fadeCount + i]` for `0 <= i < fadeCount`.
-    public static func applyLoopCrossfade(
+    public nonisolated static func applyLoopCrossfade(
         to samples: UnsafeMutablePointer<Float>,
         count: Int,
         fadeSamples: Int
@@ -161,7 +161,7 @@ public final class ProceduralAmbientEngine: AmbientAudioControlling {
 
     /// Generates a seamless mono `AVAudioPCMBuffer` of Paul Kellet pink noise blended with
     /// a leaky brown integrator (`brownWeight` in `0...1`), peak-normalized to `0.85`.
-    public static func makePinkBrownBuffer(
+    public nonisolated static func makePinkBrownBuffer(
         sampleRate: Double = defaultSampleRate,
         durationSeconds: Double = 4.0,
         brownWeight: Double = 0.35
@@ -215,7 +215,7 @@ public final class ProceduralAmbientEngine: AmbientAudioControlling {
     }
 
     /// Generates a seamless mono `AVAudioPCMBuffer` of sparse soft fireplace crackle impulses.
-    public static func makeFireplaceCrackleBuffer(
+    public nonisolated static func makeFireplaceCrackleBuffer(
         sampleRate: Double = defaultSampleRate,
         durationSeconds: Double = 5.0
     ) -> AVAudioPCMBuffer? {
@@ -251,7 +251,7 @@ public final class ProceduralAmbientEngine: AmbientAudioControlling {
 
     /// Generates shaped seamless buffers `(primary, secondary?)` matching the acoustic profile
     /// of `rain`, `wind`, or `fireplace` from `ambientAudio.ts`.
-    public static func makeBuffers(
+    public nonisolated static func makeBuffers(
         for mode: AmbientSoundMode,
         sampleRate: Double = defaultSampleRate
     ) -> (primary: AVAudioPCMBuffer?, secondary: AVAudioPCMBuffer?) {
@@ -397,7 +397,7 @@ public final class ProceduralAmbientEngine: AmbientAudioControlling {
         fadeTaskBox.set(task)
     }
 
-    private static func shapeBufferInPlace(
+    private nonisolated static func shapeBufferInPlace(
         _ buffer: AVAudioPCMBuffer,
         sampleRate: Double,
         highPassHz: Double?,
@@ -442,7 +442,7 @@ public final class ProceduralAmbientEngine: AmbientAudioControlling {
         applyLoopCrossfade(to: data, count: count, fadeSamples: Int(floor(sampleRate * 0.12)))
     }
 
-    private static func shapeWindBufferInPlace(
+    private nonisolated static func shapeWindBufferInPlace(
         _ buffer: AVAudioPCMBuffer,
         sampleRate: Double
     ) {

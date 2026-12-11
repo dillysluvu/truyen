@@ -138,8 +138,8 @@ public actor TTSPrefetchCoordinator {
         let totalChapters = preparedChapters.count
         let totalSentences = preparedChapters.reduce(0) { $0 + $1.chunks.count }
 
-        return AsyncStream { continuation in
-            let task = Task { [cache, synthesizer] in
+        let (stream, continuation) = AsyncStream.makeStream(of: BatchDownloadProgress.self)
+        let task = Task { [cache, synthesizer] in
                 var completedChapters = 0
                 var completedSentences = 0
                 var failedChapters = 0
@@ -267,14 +267,14 @@ public actor TTSPrefetchCoordinator {
                         isCancelled: Task.isCancelled
                     )
                 )
-                continuation.finish()
-            }
-
-            Task { await self.setBatchTask(task) }
-            continuation.onTermination = { _ in
-                task.cancel()
-            }
+            continuation.finish()
         }
+
+        batchTask = task
+        continuation.onTermination = { _ in
+            task.cancel()
+        }
+        return stream
     }
 
     public func cancelBatchDownload() {
@@ -318,7 +318,7 @@ public actor TTSPrefetchCoordinator {
                 }
 
                 let rules = try await libraryStore.fetchPronunciationRules(novelId: latest.novelId)
-                let stream = await self.downloadChapters(
+                let stream = self.downloadChapters(
                     Array(nextChapters),
                     novelId: latest.novelId,
                     settings: settings,
@@ -345,9 +345,5 @@ public actor TTSPrefetchCoordinator {
         task.expirationHandler = {
             workTask.cancel()
         }
-    }
-
-    private func setBatchTask(_ task: Task<Void, Never>) {
-        batchTask = task
     }
 }

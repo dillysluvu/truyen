@@ -234,8 +234,11 @@ public final class AppEnvironment {
         let targetChapterIndex = chapterIndex ?? progress?.chapterIndex ?? 1
         let targetParagraphIndex = paragraphIndex > 0 ? paragraphIndex : (progress?.paragraphIndex ?? 0)
 
-        guard let chapter = try? await libraryStore.fetchChapter(novelId: novel.id, index: targetChapterIndex)
-            ?? (try? await libraryStore.fetchChapters(novelId: novel.id).first) else {
+        var resolvedChapter = try? await libraryStore.fetchChapter(novelId: novel.id, index: targetChapterIndex)
+        if resolvedChapter == nil {
+            resolvedChapter = try? await libraryStore.fetchChapters(novelId: novel.id).first
+        }
+        guard let chapter = resolvedChapter else {
             showToast("Không tìm thấy nội dung chương để phát")
             return
         }

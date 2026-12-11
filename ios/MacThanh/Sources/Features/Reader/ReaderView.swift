@@ -638,9 +638,13 @@ public struct ReaderView: View {
             await persistProgress()
         }
 
-        let target = chapters.first(where: { $0.index == index })
-            ?? (try? await environment.libraryStore.fetchChapter(novelId: novelId, index: index))
-            ?? chapters.first
+        var target = chapters.first(where: { $0.index == index })
+        if target == nil {
+            target = try? await environment.libraryStore.fetchChapter(novelId: novelId, index: index)
+        }
+        if target == nil {
+            target = chapters.first
+        }
 
         guard let target else { return }
         currentChapter = target
