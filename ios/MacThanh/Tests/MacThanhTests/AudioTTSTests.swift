@@ -333,6 +333,194 @@ final class AudioTTSTests: XCTestCase {
         }
         XCTAssertLessThan(expiredIdx, restoreIdx, "Pause/expired must occur before restoring volume to 1.0")
     }
+
+    // MARK: - TikTok Parallel Ordering & Endpoint Parity
+
+    func testTikTokUsesOttsyPrimaryAndPreservesParallelChunkOrder() async throws {
+        XCTAssertEqual(
+            TikTokTTSProvider.defaultUpstreamEndpoint.absoluteString,
+            "https://ottsy.weilbyte.dev/api/generation"
+        )
+        XCTAssertEqual(
+            TikTokTTSProvider.mirrorFallbackEndpoint.absoluteString,
+            "https://tiktok-tts.weilnet.workers.dev/api/generation"
+        )
+
+        AudioMockURLProtocol.reset()
+        AudioMockURLProtocol.setHandler { request in
+            let urlStr = request.url?.absoluteString ?? ""
+            XCTAssertTrue(urlStr.contains("ottsy.weilbyte.dev"))
+
+            let bodyData = AudioMockURLProtocol.readBody(from: request)
+            let json = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            let chunkText = (json["text"] as? String) ?? ""
+
+            // Simulate chunk 1 returning faster than chunk 0 to prove index-ordered reassembly
+            let payloadBytes: Data
+            if chunkText.contains("DOAN_MOT") {
+                Thread.sleep(forTimeInterval: 0.04)
+                payloadBytes = Data([0x11, 0x11])
+            } else if chunkText.contains("DOAN_HAI") {
+                payloadBytes = Data([0x22, 0x22])
+            } else {
+                payloadBytes = Data([0x33, 0x33])
+            }
+
+            let responseJSON = ["success": true, "data": payloadBytes.base64EncodedString()] as [String: Any]
+            let data = try JSONSerialization.data(withJSONObject: responseJSON)
+            let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, data)
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AudioMockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let provider = TikTokTTSProvider(urlSession: session)
+
+        // Construct text > 270 UTF-8 bytes so it splits into >= 2 chunks
+        let longText = "DOAN_MOT " + String(repeating: "Kiếm khí tung hoành khắp bốn phương trời đất. ", count: 5)
+            + "DOAN_HAI " + String(repeating: "Thiên địa huyền hoàng vũ trụ hồng hoang. ", count: 3)
+        let voice = VietnameseNeuralVoices.voice(for: "tiktok-huong")
+        let result = try await provider.synthesize(text: longText, voice: voice, settings: .default)
+
+        XCTAssertEqual(result.engine, .tiktok)
+        XCTAssertTrue(result.audioData.starts(with: Data([0x11, 0x11])), "First chunk must remain first despite slower response")
+        XCTAssertTrue(result.audioData.count >= 4)
+    }
+
+    // MARK: - Studio EQ, TimePitch Overlap/Bypass & PCM Micro-Fade
+
+    @MainActor
+    func testDualBusStudioEQTimePitchAndMicroFade() throws {
+        let engine = DualBusAudioEngine(studioEQEnabled: true)
+        XCTAssertEqual(engine.timePitchOverlap, 24.0, accuracy: 0.01)
+        XCTAssertFalse(engine.isStudioEQBypassed)
+        XCTAssertEqual(engine.studioEQUnit.bands.count, 3)
+        XCTAssertEqual(engine.studioEQUnit.bands[0].frequency, 85.0, accuracy: 0.1)
+        XCTAssertEqual(engine.studioEQUnit.bands[1].frequency, 2800.0, accuracy: 0.1)
+        XCTAssertEqual(engine.studioEQUnit.bands[1].gain, 1.8, accuracy: 0.05)
+        XCTAssertEqual(engine.studioEQUnit.bands[2].frequency, 7500.0, accuracy: 0.1)
+        XCTAssertEqual(engine.studioEQUnit.bands[2].gain, -1.5, accuracy: 0.05)
+
+        engine.setStudioEQEnabled(false)
+        XCTAssertTrue(engine.isStudioEQBypassed)
+        engine.setStudioEQEnabled(true)
+        XCTAssertFalse(engine.isStudioEQBypassed)
+
+        // 1.0x / 0 Hz must bypass AVAudioUnitTimePitch bit-exactly
+        engine.applyTimePitch(rate: 1.0, pitch: 0.0, applyClientSideRate: true)
+        XCTAssertTrue(engine.isTimePitchBypassed)
+
+        // 1.05x must engage AVAudioUnitTimePitch
+        engine.applyTimePitch(rate: 1.05, pitch: 0.0, applyClientSideRate: true)
+        XCTAssertFalse(engine.isTimePitchBypassed)
+
+        // Cosine micro-fade must zero out start & end samples while preserving interior signal
+        let format = DualBusAudioEngine.makeCanonicalSpeechFormat()
+        let frameCount: AVAudioFrameCount = 4410 // 100ms at 44.1 kHz
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
+              let channels = buffer.floatChannelData else {
+            return XCTFail("Failed to allocate PCM buffer")
+        }
+        buffer.frameLength = frameCount
+        for ch in 0..<Int(format.channelCount) {
+            for i in 0..<Int(frameCount) {
+                channels[ch][i] = 0.75
+            }
+        }
+
+        DualBusAudioEngine.applyCosineMicroFade(to: buffer, fadeDurationSeconds: 0.012)
+        XCTAssertEqual(channels[0][0], 0.0, accuracy: 0.0001)
+        XCTAssertEqual(channels[1][0], 0.0, accuracy: 0.0001)
+        XCTAssertEqual(channels[0][Int(frameCount) - 1], 0.0, accuracy: 0.0001)
+        XCTAssertEqual(channels[1][Int(frameCount) - 1], 0.0, accuracy: 0.0001)
+        XCTAssertEqual(channels[0][Int(frameCount) / 2], 0.75, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testEmergencyGoogleTranslateFallbackDoesNotPersistLongTermCache() async throws {
+        let failingTikTok = MockTestTTSProvider(engine: .tiktok, shouldFail: true)
+        let failingEdge = MockTestTTSProvider(engine: .edge, shouldFail: true)
+        let failingGemini = MockTestTTSProvider(engine: .gemini, shouldFail: true)
+        let gtx = MockTestTTSProvider(engine: .tiktok, shouldFail: false)
+        let voice = VietnameseNeuralVoices.voice(for: "tiktok-huong")
+
+        let envelope = try await TTSPlaybackController.synthesizeEnvelopeWithFallbackChain(
+            text: "Xin chào.",
+            voice: voice,
+            settings: .default,
+            edge: failingEdge,
+            tiktok: failingTikTok,
+            gemini: failingGemini,
+            googleTranslate: gtx,
+            localNeural: UnconfiguredLocalNeuralTTSProvider()
+        )
+
+        XCTAssertEqual(envelope.engineLabel, "Google Dịch (Dự phòng)")
+        XCTAssertFalse(envelope.shouldPersistCache)
+    }
+}
+
+private final class AudioMockURLProtocol: URLProtocol {
+    private final class HandlerBox: @unchecked Sendable {
+        let lock = NSLock()
+        var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+    }
+
+    private static let box = HandlerBox()
+
+    static func setHandler(_ handler: @escaping (URLRequest) throws -> (HTTPURLResponse, Data)) {
+        box.lock.lock()
+        box.handler = handler
+        box.lock.unlock()
+    }
+
+    static func reset() {
+        box.lock.lock()
+        box.handler = nil
+        box.lock.unlock()
+    }
+
+    static func readBody(from request: URLRequest) -> Data {
+        if let body = request.httpBody {
+            return body
+        }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.box.lock.lock()
+        let handler = Self.box.handler
+        Self.box.lock.unlock()
+
+        guard let handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }
 
 private struct MockTestTTSProvider: TTSProvider {

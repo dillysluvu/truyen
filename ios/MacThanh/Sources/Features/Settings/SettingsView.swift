@@ -217,7 +217,7 @@ public struct SettingsView: View {
         } header: {
             Text("Khóa API & Máy chủ cá nhân (iOS Keychain)")
         } footer: {
-            Text("Khóa được lưu an toàn bằng Security Keychain (AfterFirstUnlockThisDeviceOnly), không bao giờ xuất vào Sync Code hay JSON Backup.")
+            Text("• Nữ Bắc · Trầm Ấm (tiktok-huong), Nam Nam, Nam Bắc và Nữ · Tải Nhanh hoạt động miễn phí ngay lập tức giống hệt Mặc Thanh Web.\n• Hai giọng Tự Nhiên AI (Nữ Bắc / Nam Bắc · Tự Nhiên AI) dùng Gemini Studio TTS, cần Gemini API Key miễn phí hoặc URL máy chủ Mặc Thanh Web cá nhân.\n• Khóa được lưu an toàn bằng Security Keychain (AfterFirstUnlockThisDeviceOnly), không bao giờ xuất vào Sync Code hay JSON Backup.")
         }
         .listRowBackground(palette.surface)
     }

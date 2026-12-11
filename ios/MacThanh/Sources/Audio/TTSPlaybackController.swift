@@ -28,6 +28,8 @@ public final class TTSPlaybackController: AudioEngineControlling {
     public private(set) var isLoading: Bool = false
     public private(set) var errorMessage: String?
     public private(set) var fallbackNotice: String?
+    public private(set) var activeEngineLabel: String = ""
+    public private(set) var isStudioEQEnabled: Bool = true
     public private(set) var progressFraction: Double = 0.0
     public private(set) var activeNovel: NovelDTO?
     public private(set) var activeChapter: ChapterDTO?
@@ -54,9 +56,12 @@ public final class TTSPlaybackController: AudioEngineControlling {
     private let edgeProvider: EdgeTTSProvider
     private let tiktokProvider: TikTokTTSProvider
     private let geminiProvider: GeminiTTSProvider
+    private let googleTranslateFallback: GoogleTranslateFallbackProvider
     private let avSpeechFallback: AVSpeechFallbackProvider
     private let localNeuralProvider: LocalNeuralTTSProvider
     private let prefetchCoordinator: TTSPrefetchCoordinator
+
+    private static let studioEQDefaultsKey = "macthanh.tts.studioEQEnabled"
 
     private var rawSentences: [TTSSentence] = []
     private var pronunciationRules: [PronunciationRuleDTO] = []
@@ -84,17 +89,22 @@ public final class TTSPlaybackController: AudioEngineControlling {
         self.nowPlaying = nowPlaying
         self.cache = cache
 
-        self.dualBusEngine = DualBusAudioEngine(ambient: ambient)
+        let initialStudioEQ = UserDefaults.standard.object(forKey: Self.studioEQDefaultsKey) as? Bool ?? true
+        self.isStudioEQEnabled = initialStudioEQ
+
+        self.dualBusEngine = DualBusAudioEngine(ambient: ambient, studioEQEnabled: initialStudioEQ)
         self.sleepTimerController = SleepTimerController()
         self.edgeProvider = EdgeTTSProvider()
         self.tiktokProvider = TikTokTTSProvider(keychain: keychain)
         self.geminiProvider = GeminiTTSProvider(keychain: keychain)
+        self.googleTranslateFallback = GoogleTranslateFallbackProvider()
         self.avSpeechFallback = AVSpeechFallbackProvider()
         self.localNeuralProvider = UnconfiguredLocalNeuralTTSProvider()
 
         let edge = self.edgeProvider
         let tiktok = self.tiktokProvider
         let gemini = self.geminiProvider
+        let gtx = self.googleTranslateFallback
         let localNeural = self.localNeuralProvider
         self.prefetchCoordinator = TTSPrefetchCoordinator(cache: cache) { text, voice, ttsSettings in
             try await Self.synthesizeWithFallbackChain(
@@ -104,7 +114,9 @@ public final class TTSPlaybackController: AudioEngineControlling {
                 edge: edge,
                 tiktok: tiktok,
                 gemini: gemini,
-                localNeural: localNeural
+                googleTranslate: gtx,
+                localNeural: localNeural,
+                keychain: keychain
             )
         }
 
@@ -342,6 +354,12 @@ public final class TTSPlaybackController: AudioEngineControlling {
         }
     }
 
+    public func setStudioEQEnabled(_ enabled: Bool) {
+        isStudioEQEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.studioEQDefaultsKey)
+        dualBusEngine.setStudioEQEnabled(enabled)
+    }
+
     public func setCustomServerBaseURL(_ url: URL?) {
         tiktokProvider.setCustomServerBaseURL(url)
         if let url {
@@ -464,57 +482,92 @@ public final class TTSPlaybackController: AudioEngineControlling {
                 engine: voice.engine
             )
 
-            do {
-                let cachedURL = await cache.cachedFileURL(forKey: cacheKey)
-                let synthResult: TTSAudioSynthesisResult
+            // Phase A: Resolve audio bytes (cache or synthesis chain). Only genuine synthesis
+            // failures (offline / all online engines unreachable) trigger AVSpeechFallback.
+            var resolvedResult: TTSAudioSynthesisResult?
+            var resolvedEngineLabel: String = Self.defaultEngineLabel(for: voice.engine)
+            var resolvedCachedURL: URL?
 
-                if let cachedURL, let cachedData = try? Data(contentsOf: cachedURL), !cachedData.isEmpty {
-                    let ext = cachedURL.pathExtension.lowercased()
-                    let format: TTSAudioFormat = ext == "wav" ? .wav : (ext == "m4a" ? .m4a : .mp3)
-                    let clientRate = (voice.engine != .edge)
-                    synthResult = TTSAudioSynthesisResult(
-                        audioData: cachedData,
-                        format: format,
-                        voiceId: voice.id,
-                        engine: voice.engine,
-                        appliedClientSideRate: clientRate,
-                        fallbackNotice: nil
-                    )
-                } else {
-                    isLoading = true
-                    if case .playing = playbackState {} else {
-                        playbackState = .loading
-                    }
-                    synthResult = try await Self.synthesizeWithFallbackChain(
+            let cachedHit = await cache.cachedFileURL(forKey: cacheKey)
+            if let cachedHit, let cachedData = try? Data(contentsOf: cachedHit), !cachedData.isEmpty {
+                let ext = cachedHit.pathExtension.lowercased()
+                let format: TTSAudioFormat = ext == "wav" ? .wav : (ext == "m4a" ? .m4a : .mp3)
+                let clientRate = (voice.engine != .edge)
+                resolvedResult = TTSAudioSynthesisResult(
+                    audioData: cachedData,
+                    format: format,
+                    voiceId: voice.id,
+                    engine: voice.engine,
+                    appliedClientSideRate: clientRate,
+                    fallbackNotice: nil
+                )
+                resolvedCachedURL = cachedHit
+            } else {
+                isLoading = true
+                if case .playing = playbackState {} else {
+                    playbackState = .loading
+                }
+                do {
+                    let envelope = try await Self.synthesizeEnvelopeWithFallbackChain(
                         text: spokenText,
                         voice: voice,
                         settings: settings,
                         edge: edgeProvider,
                         tiktok: tiktokProvider,
                         gemini: geminiProvider,
-                        localNeural: localNeuralProvider
+                        googleTranslate: googleTranslateFallback,
+                        localNeural: localNeuralProvider,
+                        keychain: keychain
                     )
-                    _ = try? await cache.store(
-                        data: synthResult.audioData,
-                        forKey: cacheKey,
-                        format: synthResult.format
-                    )
+                    resolvedResult = envelope.result
+                    resolvedEngineLabel = envelope.engineLabel
+                    if envelope.shouldPersistCache {
+                        _ = try? await cache.store(
+                            data: envelope.result.audioData,
+                            forKey: cacheKey,
+                            format: envelope.result.format
+                        )
+                    }
+                } catch {
+                    guard !Task.isCancelled && playbackRunGeneration == generation else { return }
+
+                    // All online engines failed -> speak cleanly via offline AVSpeechSynthesizer
+                    usingAVSpeechFallback = true
+                    isLoading = false
+                    activeEngineLabel = "Ngoại tuyến (iOS)"
+                    fallbackNotice = "Mất kết nối mạng — đang đọc ngoại tuyến (iOS)"
+                    playbackState = .playing
+                    publishNowPlayingAndLiveActivity(isPlaying: true)
+
+                    let outcome = await avSpeechFallback.speak(text: spokenText, settings: settings)
+                    guard !Task.isCancelled && playbackRunGeneration == generation else { return }
+                    if outcome == .cancelled {
+                        return
+                    }
+                    currentSentenceIndex += 1
+                    continue
                 }
+            }
 
-                guard !Task.isCancelled && playbackRunGeneration == generation else { return }
+            guard !Task.isCancelled && playbackRunGeneration == generation,
+                  let synthResult = resolvedResult else { return }
 
-                usingAVSpeechFallback = false
-                currentAppliedClientSideRate = synthResult.appliedClientSideRate
-                fallbackNotice = synthResult.fallbackNotice
-                isLoading = false
-                playbackState = .playing
-                startProgressTicker()
-                publishNowPlayingAndLiveActivity(isPlaying: true)
+            // Phase B: Play synthesized PCM buffer via DualBusAudioEngine.
+            // Playback/route errors must NEVER fall back into robotic AVSpeechSynthesizer.
+            usingAVSpeechFallback = false
+            currentAppliedClientSideRate = synthResult.appliedClientSideRate
+            activeEngineLabel = resolvedEngineLabel
+            fallbackNotice = synthResult.fallbackNotice
+            isLoading = false
+            playbackState = .playing
+            startProgressTicker()
+            publishNowPlayingAndLiveActivity(isPlaying: true)
 
+            do {
                 let outcome = try await dualBusEngine.playAudio(
                     data: synthResult.audioData,
                     format: synthResult.format,
-                    cachedURL: cachedURL,
+                    cachedURL: resolvedCachedURL,
                     rate: settings.rate,
                     pitch: settings.pitch,
                     applyClientSideRate: synthResult.appliedClientSideRate
@@ -526,19 +579,14 @@ public final class TTSPlaybackController: AudioEngineControlling {
                 }
             } catch {
                 guard !Task.isCancelled && playbackRunGeneration == generation else { return }
-
-                // All online neural engines failed -> speak cleanly via offline AVSpeechSynthesizer
-                usingAVSpeechFallback = true
                 isLoading = false
-                fallbackNotice = "Mất kết nối mạng — đang đọc ngoại tuyến (AVSpeech)"
-                playbackState = .playing
-                publishNowPlayingAndLiveActivity(isPlaying: true)
-
-                let outcome = await avSpeechFallback.speak(text: spokenText, settings: settings)
-                guard !Task.isCancelled && playbackRunGeneration == generation else { return }
-                if outcome == .cancelled {
-                    return
-                }
+                stopProgressTicker()
+                ambient.pause()
+                let message = error.localizedDescription
+                errorMessage = message
+                playbackState = .error(message)
+                publishNowPlayingAndLiveActivity(isPlaying: false)
+                return
             }
 
             currentSentenceIndex += 1
@@ -596,7 +644,21 @@ public final class TTSPlaybackController: AudioEngineControlling {
         }
     }
 
-    // MARK: - Provider Orchestration Chain (Matching route.ts)
+    // MARK: - Provider Orchestration Chain (Matching src/app/api/tts/route.ts)
+
+    internal struct SynthesisEnvelope: Sendable {
+        let result: TTSAudioSynthesisResult
+        let engineLabel: String
+        let shouldPersistCache: Bool
+    }
+
+    internal static func defaultEngineLabel(for engine: TTSVoiceEngine) -> String {
+        switch engine {
+        case .tiktok: return "TikTok Neural"
+        case .edge: return "Edge Neural"
+        case .gemini: return "Gemini Studio AI"
+        }
+    }
 
     internal static func synthesizeWithFallbackChain(
         text: String,
@@ -605,34 +667,105 @@ public final class TTSPlaybackController: AudioEngineControlling {
         edge: any TTSProvider,
         tiktok: any TTSProvider,
         gemini: any TTSProvider,
-        localNeural: LocalNeuralTTSProvider
+        googleTranslate: (any TTSProvider)? = nil,
+        localNeural: LocalNeuralTTSProvider,
+        keychain: KeychainStoring? = nil
     ) async throws -> TTSAudioSynthesisResult {
+        try await synthesizeEnvelopeWithFallbackChain(
+            text: text,
+            voice: voice,
+            settings: settings,
+            edge: edge,
+            tiktok: tiktok,
+            gemini: gemini,
+            googleTranslate: googleTranslate,
+            localNeural: localNeural,
+            keychain: keychain
+        ).result
+    }
+
+    internal static func synthesizeEnvelopeWithFallbackChain(
+        text: String,
+        voice: TTSVoiceOption,
+        settings: TTSSettings,
+        edge: any TTSProvider,
+        tiktok: any TTSProvider,
+        gemini: any TTSProvider,
+        googleTranslate: (any TTSProvider)? = nil,
+        localNeural: LocalNeuralTTSProvider,
+        keychain: KeychainStoring? = nil
+    ) async throws -> SynthesisEnvelope {
+        // Optional Azure Speech fast-path for non-Gemini voices (or Gemini fallback)
+        if voice.engine != .gemini,
+           let keychain,
+           let edgeConcrete = edge as? EdgeTTSProvider,
+           let azureResult = await edgeConcrete.synthesizeAzureFastPathIfConfigured(
+               text: text,
+               gender: voice.gender,
+               publicVoiceId: voice.id,
+               settings: settings,
+               keychain: keychain
+           ) {
+            return SynthesisEnvelope(
+                result: azureResult,
+                engineLabel: "Azure Neural",
+                shouldPersistCache: true
+            )
+        }
+
         switch voice.engine {
         case .gemini:
             do {
-                return try await gemini.synthesize(text: text, voice: voice, settings: settings)
+                let res = try await gemini.synthesize(text: text, voice: voice, settings: settings)
+                return SynthesisEnvelope(result: res, engineLabel: "Gemini Studio AI", shouldPersistCache: true)
             } catch {
                 if Task.isCancelled { throw error }
-                let fallback = try await runGenderMatchedNeuralFallback(
+                if let keychain,
+                   let edgeConcrete = edge as? EdgeTTSProvider,
+                   let azureFallback = await edgeConcrete.synthesizeAzureFastPathIfConfigured(
+                       text: text,
+                       gender: voice.gender,
+                       publicVoiceId: voice.id,
+                       settings: settings,
+                       keychain: keychain
+                   ) {
+                    let wrapped = TTSAudioSynthesisResult(
+                        audioData: azureFallback.audioData,
+                        format: azureFallback.format,
+                        voiceId: azureFallback.voiceId,
+                        engine: azureFallback.engine,
+                        appliedClientSideRate: azureFallback.appliedClientSideRate,
+                        fallbackNotice: "Giọng AI tạm gián đoạn — đang dùng giọng Azure dự phòng"
+                    )
+                    return SynthesisEnvelope(result: wrapped, engineLabel: "Azure Neural", shouldPersistCache: true)
+                }
+                if let fallback = try? await runGenderMatchedNeuralFallback(
                     text: text,
                     gender: voice.gender,
                     settings: settings,
                     edge: edge,
                     tiktok: tiktok
-                )
-                return TTSAudioSynthesisResult(
-                    audioData: fallback.audioData,
-                    format: fallback.format,
-                    voiceId: fallback.voiceId,
-                    engine: fallback.engine,
-                    appliedClientSideRate: fallback.appliedClientSideRate,
-                    fallbackNotice: "Giọng AI tạm gián đoạn — đang dùng giọng dự phòng"
-                )
+                ) {
+                    let wrapped = TTSAudioSynthesisResult(
+                        audioData: fallback.audioData,
+                        format: fallback.format,
+                        voiceId: fallback.voiceId,
+                        engine: fallback.engine,
+                        appliedClientSideRate: fallback.appliedClientSideRate,
+                        fallbackNotice: "Giọng AI tạm gián đoạn — đang dùng giọng dự phòng"
+                    )
+                    return SynthesisEnvelope(
+                        result: wrapped,
+                        engineLabel: defaultEngineLabel(for: fallback.engine),
+                        shouldPersistCache: true
+                    )
+                }
             }
 
         case .tiktok:
             do {
-                return try await tiktok.synthesize(text: text, voice: voice, settings: settings)
+                let res = try await tiktok.synthesize(text: text, voice: voice, settings: settings)
+                return SynthesisEnvelope(result: res, engineLabel: "TikTok Neural", shouldPersistCache: true)
             } catch {
                 if Task.isCancelled { throw error }
                 if let fallback = try? await runGenderMatchedNeuralFallback(
@@ -643,7 +776,7 @@ public final class TTSPlaybackController: AudioEngineControlling {
                     tiktok: tiktok,
                     excludingVoiceId: voice.id
                 ) {
-                    return TTSAudioSynthesisResult(
+                    let wrapped = TTSAudioSynthesisResult(
                         audioData: fallback.audioData,
                         format: fallback.format,
                         voiceId: fallback.voiceId,
@@ -651,24 +784,18 @@ public final class TTSPlaybackController: AudioEngineControlling {
                         appliedClientSideRate: fallback.appliedClientSideRate,
                         fallbackNotice: "Đang dùng giọng neural dự phòng"
                     )
-                }
-                if await localNeural.isModelAvailable,
-                   let wav = try? await localNeural.synthesizeToWAV(text: text, rate: settings.rate) {
-                    return TTSAudioSynthesisResult(
-                        audioData: wav,
-                        format: .wav,
-                        voiceId: voice.id,
-                        engine: .tiktok,
-                        appliedClientSideRate: false,
-                        fallbackNotice: "Đang dùng giọng ngoại tuyến cục bộ"
+                    return SynthesisEnvelope(
+                        result: wrapped,
+                        engineLabel: defaultEngineLabel(for: fallback.engine),
+                        shouldPersistCache: true
                     )
                 }
-                throw error
             }
 
         case .edge:
             do {
-                return try await edge.synthesize(text: text, voice: voice, settings: settings)
+                let res = try await edge.synthesize(text: text, voice: voice, settings: settings)
+                return SynthesisEnvelope(result: res, engineLabel: "Edge Neural", shouldPersistCache: true)
             } catch {
                 if Task.isCancelled { throw error }
                 if let fallback = try? await runGenderMatchedNeuralFallback(
@@ -679,7 +806,7 @@ public final class TTSPlaybackController: AudioEngineControlling {
                     tiktok: tiktok,
                     excludingVoiceId: voice.id
                 ) {
-                    return TTSAudioSynthesisResult(
+                    let wrapped = TTSAudioSynthesisResult(
                         audioData: fallback.audioData,
                         format: fallback.format,
                         voiceId: fallback.voiceId,
@@ -687,21 +814,38 @@ public final class TTSPlaybackController: AudioEngineControlling {
                         appliedClientSideRate: fallback.appliedClientSideRate,
                         fallbackNotice: "Đang dùng giọng neural dự phòng"
                     )
-                }
-                if await localNeural.isModelAvailable,
-                   let wav = try? await localNeural.synthesizeToWAV(text: text, rate: settings.rate) {
-                    return TTSAudioSynthesisResult(
-                        audioData: wav,
-                        format: .wav,
-                        voiceId: voice.id,
-                        engine: .edge,
-                        appliedClientSideRate: false,
-                        fallbackNotice: "Đang dùng giọng ngoại tuyến cục bộ"
+                    return SynthesisEnvelope(
+                        result: wrapped,
+                        engineLabel: defaultEngineLabel(for: fallback.engine),
+                        shouldPersistCache: true
                     )
                 }
-                throw error
             }
         }
+
+        if await localNeural.isModelAvailable,
+           let wav = try? await localNeural.synthesizeToWAV(text: text, rate: settings.rate) {
+            let localResult = TTSAudioSynthesisResult(
+                audioData: wav,
+                format: .wav,
+                voiceId: voice.id,
+                engine: voice.engine,
+                appliedClientSideRate: false,
+                fallbackNotice: "Đang dùng giọng ngoại tuyến cục bộ"
+            )
+            return SynthesisEnvelope(result: localResult, engineLabel: "Ngoại tuyến (Local)", shouldPersistCache: false)
+        }
+
+        if let googleTranslate {
+            let gtxResult = try await googleTranslate.synthesize(text: text, voice: voice, settings: settings)
+            return SynthesisEnvelope(
+                result: gtxResult,
+                engineLabel: "Google Dịch (Dự phòng)",
+                shouldPersistCache: false
+            )
+        }
+
+        throw EdgeTTSError.emptyAudio
     }
 
     private static func runGenderMatchedNeuralFallback(
@@ -730,6 +874,37 @@ public final class TTSPlaybackController: AudioEngineControlling {
                 }
             } catch {
                 lastError = error
+            }
+        }
+
+        // Additional web-parity neural backups matching buildStepsForVoice in route.ts
+        if gender == .female {
+            if let tiktokConcrete = tiktok as? TikTokTTSProvider,
+               let bv074 = try? await tiktokConcrete.synthesizeRawTikTokVoice(
+                   text: text,
+                   tiktokVoiceId: "BV074_streaming",
+                   publicVoiceId: "tiktok-huong"
+               ) {
+                return bv074
+            }
+            if let edgeConcrete = edge as? EdgeTTSProvider,
+               let ava = try? await edgeConcrete.synthesizeEdgeVoice(
+                   text: text,
+                   edgeVoiceName: "en-US-AvaMultilingualNeural",
+                   publicVoiceId: "edge-emma",
+                   settings: settings
+               ) {
+                return ava
+            }
+        } else {
+            if let edgeConcrete = edge as? EdgeTTSProvider,
+               let brian = try? await edgeConcrete.synthesizeEdgeVoice(
+                   text: text,
+                   edgeVoiceName: "en-US-BrianMultilingualNeural",
+                   publicVoiceId: "edge-emma",
+                   settings: settings
+               ) {
+                return brian
             }
         }
 

@@ -32,9 +32,9 @@ public enum ScheduledSpeechOutcome: Sendable, Equatable {
 
 /// Configures `AVAudioSession` (`.playback`, `.spokenAudio`) and manages the dual-bus
 /// `AVAudioEngine` audio graph:
-/// - Speech bus: `AVAudioPlayerNode` -> `AVAudioUnitTimePitch` -> `mainMixerNode`
-///   using a canonical 44.1 kHz stereo float32 PCM format converted via `AVAudioConverter`
-///   so 24 kHz mono MP3/WAV and 44.1 kHz M4A never cause graph format-mismatch crashes.
+/// - Speech bus: `AVAudioPlayerNode` -> `AVAudioUnitTimePitch` (overlap 24, bit-exact bypass at 1.0x)
+///   -> 3-band Studio Audiobook `AVAudioUnitEQ` -> `mainMixerNode`
+///   using canonical 44.1 kHz stereo float32 PCM with 12ms cosine micro-fades.
 /// - Ambient bus: `ProceduralAmbientEngine` -> `mainMixerNode` (with automatic ducking)
 @MainActor
 public final class DualBusAudioEngine {
@@ -42,6 +42,8 @@ public final class DualBusAudioEngine {
     public nonisolated static let normalAmbientFactor: Double = 1.0
     public nonisolated static let canonicalSampleRate: Double = 44_100
     public nonisolated static let canonicalChannelCount: AVAudioChannelCount = 2
+    public nonisolated static let microFadeDurationSeconds: Double = 0.012
+    public nonisolated static let preferredTimePitchOverlap: Float = 24.0
 
     public nonisolated static func makeCanonicalSpeechFormat() -> AVAudioFormat {
         AVAudioFormat(standardFormatWithSampleRate: canonicalSampleRate, channels: canonicalChannelCount)!
@@ -51,6 +53,8 @@ public final class DualBusAudioEngine {
     public var onInterruptionEnded: ((_ shouldResume: Bool) -> Void)?
     public var onRouteChangedPause: (() -> Void)?
     public var onEngineConfigurationChanged: (() -> Void)?
+
+    public let studioEQUnit = AVAudioUnitEQ(numberOfBands: 3)
 
     private let engine = AVAudioEngine()
     private let speechPlayerNode = AVAudioPlayerNode()
@@ -68,8 +72,13 @@ public final class DualBusAudioEngine {
     private var playbackGeneration: UInt64 = 0
     private var activeContinuation: CheckedContinuation<ScheduledSpeechOutcome, Error>?
 
-    public init(ambient: AmbientAudioControlling? = nil) {
+    public var timePitchOverlap: Float { timePitchUnit.overlap }
+    public var isTimePitchBypassed: Bool { timePitchUnit.bypass }
+    public var isStudioEQBypassed: Bool { studioEQUnit.bypass }
+
+    public init(ambient: AmbientAudioControlling? = nil, studioEQEnabled: Bool = true) {
         self.ambientEngine = ambient as? ProceduralAmbientEngine
+        configureTimePitchAndStudioEQ(studioEQEnabled: studioEQEnabled)
         setupNotifications()
     }
 
@@ -77,7 +86,11 @@ public final class DualBusAudioEngine {
         cleanupBag.dispose()
     }
 
-    // MARK: - Session & Graph Setup
+    // MARK: - Studio EQ & Session Setup
+
+    public func setStudioEQEnabled(_ enabled: Bool) {
+        studioEQUnit.bypass = !enabled
+    }
 
     public func configureAudioSession() throws {
         let session = AVAudioSession.sharedInstance()
@@ -111,7 +124,8 @@ public final class DualBusAudioEngine {
     // MARK: - Playback Controls
 
     /// Decodes MP3/WAV/M4A audio `Data` (or an existing cached file URL), converts it to the
-    /// canonical speech `AVAudioPCMBuffer`, schedules it on `speechPlayerNode`, and awaits completion.
+    /// canonical speech `AVAudioPCMBuffer` with 12ms cosine micro-fades, schedules it on
+    /// `speechPlayerNode`, and awaits completion.
     public func playAudio(
         data: Data,
         format: TTSAudioFormat,
@@ -237,12 +251,15 @@ public final class DualBusAudioEngine {
         if applyClientSideRate {
             let safeRate = rate.isFinite ? Float(min(2.5, max(0.75, rate))) : 1.0
             let safePitchHz = pitch.isFinite ? Float(min(20.0, max(-20.0, pitch))) : 0.0
+            let isUnity = abs(safeRate - 1.0) < 0.005 && abs(safePitchHz) < 0.5
             timePitchUnit.rate = safeRate
             // Map -20...+20 Hz offset into subtle -500...+500 cents
             timePitchUnit.pitch = safePitchHz * 25.0
+            timePitchUnit.bypass = isUnity
         } else {
             timePitchUnit.rate = 1.0
             timePitchUnit.pitch = 0.0
+            timePitchUnit.bypass = true
         }
     }
 
@@ -273,10 +290,10 @@ public final class DualBusAudioEngine {
         return (elapsed, total)
     }
 
-    // MARK: - Canonical PCM Conversion
+    // MARK: - Canonical PCM Conversion & Cosine Micro-Fade
 
-    /// Decodes an audio file (MP3, WAV, M4A) and resamples/upmixes it into `targetFormat`
-    /// using `AVAudioConverter`, eliminating real-device format-mismatch graph crashes.
+    /// Decodes an audio file (MP3, WAV, M4A), resamples/upmixes it into `targetFormat`
+    /// using `AVAudioConverter`, and applies a 12ms cosine micro-fade on both ends.
     public nonisolated static func convertAudioFileToCanonicalBuffer(
         at url: URL,
         targetFormat: AVAudioFormat = makeCanonicalSpeechFormat()
@@ -294,7 +311,7 @@ public final class DualBusAudioEngine {
             throw DualBusAudioError.invalidAudioData
         }
 
-        // Fast-path if already matching sample rate, channels, and float32 non-interleaved format
+        let outputBuffer: AVAudioPCMBuffer
         if sourceFormat.sampleRate == targetFormat.sampleRate,
            sourceFormat.channelCount == targetFormat.channelCount,
            sourceFormat.commonFormat == targetFormat.commonFormat,
@@ -305,12 +322,57 @@ public final class DualBusAudioEngine {
             }
             do {
                 try audioFile.read(into: directBuffer)
-                return directBuffer
             } catch {
                 throw DualBusAudioError.audioFileLoadFailed(error.localizedDescription)
             }
+            outputBuffer = directBuffer
+        } else {
+            outputBuffer = try convertViaAudioConverter(
+                audioFile: audioFile,
+                sourceFormat: sourceFormat,
+                sourceLength: sourceLength,
+                targetFormat: targetFormat
+            )
         }
 
+        applyCosineMicroFade(to: outputBuffer, fadeDurationSeconds: microFadeDurationSeconds)
+        return outputBuffer
+    }
+
+    /// Applies a smooth cosine micro-fade-in at the head and micro-fade-out at the tail
+    /// of `buffer` to eliminate clicks/pops across chunk transitions.
+    public nonisolated static func applyCosineMicroFade(
+        to buffer: AVAudioPCMBuffer,
+        fadeDurationSeconds: Double = microFadeDurationSeconds
+    ) {
+        let frameCount = Int(buffer.frameLength)
+        guard frameCount >= 4,
+              let channels = buffer.floatChannelData else {
+            return
+        }
+
+        let sampleRate = max(1.0, buffer.format.sampleRate)
+        let requestedFade = Int(floor(sampleRate * fadeDurationSeconds))
+        let fadeFrames = min(requestedFade, frameCount / 4)
+        guard fadeFrames > 0 else { return }
+
+        let channelCount = Int(buffer.format.channelCount)
+        for i in 0..<fadeFrames {
+            let gain = 0.5 * (1.0 - cos(Float.pi * Float(i) / Float(fadeFrames)))
+            let tailIdx = frameCount - 1 - i
+            for ch in 0..<channelCount {
+                channels[ch][i] *= gain
+                channels[ch][tailIdx] *= gain
+            }
+        }
+    }
+
+    private nonisolated static func convertViaAudioConverter(
+        audioFile: AVAudioFile,
+        sourceFormat: AVAudioFormat,
+        sourceLength: AVAudioFramePosition,
+        targetFormat: AVAudioFormat
+    ) throws -> AVAudioPCMBuffer {
         guard let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else {
             throw DualBusAudioError.audioConversionFailed(
                 "Không hỗ trợ chuyển đổi từ \(sourceFormat.sampleRate)Hz (\(sourceFormat.channelCount)ch)."
@@ -324,13 +386,8 @@ public final class DualBusAudioEngine {
         }
 
         let chunkSize: AVAudioFrameCount = 8192
-        guard let readBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: chunkSize) else {
-            throw DualBusAudioError.audioConversionFailed("Không thể cấp phát bộ đệm đọc.")
-        }
-
-        // Read all source frames into an intermediate buffer when modest, or stream chunk-by-chunk
-        let tempOutCapacity: AVAudioFrameCount = 8192
-        guard let tempOutBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: tempOutCapacity) else {
+        guard let readBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: chunkSize),
+              let tempOutBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: chunkSize) else {
             throw DualBusAudioError.audioConversionFailed("Không thể cấp phát bộ đệm chuyển đổi.")
         }
 
@@ -418,15 +475,45 @@ public final class DualBusAudioEngine {
         destination.frameLength = currentOffset
     }
 
-    // MARK: - Private Graph & Notification Helpers
+    // MARK: - Private Graph, EQ & Notification Helpers
+
+    private func configureTimePitchAndStudioEQ(studioEQEnabled: Bool) {
+        timePitchUnit.overlap = Self.preferredTimePitchOverlap
+        timePitchUnit.bypass = true
+
+        // 3-band Studio Audiobook EQ:
+        // Band 0: High-pass 85 Hz (cleans low-end rumble)
+        // Band 1: Parametric 2800 Hz +1.8 dB, bandwidth 1.2 octaves (warm Vietnamese vocal clarity)
+        // Band 2: High-shelf 7500 Hz -1.5 dB (softens MP3 sibilance)
+        let bands = studioEQUnit.bands
+        if bands.count >= 3 {
+            bands[0].filterType = .highPass
+            bands[0].frequency = 85.0
+            bands[0].bypass = false
+
+            bands[1].filterType = .parametric
+            bands[1].frequency = 2800.0
+            bands[1].bandwidth = 1.2
+            bands[1].gain = 1.8
+            bands[1].bypass = false
+
+            bands[2].filterType = .highShelf
+            bands[2].frequency = 7500.0
+            bands[2].gain = -1.5
+            bands[2].bypass = false
+        }
+        studioEQUnit.bypass = !studioEQEnabled
+    }
 
     private func wireGraphIfNeeded() {
         guard !isGraphWired else { return }
 
         engine.attach(speechPlayerNode)
         engine.attach(timePitchUnit)
+        engine.attach(studioEQUnit)
         engine.connect(speechPlayerNode, to: timePitchUnit, format: canonicalFormat)
-        engine.connect(timePitchUnit, to: engine.mainMixerNode, format: canonicalFormat)
+        engine.connect(timePitchUnit, to: studioEQUnit, format: canonicalFormat)
+        engine.connect(studioEQUnit, to: engine.mainMixerNode, format: canonicalFormat)
 
         ambientEngine?.attach(to: engine, destination: engine.mainMixerNode)
         isGraphWired = true
@@ -536,8 +623,6 @@ public final class DualBusAudioEngine {
     }
 
     private func handleEngineConfigurationChange() {
-        // AVAudioEngine stops automatically on hardware route reconfiguration (e.g. AirPods connect/disconnect).
-        // Preserve graph connections; restart cleanly if speech was active, or notify controller.
         if speechPlayerNode.isPlaying {
             do {
                 try ensureEngineRunning()

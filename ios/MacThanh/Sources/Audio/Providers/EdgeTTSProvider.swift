@@ -27,9 +27,9 @@ public enum EdgeTTSError: LocalizedError, Sendable {
     }
 }
 
-/// Direct Microsoft Edge Neural TTS WebSocket provider using `URLSessionWebSocketTask`.
-/// Uses `VietnameseTextNormalizer.buildEdgeSsml` (no `<lang>` tag) and collects binary MP3
-/// frames following `Path:audio\r\n` until `Path:turn.end`.
+/// Direct Microsoft Edge Neural TTS WebSocket provider using `URLSessionWebSocketTask`
+/// with 2-way hedged racing per chunk (matching `synthesizeEdgeChunkHedged` in `route.ts`),
+/// plus optional Azure Speech F0 fast-path when `azureSpeechKey` is configured in Keychain.
 public final class EdgeTTSProvider: TTSProvider, @unchecked Sendable {
     public let providerId: TTSProviderId = .edgeTTS
 
@@ -59,6 +59,22 @@ public final class EdgeTTSProvider: TTSProvider, @unchecked Sendable {
         voice: TTSVoiceOption,
         settings: TTSSettings
     ) async throws -> TTSAudioSynthesisResult {
+        let edgeVoice = voice.edgeVoice ?? (voice.gender == .male ? "en-US-BrianMultilingualNeural" : "en-US-EmmaMultilingualNeural")
+        return try await synthesizeEdgeVoice(
+            text: text,
+            edgeVoiceName: edgeVoice,
+            publicVoiceId: voice.id,
+            settings: settings
+        )
+    }
+
+    /// Synthesizes text with a specific Microsoft Edge Neural voice short name (e.g. `en-US-AvaMultilingualNeural`).
+    public func synthesizeEdgeVoice(
+        text: String,
+        edgeVoiceName: String,
+        publicVoiceId: String,
+        settings: TTSSettings
+    ) async throws -> TTSAudioSynthesisResult {
         let normalized = VietnameseTextNormalizer.normalizeVietnameseForTTS(text)
         let effectiveText = normalized.isEmpty ? text.trimmingCharacters(in: .whitespacesAndNewlines) : normalized
         let chunks = VietnameseTextNormalizer.splitShortChunks(effectiveText, maxChars: Self.maxChunkChars)
@@ -66,20 +82,44 @@ public final class EdgeTTSProvider: TTSProvider, @unchecked Sendable {
             throw EdgeTTSError.emptyText
         }
 
-        let edgeVoice = voice.edgeVoice ?? (voice.gender == .male ? "en-US-BrianMultilingualNeural" : "en-US-EmmaMultilingualNeural")
         let rateProsody = VietnameseTextNormalizer.formatRateProsody(settings.rate)
         let pitchProsody = VietnameseTextNormalizer.formatPitchProsody(settings.pitch)
 
-        var combined = Data()
-        for chunk in chunks {
-            try Task.checkCancellation()
-            let mp3 = try await synthesizeChunkWithRetry(
-                chunk: chunk,
-                edgeVoice: edgeVoice,
+        let chunkBuffers: [Data]
+        if chunks.count == 1 {
+            let single = try await synthesizeChunkHedged(
+                chunk: chunks[0],
+                edgeVoice: edgeVoiceName,
                 rateProsody: rateProsody,
                 pitchProsody: pitchProsody
             )
-            combined.append(mp3)
+            chunkBuffers = [single]
+        } else {
+            chunkBuffers = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                for (index, chunk) in chunks.enumerated() {
+                    group.addTask { [self] in
+                        try Task.checkCancellation()
+                        let mp3 = try await self.synthesizeChunkHedged(
+                            chunk: chunk,
+                            edgeVoice: edgeVoiceName,
+                            rateProsody: rateProsody,
+                            pitchProsody: pitchProsody
+                        )
+                        return (index, mp3)
+                    }
+                }
+
+                var ordered = Array<Data?>(repeating: nil, count: chunks.count)
+                for try await (index, data) in group {
+                    ordered[index] = data
+                }
+                return ordered.compactMap { $0 }
+            }
+        }
+
+        var combined = Data()
+        for buf in chunkBuffers {
+            combined.append(buf)
         }
 
         guard !combined.isEmpty else {
@@ -89,50 +129,125 @@ public final class EdgeTTSProvider: TTSProvider, @unchecked Sendable {
         return TTSAudioSynthesisResult(
             audioData: combined,
             format: .mp3,
-            voiceId: voice.id,
+            voiceId: publicVoiceId,
             engine: .edge,
             appliedClientSideRate: false,
             fallbackNotice: nil
         )
     }
 
-    // MARK: - WebSocket Synthesis
+    // MARK: - Optional Azure Speech Fast-Path
 
-    private func synthesizeChunkWithRetry(
+    /// Attempts Azure Cognitive Services Neural TTS (`vi-VN-HoaiMyNeural` / `vi-VN-NamMinhNeural`)
+    /// if the user has stored an `azureSpeechKey` in Keychain. Returns `nil` if unconfigured.
+    public func synthesizeAzureFastPathIfConfigured(
+        text: String,
+        gender: TTSVoiceGender,
+        publicVoiceId: String,
+        settings: TTSSettings,
+        keychain: KeychainStoring
+    ) async -> TTSAudioSynthesisResult? {
+        let key = resolveSecret(in: keychain, keys: ["azureSpeechKey", "macthanh.azureSpeechKey", "azure_speech_key"])
+        guard !key.isEmpty else { return nil }
+
+        let rawRegion = resolveSecret(in: keychain, keys: ["azureSpeechRegion", "macthanh.azureSpeechRegion", "azure_speech_region"])
+        let safeRegion = Self.sanitizeAzureRegion(rawRegion)
+        let azureVoice = gender == .male ? "vi-VN-NamMinhNeural" : "vi-VN-HoaiMyNeural"
+
+        let normalized = VietnameseTextNormalizer.normalizeVietnameseForTTS(text)
+        let effectiveText = normalized.isEmpty ? text.trimmingCharacters(in: .whitespacesAndNewlines) : normalized
+        guard !effectiveText.isEmpty else { return nil }
+
+        let ssml = VietnameseTextNormalizer.buildEdgeSsml(
+            text: effectiveText,
+            voice: azureVoice,
+            rateProsody: VietnameseTextNormalizer.formatRateProsody(settings.rate),
+            pitchProsody: VietnameseTextNormalizer.formatPitchProsody(settings.pitch)
+        )
+
+        guard let encodedRegion = safeRegion.addingPercentEncoding(withAllowedCharacters: .urlHostAllowed),
+              let url = URL(string: "https://\(encodedRegion).tts.speech.microsoft.com/cognitiveservices/v1") else {
+            return nil
+        }
+
+        var request = URLRequest(url: url, timeoutInterval: 6.0)
+        request.httpMethod = "POST"
+        request.setValue(key, forHTTPHeaderField: "Ocp-Apim-Subscription-Key")
+        request.setValue("application/ssml+xml", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.outputFormat, forHTTPHeaderField: "X-Microsoft-OutputFormat")
+        request.setValue("mac-thanh-ios", forHTTPHeaderField: "User-Agent")
+        request.httpBody = Data(ssml.utf8)
+
+        do {
+            let (data, response) = try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
+                group.addTask { [urlSession] in
+                    try await urlSession.data(for: request)
+                }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: 6_000_000_000)
+                    throw EdgeTTSError.synthesisTimeout
+                }
+                let first = try await group.next()!
+                group.cancelAll()
+                return first
+            }
+
+            guard let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  !data.isEmpty else {
+                return nil
+            }
+
+            return TTSAudioSynthesisResult(
+                audioData: data,
+                format: .mp3,
+                voiceId: publicVoiceId,
+                engine: .edge,
+                appliedClientSideRate: false,
+                fallbackNotice: nil
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - 2-Way Hedged WebSocket Synthesis
+
+    private func synthesizeChunkHedged(
         chunk: String,
         edgeVoice: String,
         rateProsody: String,
         pitchProsody: String
     ) async throws -> Data {
-        do {
-            return try await synthesizeChunk(
-                chunk: chunk,
-                edgeVoice: edgeVoice,
-                rateProsody: rateProsody,
-                pitchProsody: pitchProsody
-            )
-        } catch {
-            if Task.isCancelled || shouldSkipRetry(for: error) { throw error }
-            return try await synthesizeChunk(
-                chunk: chunk,
-                edgeVoice: edgeVoice,
-                rateProsody: rateProsody,
-                pitchProsody: pitchProsody
-            )
-        }
-    }
+        try await withThrowingTaskGroup(of: Data.self) { group in
+            for _ in 0..<2 {
+                group.addTask { [self] in
+                    try await self.synthesizeChunk(
+                        chunk: chunk,
+                        edgeVoice: edgeVoice,
+                        rateProsody: rateProsody,
+                        pitchProsody: pitchProsody
+                    )
+                }
+            }
 
-    private func shouldSkipRetry(for error: Error) -> Bool {
-        if case EdgeTTSError.synthesisTimeout = error { return true }
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain {
-            return nsError.code == NSURLErrorNotConnectedToInternet
-                || nsError.code == NSURLErrorNetworkConnectionLost
-                || nsError.code == NSURLErrorTimedOut
-                || nsError.code == NSURLErrorCannotFindHost
-                || nsError.code == NSURLErrorCannotConnectToHost
+            var lastError: Error = EdgeTTSError.emptyAudio
+            while !group.isEmpty {
+                do {
+                    if let winner = try await group.next() {
+                        group.cancelAll()
+                        return winner
+                    }
+                } catch {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        throw error
+                    }
+                    lastError = error
+                }
+            }
+            throw lastError
         }
-        return false
     }
 
     private func synthesizeChunk(
@@ -260,6 +375,28 @@ public final class EdgeTTSProvider: TTSProvider, @unchecked Sendable {
         let digest = Array(SHA256.hash(data: message))
         let checksum = cs64(message: message, digest: digest)
         return "\(toUpperHex(checksum))-\(toUpperHex(digest))"
+    }
+
+    private static func sanitizeAzureRegion(_ raw: String) -> String {
+        let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-")
+        guard (2...32).contains(lowered.count),
+              lowered.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
+            return "southeastasia"
+        }
+        return lowered
+    }
+
+    private func resolveSecret(in keychain: KeychainStoring, keys: [String]) -> String {
+        for key in keys {
+            if let value = try? keychain.loadSecret(forKey: key) {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    return trimmed
+                }
+            }
+        }
+        return ""
     }
 
     private static func cs64(message: [UInt8], digest: [UInt8]) -> [UInt8] {

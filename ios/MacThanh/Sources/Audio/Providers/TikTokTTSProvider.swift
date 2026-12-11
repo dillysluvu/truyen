@@ -24,11 +24,14 @@ public enum TikTokTTSError: LocalizedError, Sendable {
 }
 
 /// Native Vietnamese TikTok Neural TTS provider supporting `tiktok-huong`, `tiktok-bv560`,
-/// and `tiktok-bv075` (with optional custom personal MacThanh server base URL override).
+/// and `tiktok-bv075` (plus optional custom personal MacThanh server base URL override).
+/// Uses `ottsy.weilbyte.dev` as primary upstream (avoiding `workers.dev` 307 redirects)
+/// with `tiktok-tts.weilnet.workers.dev` as mirror fallback and parallel chunk fetching.
 public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
     public let providerId: TTSProviderId = .edgeTTS
 
-    public static let defaultUpstreamEndpoint = URL(string: "https://tiktok-tts.weilnet.workers.dev/api/generation")!
+    public static let defaultUpstreamEndpoint = URL(string: "https://ottsy.weilbyte.dev/api/generation")!
+    public static let mirrorFallbackEndpoint = URL(string: "https://tiktok-tts.weilnet.workers.dev/api/generation")!
     public static let maxUtf8BytesPerChunk = 270
     public static let customServerDefaultsKey = "macthanh.tts.customServerBaseURL"
 
@@ -84,19 +87,77 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
         }
 
         let tiktokVoiceId = voice.tiktokVoice ?? (voice.gender == .male ? "BV560_streaming" : "vi_female_huong")
+        return try await synthesizeDirect(
+            text: effectiveText,
+            tiktokVoiceId: tiktokVoiceId,
+            publicVoiceId: voice.id
+        )
+    }
+
+    /// Directly synthesizes using an explicit upstream TikTok voice ID (e.g., `BV074_streaming`).
+    public func synthesizeRawTikTokVoice(
+        text: String,
+        tiktokVoiceId: String,
+        publicVoiceId: String
+    ) async throws -> TTSAudioSynthesisResult {
+        let normalized = VietnameseTextNormalizer.normalizeVietnameseForTTS(text)
+        let effectiveText = normalized.isEmpty ? text.trimmingCharacters(in: .whitespacesAndNewlines) : normalized
+        guard !effectiveText.isEmpty else {
+            throw TikTokTTSError.emptyText
+        }
+        return try await synthesizeDirect(
+            text: effectiveText,
+            tiktokVoiceId: tiktokVoiceId,
+            publicVoiceId: publicVoiceId
+        )
+    }
+
+    // MARK: - Parallel Direct Chunk Synthesis
+
+    private func synthesizeDirect(
+        text: String,
+        tiktokVoiceId: String,
+        publicVoiceId: String
+    ) async throws -> TTSAudioSynthesisResult {
         let chunks = VietnameseTextNormalizer.splitChunksByUtf8Bytes(
-            effectiveText,
+            text,
             maxBytes: Self.maxUtf8BytesPerChunk
         )
         guard !chunks.isEmpty else {
             throw TikTokTTSError.emptyText
         }
 
+        let chunkBuffers: [Data]
+        if chunks.count == 1 {
+            let single = try await synthesizeChunkWithFallbackMirror(
+                chunk: chunks[0],
+                tiktokVoice: tiktokVoiceId
+            )
+            chunkBuffers = [single]
+        } else {
+            chunkBuffers = try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                for (index, chunk) in chunks.enumerated() {
+                    group.addTask { [self] in
+                        try Task.checkCancellation()
+                        let audio = try await self.synthesizeChunkWithFallbackMirror(
+                            chunk: chunk,
+                            tiktokVoice: tiktokVoiceId
+                        )
+                        return (index, audio)
+                    }
+                }
+
+                var ordered = Array<Data?>(repeating: nil, count: chunks.count)
+                for try await (index, data) in group {
+                    ordered[index] = data
+                }
+                return ordered.compactMap { $0 }
+            }
+        }
+
         var combined = Data()
-        for chunk in chunks {
-            try Task.checkCancellation()
-            let mp3 = try await synthesizeChunkWithRetry(chunk: chunk, tiktokVoice: tiktokVoiceId)
-            combined.append(mp3)
+        for piece in chunkBuffers {
+            combined.append(piece)
         }
 
         guard !combined.isEmpty else {
@@ -106,7 +167,7 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
         return TTSAudioSynthesisResult(
             audioData: combined,
             format: .mp3,
-            voiceId: voice.id,
+            voiceId: publicVoiceId,
             engine: .tiktok,
             appliedClientSideRate: true,
             fallbackNotice: nil
@@ -200,19 +261,41 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
         )
     }
 
-    // MARK: - Direct TikTok Chunk Synthesis
+    // MARK: - Primary + Mirror Endpoint Chunk Synthesis
 
-    private func synthesizeChunkWithRetry(chunk: String, tiktokVoice: String) async throws -> Data {
+    private func synthesizeChunkWithFallbackMirror(chunk: String, tiktokVoice: String) async throws -> Data {
         do {
-            return try await synthesizeChunkOnce(chunk: chunk, tiktokVoice: tiktokVoice)
+            return try await synthesizeChunkOnce(
+                chunk: chunk,
+                tiktokVoice: tiktokVoice,
+                endpoint: Self.defaultUpstreamEndpoint
+            )
         } catch {
-            if Task.isCancelled || shouldSkipRetry(for: error) { throw error }
-            return try await synthesizeChunkOnce(chunk: chunk, tiktokVoice: tiktokVoice)
+            if Task.isCancelled || isNoInternetError(error) { throw error }
+            // Retry against mirror endpoint if primary fails/redirects/blips
+            do {
+                return try await synthesizeChunkOnce(
+                    chunk: chunk,
+                    tiktokVoice: tiktokVoice,
+                    endpoint: Self.mirrorFallbackEndpoint
+                )
+            } catch {
+                if Task.isCancelled || isNoInternetError(error) { throw error }
+                return try await synthesizeChunkOnce(
+                    chunk: chunk,
+                    tiktokVoice: tiktokVoice,
+                    endpoint: Self.defaultUpstreamEndpoint
+                )
+            }
         }
     }
 
-    private func synthesizeChunkOnce(chunk: String, tiktokVoice: String) async throws -> Data {
-        var request = URLRequest(url: Self.defaultUpstreamEndpoint, timeoutInterval: 10.0)
+    private func synthesizeChunkOnce(
+        chunk: String,
+        tiktokVoice: String,
+        endpoint: URL
+    ) async throws -> Data {
+        var request = URLRequest(url: endpoint, timeoutInterval: 10.0)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
@@ -256,17 +339,12 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
         }
     }
 
-    private func shouldSkipRetry(for error: Error) -> Bool {
-        if case TikTokTTSError.timeout = error { return true }
+    private func isNoInternetError(_ error: Error) -> Bool {
         let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain {
-            return nsError.code == NSURLErrorNotConnectedToInternet
-                || nsError.code == NSURLErrorNetworkConnectionLost
-                || nsError.code == NSURLErrorTimedOut
-                || nsError.code == NSURLErrorCannotFindHost
-                || nsError.code == NSURLErrorCannotConnectToHost
-        }
-        return false
+        guard nsError.domain == NSURLErrorDomain else { return false }
+        return nsError.code == NSURLErrorNotConnectedToInternet
+            || nsError.code == NSURLErrorNetworkConnectionLost
+            || nsError.code == NSURLErrorCannotFindHost
     }
 }
 

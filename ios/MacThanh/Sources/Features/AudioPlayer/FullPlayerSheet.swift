@@ -243,7 +243,29 @@ public struct FullPlayerSheet: View {
     }
 
     private var voiceSelectionSection: some View {
-        sectionCard(title: "Giọng đọc AI tiếng Việt (6 giọng tuyển chọn)") {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("Giọng đọc AI tiếng Việt (6 giọng)")
+                    .font(FontRegistrar.font(for: .beVietnamPro, size: 13, weight: .semibold))
+                    .foregroundStyle(palette.muted)
+
+                Spacer()
+
+                if !ttsController.activeEngineLabel.isEmpty {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(palette.accent)
+                            .frame(width: 6, height: 6)
+                        Text(ttsController.activeEngineLabel)
+                            .font(FontRegistrar.font(for: .beVietnamPro, size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(palette.accentSoft, in: Capsule())
+                }
+            }
+
             VStack(spacing: 8) {
                 ForEach(VietnameseNeuralVoices.all) { voice in
                     let isSelected = ttsSettings.voiceId == voice.id
@@ -297,10 +319,16 @@ public struct FullPlayerSheet: View {
                 }
             }
         }
+        .padding(14)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(palette.border, lineWidth: 1)
+        )
     }
 
     private var rateAndPitchSection: some View {
-        sectionCard(title: "Tốc độ & Cao độ") {
+        sectionCard(title: "Tốc độ, Cao độ & Phòng thu (EQ)") {
             VStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -345,6 +373,26 @@ public struct FullPlayerSheet: View {
                     )
                     .tint(palette.accent)
                 }
+
+                Divider().overlay(palette.border)
+
+                Toggle(isOn: Binding(
+                    get: { ttsController.isStudioEQEnabled },
+                    set: { enabled in
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        ttsController.setStudioEQEnabled(enabled)
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Âm thanh Phòng thu (EQ)")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(palette.text)
+                        Text("Lọc trầm 85Hz, tăng độ ấm giọng Việt và giảm chói âm sibilance")
+                            .font(.caption2)
+                            .foregroundStyle(palette.muted)
+                    }
+                }
+                .tint(palette.accent)
             }
         }
     }
