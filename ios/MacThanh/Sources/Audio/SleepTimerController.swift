@@ -6,8 +6,8 @@ import Observation
 @Observable
 @MainActor
 public final class SleepTimerController {
-    public static let presetMinutes: [Int] = [15, 30, 45, 60]
-    public static let fadeWindowSeconds: Int = 10
+    public nonisolated static let presetMinutes: [Int] = [15, 30, 45, 60]
+    public nonisolated static let fadeWindowSeconds: Int = 10
 
     public private(set) var state: SleepTimerState = .initial
 
@@ -78,7 +78,7 @@ public final class SleepTimerController {
 
     // MARK: - Pure State Machine (Matching src/lib/tts/sleepTimer.ts)
 
-    public static func startDurationTimer(
+    public nonisolated static func startDurationTimer(
         minutes: Int,
         nowMs: Int64 = EpochMillis.now()
     ) -> SleepTimerState {
@@ -94,7 +94,7 @@ public final class SleepTimerController {
         )
     }
 
-    public static func startEndOfChapterTimer() -> SleepTimerState {
+    public nonisolated static func startEndOfChapterTimer() -> SleepTimerState {
         SleepTimerState(
             mode: .endOfChapter,
             totalSeconds: 0,
@@ -105,7 +105,7 @@ public final class SleepTimerController {
         )
     }
 
-    public static func tick(
+    public nonisolated static func tick(
         state: SleepTimerState,
         nowMs: Int64 = EpochMillis.now()
     ) -> (state: SleepTimerState, shouldStop: Bool) {
@@ -135,7 +135,7 @@ public final class SleepTimerController {
         return (next, false)
     }
 
-    public static func shouldStopOnChapterEnd(_ state: SleepTimerState) -> Bool {
+    public nonisolated static func shouldStopOnChapterEnd(_ state: SleepTimerState) -> Bool {
         state.mode == .endOfChapter
     }
 
