@@ -73,7 +73,8 @@ public final class AVSpeechFallbackProvider: NSObject, AVSpeechSynthesizerDelega
         let myGeneration = speakGeneration
 
         let utterance = AVSpeechUtterance(string: trimmed)
-        utterance.voice = selectVietnameseVoice()
+        let preferredGender = VietnameseNeuralVoices.voice(for: settings.voiceId).gender
+        utterance.voice = Self.selectBestVietnameseVoice(for: preferredGender)
         utterance.rate = mapSpeechRate(settings.rate)
         utterance.pitchMultiplier = mapPitchMultiplier(settings.pitch)
 
@@ -138,17 +139,48 @@ public final class AVSpeechFallbackProvider: NSObject, AVSpeechSynthesizerDelega
         continuation.resume(returning: outcome)
     }
 
-    private func selectVietnameseVoice() -> AVSpeechSynthesisVoice? {
-        let voices = AVSpeechSynthesisVoice.speechVoices()
-        if let enhanced = voices.first(where: {
-            $0.language.lowercased().hasPrefix("vi") && $0.quality == .enhanced
-        }) {
-            return enhanced
+    /// Selects the highest-quality Apple Vietnamese voice (`.premium` > `.enhanced` > `.default`),
+    /// preferring a voice whose gender matches `preferredGender` within the highest available tier.
+    public nonisolated static func selectBestVietnameseVoice(
+        for preferredGender: TTSVoiceGender,
+        from voices: [AVSpeechSynthesisVoice] = AVSpeechSynthesisVoice.speechVoices()
+    ) -> AVSpeechSynthesisVoice? {
+        let viVoices = voices.filter { $0.language.lowercased().hasPrefix("vi") }
+        guard !viVoices.isEmpty else {
+            return AVSpeechSynthesisVoice(language: "vi-VN")
         }
-        if let standard = voices.first(where: { $0.language.lowercased().hasPrefix("vi") }) {
-            return standard
+
+        let sorted = viVoices.sorted { lhs, rhs in
+            let lhsQuality = OfflineVoicePackManager.qualityRank(lhs.quality)
+            let rhsQuality = OfflineVoicePackManager.qualityRank(rhs.quality)
+            if lhsQuality != rhsQuality {
+                return lhsQuality > rhsQuality
+            }
+            let lhsGenderMatch = matchesPreferredGender(lhs, preferred: preferredGender) ? 1 : 0
+            let rhsGenderMatch = matchesPreferredGender(rhs, preferred: preferredGender) ? 1 : 0
+            if lhsGenderMatch != rhsGenderMatch {
+                return lhsGenderMatch > rhsGenderMatch
+            }
+            return lhs.name < rhs.name
         }
-        return AVSpeechSynthesisVoice(language: "vi-VN")
+
+        return sorted.first
+    }
+
+    private nonisolated static func matchesPreferredGender(
+        _ voice: AVSpeechSynthesisVoice,
+        preferred: TTSVoiceGender
+    ) -> Bool {
+        switch preferred {
+        case .male:
+            if voice.gender == .male { return true }
+            let lowered = voice.name.lowercased()
+            return lowered.contains("lân") || lowered.contains("lan (male)") || lowered.contains("an")
+        case .female:
+            if voice.gender == .female { return true }
+            let lowered = voice.name.lowercased()
+            return lowered.contains("linh") || lowered.contains("my") || lowered.contains("hương")
+        }
     }
 
     private func mapSpeechRate(_ rate: Double) -> Float {

@@ -15,10 +15,10 @@ public struct LibraryView: View {
 
     @State private var searchText: String = ""
     @State private var selectedFilter: LibraryFilter = .all
-    @State private var showQuickFilePicker: Bool = false
     @State private var showAddSheet: Bool = false
     @State private var showSyncSheet: Bool = false
     @State private var showBackupSheet: Bool = false
+    @State private var checkingUpdatesNovelId: String?
     @State private var exportedNovelShareURL: URL?
     @State private var novelPendingDeletion: NovelDTO?
     @State private var importError: String?
@@ -133,7 +133,18 @@ public struct LibraryView: View {
                     }
 
                     Button {
-                        showQuickFilePicker = true
+                        DocumentPickerPresenter.present(
+                            contentTypes: MacThanhDocumentTypes.novelImportTypes,
+                            onPick: { localURL in
+                                Task {
+                                    defer { try? FileManager.default.removeItem(at: localURL) }
+                                    await environment.handleIncomingURL(localURL)
+                                }
+                            },
+                            onError: { error in
+                                importError = error.localizedDescription
+                            }
+                        )
                     } label: {
                         Label("Nhập nhanh từ Tệp (.epub, .txt)", systemImage: "folder.badge.plus")
                     }
@@ -162,18 +173,6 @@ public struct LibraryView: View {
         .refreshable {
             await environment.drainPendingShareImports()
             await environment.refreshLibrary()
-        }
-        .sheet(isPresented: $showQuickFilePicker) {
-            DocumentFilePicker(
-                contentTypes: MacThanhDocumentTypes.novelImportTypes,
-                onPick: { url in
-                    showQuickFilePicker = false
-                    Task { await environment.handleIncomingURL(url) }
-                },
-                onCancel: {
-                    showQuickFilePicker = false
-                }
-            )
         }
         .sheet(isPresented: $showAddSheet) {
             AddNovelSheet()
@@ -473,6 +472,18 @@ public struct LibraryView: View {
                 }
             } label: {
                 Label("Nghe ngay", systemImage: "headphones")
+            }
+
+            if novel.sourceURL != nil {
+                Button {
+                    checkingUpdatesNovelId = novel.id
+                    Task {
+                        _ = await environment.checkNewChapters(for: novel)
+                        checkingUpdatesNovelId = nil
+                    }
+                } label: {
+                    Label("Kiểm tra chương mới", systemImage: "arrow.triangle.2.circlepath")
+                }
             }
 
             Button {

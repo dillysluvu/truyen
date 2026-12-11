@@ -7,41 +7,156 @@ public final class CompositeNovelImporter: NovelImporting {
     public init() {}
 
     public func parseFile(at url: URL) async throws -> ImportParseOutcome {
-        let data = try readCoordinatedData(from: url)
-        let fileName = url.lastPathComponent
-        let ext = url.pathExtension.lowercased()
-
-        switch ext {
-        case "epub":
-            return .novel(try await parseEPUB(data: data, fileName: fileName))
-        case "json":
-            return try await parseBackupOrJSON(data: data, fileName: fileName)
-        case "txt":
-            return .novel(try await parseTXT(data: data, fileName: fileName))
-        default:
-            // Sniff magic bytes when file extension is missing or non-standard
-            if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
-                return .novel(try await parseEPUB(data: data, fileName: fileName))
-            }
-            if let text = try? txtImporter.decodeTextData(data),
-               text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
-                if let outcome = try? await parseBackupOrJSON(data: data, fileName: fileName) {
-                    return outcome
-                }
-            }
-            return .novel(try await parseTXT(data: data, fileName: fileName))
-        }
+        let epub = epubImporter
+        let txt = txtImporter
+        return try await Task.detached(priority: .userInitiated) {
+            try Self.parseFileSynchronously(at: url, epubImporter: epub, txtImporter: txt)
+        }.value
     }
 
     public func parseTXT(data: Data, fileName: String) async throws -> ParsedImportResult {
-        try txtImporter.parse(data: data, fileName: fileName)
+        let txt = txtImporter
+        return try await Task.detached(priority: .userInitiated) {
+            try txt.parse(data: data, fileName: fileName)
+        }.value
     }
 
     public func parseEPUB(data: Data, fileName: String) async throws -> ParsedImportResult {
-        try epubImporter.parse(data: data, fileName: fileName)
+        let epub = epubImporter
+        return try await Task.detached(priority: .userInitiated) {
+            try epub.parse(data: data, fileName: fileName)
+        }.value
     }
 
     public func parseBackupOrJSON(data: Data, fileName: String) async throws -> ImportParseOutcome {
+        try await Task.detached(priority: .userInitiated) {
+            try Self.parseBackupOrJSONSynchronously(data: data, fileName: fileName)
+        }.value
+    }
+
+    // MARK: - Synchronous Off-Main-Actor Helpers
+
+    private static func parseFileSynchronously(
+        at url: URL,
+        epubImporter: EPUBNovelImporter,
+        txtImporter: TXTNovelImporter
+    ) throws -> ImportParseOutcome {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let fileName = url.lastPathComponent.isEmpty ? "Truyện mới nhập" : url.lastPathComponent
+        let ext = url.pathExtension.lowercased()
+
+        // Directory-package EPUBs (common on iCloud Drive / Apple Books) cannot be read via Data(contentsOf:)
+        let resourceValues = try? url.resourceValues(forKeys: [.isDirectoryKey])
+        if resourceValues?.isDirectory == true || ext == "epub" {
+            if resourceValues?.isDirectory == true {
+                return .novel(try epubImporter.parse(fileURL: url, fileName: fileName))
+            }
+
+            // Coordinated read for flat EPUBs: stream from URL if accessible, or copy to temp file
+            return try coordinateEPUBRead(at: url, fileName: fileName, epubImporter: epubImporter)
+        }
+
+        let data = try readCoordinatedData(from: url)
+
+        switch ext {
+        case "json":
+            return try parseBackupOrJSONSynchronously(data: data, fileName: fileName)
+        case "txt":
+            return .novel(try txtImporter.parse(data: data, fileName: fileName))
+        default:
+            if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
+                return .novel(try epubImporter.parse(data: data, fileName: fileName))
+            }
+            if let text = try? txtImporter.decodeTextData(data),
+               text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+                if let outcome = try? parseBackupOrJSONSynchronously(data: data, fileName: fileName) {
+                    return outcome
+                }
+            }
+            return .novel(try txtImporter.parse(data: data, fileName: fileName))
+        }
+    }
+
+    private static func coordinateEPUBRead(
+        at url: URL,
+        fileName: String,
+        epubImporter: EPUBNovelImporter
+    ) throws -> ImportParseOutcome {
+        var coordinatorError: NSError?
+        var parseResult: Result<ParsedImportResult, Error>?
+
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { coordinatedURL in
+            parseResult = Result {
+                let values = try? coordinatedURL.resourceValues(forKeys: [.isDirectoryKey])
+                if values?.isDirectory == true {
+                    return try epubImporter.parse(fileURL: coordinatedURL, fileName: fileName)
+                }
+                do {
+                    return try epubImporter.parse(fileURL: coordinatedURL, fileName: fileName)
+                } catch {
+                    // Fallback: copy to temp location if Archive(url:) cannot open coordinated FileProvider path directly
+                    let tempCopy = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("epub-copy-\(UUID().uuidString).epub")
+                    defer { try? FileManager.default.removeItem(at: tempCopy) }
+                    if (try? FileManager.default.copyItem(at: coordinatedURL, to: tempCopy)) != nil {
+                        return try epubImporter.parse(fileURL: tempCopy, fileName: fileName)
+                    }
+                    throw error
+                }
+            }
+        }
+
+        if let coordinatorError {
+            // Direct fallback for temp/test URLs if coordination is unavailable
+            return .novel(try epubImporter.parse(fileURL: url, fileName: fileName))
+        }
+
+        switch parseResult {
+        case .success(let parsed):
+            return .novel(parsed)
+        case .failure(let error):
+            throw error
+        case .none:
+            return .novel(try epubImporter.parse(fileURL: url, fileName: fileName))
+        }
+    }
+
+    private static func readCoordinatedData(from url: URL) throws -> Data {
+        var coordinatorError: NSError?
+        var readResult: Result<Data, Error>?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { coordinatedURL in
+            readResult = Result { try Data(contentsOf: coordinatedURL) }
+        }
+
+        if let coordinatorError {
+            if let direct = try? Data(contentsOf: url) {
+                return direct
+            }
+            throw coordinatorError
+        }
+
+        switch readResult {
+        case .success(let data):
+            return data
+        case .failure(let error):
+            throw error
+        case .none:
+            return try Data(contentsOf: url)
+        }
+    }
+
+    private static func parseBackupOrJSONSynchronously(
+        data: Data,
+        fileName: String
+    ) throws -> ImportParseOutcome {
         let decoder = JSONDecoder()
 
         if let backup = try? decoder.decode(BackupPayload.self, from: data),
@@ -121,16 +236,16 @@ public final class CompositeNovelImporter: NovelImporting {
                 )
             }
 
+            if chapters.isEmpty {
+                throw NovelImportError.emptyContent
+            }
+
             let cleanFileName = fileName
                 .replacingOccurrences(of: #"\.json$"#, with: "", options: [.regularExpression, .caseInsensitive])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let suggestedTitle = simpleNovel.title?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .nilIfEmpty ?? cleanFileName.nilIfEmpty ?? "Truyện JSON"
-
-            if chapters.isEmpty {
-                throw NovelImportError.emptyContent
-            }
 
             return .novel(
                 ParsedImportResult(
@@ -147,38 +262,6 @@ public final class CompositeNovelImporter: NovelImporting {
         throw NovelImportError.invalidJSONFormat(
             "File JSON không phải định dạng sao lưu hoặc truyện hợp lệ."
         )
-    }
-
-    private func readCoordinatedData(from url: URL) throws -> Data {
-        let didAccess = url.startAccessingSecurityScopedResource()
-        defer {
-            if didAccess {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
-
-        var coordinatorError: NSError?
-        var readResult: Result<Data, Error>?
-        let coordinator = NSFileCoordinator()
-        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordinatorError) { coordinatedURL in
-            readResult = Result { try Data(contentsOf: coordinatedURL) }
-        }
-
-        if let coordinatorError {
-            if let direct = try? Data(contentsOf: url) {
-                return direct
-            }
-            throw coordinatorError
-        }
-
-        switch readResult {
-        case .success(let data):
-            return data
-        case .failure(let error):
-            throw error
-        case .none:
-            return try Data(contentsOf: url)
-        }
     }
 }
 

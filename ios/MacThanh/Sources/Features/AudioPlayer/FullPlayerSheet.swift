@@ -43,6 +43,7 @@ public struct FullPlayerSheet: View {
                     rateAndPitchSection
                     ambientSoundSection
                     sleepTimerSection
+                    permanentOfflineVaultSection
                     batchPrefetchSection
                 }
                 .padding(.horizontal, 16)
@@ -497,8 +498,67 @@ public struct FullPlayerSheet: View {
         }
     }
 
+    private var permanentOfflineVaultSection: some View {
+        sectionCard(title: "Tải nghe Offline vĩnh viễn (Không tự xóa)") {
+            VStack(alignment: .leading, spacing: 10) {
+                if ttsController.isDownloadingOffline || ttsController.offlineDownloadStatusText != nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if ttsController.isDownloadingOffline {
+                            ProgressView(value: ttsController.offlineDownloadProgress)
+                                .tint(palette.accent)
+                        }
+                        HStack {
+                            Text(ttsController.offlineDownloadStatusText ?? "Đang tải ngoại tuyến...")
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
+                            Spacer()
+                            if ttsController.isDownloadingOffline {
+                                Button("Hủy") {
+                                    ttsController.cancelOfflineDownload()
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.red)
+                            }
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    ForEach([10, 30, 50], id: \.self) { count in
+                        Button {
+                            guard let novel = ttsController.activeNovel else { return }
+                            let start = ttsController.currentChapterIndex ?? 1
+                            Task {
+                                await ttsController.downloadChaptersToOfflineVault(
+                                    novel: novel,
+                                    startChapterIndex: start,
+                                    count: count
+                                )
+                            }
+                        } label: {
+                            Text("\(count) chương")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .foregroundStyle(palette.isDark ? Color.black : Color.white)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(ttsController.activeNovel == nil || ttsController.isDownloadingOffline)
+                    }
+                }
+
+                if !ttsController.downloadedChapters.isEmpty {
+                    Text("Đã lưu vĩnh viễn \(ttsController.downloadedChapters.count) chương cho truyện này.")
+                        .font(.caption2)
+                        .foregroundStyle(palette.accent)
+                }
+            }
+        }
+    }
+
     private var batchPrefetchSection: some View {
-        sectionCard(title: "Tải sẵn nghe ngoại tuyến") {
+        sectionCard(title: "Bộ nhớ đệm nghe nhanh (LRU 250 MB)") {
             VStack(alignment: .leading, spacing: 10) {
                 if let progress = ttsController.batchDownloadProgress {
                     VStack(alignment: .leading, spacing: 6) {

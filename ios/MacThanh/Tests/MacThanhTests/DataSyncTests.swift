@@ -718,4 +718,486 @@ final class DataSyncTests: XCTestCase {
         let decoded = try codec.decode(code: messyPasted)
         XCTAssertEqual(decoded.progress.first?.chapterIndex, 4)
     }
+
+    // MARK: - Phase 2 EPUB Directory Package, Malformed OPF & DRM Tests
+
+    func testDirectoryPackageEPUBAndMalformedOPFAmpersandRecovery() async throws {
+        let packageDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DirectoryBook-\(UUID().uuidString).epub", isDirectory: true)
+        try FileManager.default.createDirectory(at: packageDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: packageDir) }
+
+        let metaInfDir = packageDir.appendingPathComponent("META-INF", isDirectory: true)
+        let oebpsDir = packageDir.appendingPathComponent("OEBPS", isDirectory: true)
+        try FileManager.default.createDirectory(at: metaInfDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: oebpsDir, withIntermediateDirectories: true)
+
+        let containerXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+          <rootfiles>
+            <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+          </rootfiles>
+        </container>
+        """
+        // Intentionally unescaped '&' inside title & description
+        let malformedOPF = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:title>Thiên & Địa Ký</dc:title>
+            <dc:creator>Lão Bút</dc:creator>
+            <dc:description>Truyện kiếm hiệp & huyền huyễn đặc sắc.</dc:description>
+          </metadata>
+          <manifest>
+            <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+          </manifest>
+          <spine>
+            <itemref idref="ch1"/>
+          </spine>
+        </package>
+        """
+        let chapterHTML = """
+        <html xmlns="http://www.w3.org/1999/xhtml">
+          <body>
+            <h1>Chương 1: Khởi Hành</h1>
+            <p>Đường lên núi mây mù che phủ, gió thổi rì rào qua rặng thông xanh.</p>
+          </body>
+        </html>
+        """
+
+        try Data(containerXML.utf8).write(to: metaInfDir.appendingPathComponent("container.xml"))
+        try Data(malformedOPF.utf8).write(to: oebpsDir.appendingPathComponent("content.opf"))
+        try Data(chapterHTML.utf8).write(to: oebpsDir.appendingPathComponent("ch1.xhtml"))
+
+        let importer = CompositeNovelImporter()
+        let outcome = try await importer.parseFile(at: packageDir)
+        guard case .novel(let parsed) = outcome else {
+            return XCTFail("Expected .novel outcome for directory-package EPUB")
+        }
+        XCTAssertEqual(parsed.suggestedTitle, "Thiên & Địa Ký")
+        XCTAssertEqual(parsed.suggestedAuthor, "Lão Bút")
+        XCTAssertEqual(parsed.chapters.count, 1)
+        XCTAssertEqual(parsed.chapters.first?.title, "Chương 1: Khởi Hành")
+    }
+
+    func testEPUBDetectsDRMAndThrowsFriendlyError() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DRMEPUBTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let metaInfDir = tempDir.appendingPathComponent("META-INF", isDirectory: true)
+        try FileManager.default.createDirectory(at: metaInfDir, withIntermediateDirectories: true)
+
+        let encryptionXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+          <EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#">
+            <EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>
+            <CipherData><CipherReference URI="OEBPS/ch1.xhtml"/></CipherData>
+          </EncryptedData>
+        </encryption>
+        """
+        try Data(encryptionXML.utf8).write(to: metaInfDir.appendingPathComponent("encryption.xml"))
+
+        let epubURL = tempDir.appendingPathComponent("Protected.epub")
+        let archive = try Archive(url: epubURL, accessMode: .create)
+        try archive.addEntry(with: "META-INF/encryption.xml", relativeTo: tempDir)
+
+        let importer = EPUBNovelImporter()
+        XCTAssertThrowsError(try importer.parse(fileURL: epubURL, fileName: "Protected.epub")) { error in
+            XCTAssertTrue(error.localizedDescription.contains("DRM"))
+        }
+    }
+
+    // MARK: - Phase 2 WebNovelScraper Tests
+
+    func testWebNovelScraperPreviewFetchAndCheckNewChapters() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DataSyncMockURLProtocol.self]
+        let session = URLSession(configuration: config)
+
+        let tocHTML = """
+        <html>
+          <head><title>Truyện Mẫu Web - Truyện Full</title></head>
+          <body>
+            <h1>Truyện Mẫu Web</h1>
+            <a itemprop="author">Tác Giả A</a>
+            <div class="desc-text">Một bộ tiên hiệp kinh điển đầy kịch tính giữa chốn giang hồ.</div>
+            <ul class="list-chapter">
+              <li><a href="/truyen-mau/chuong-1/">Chương 1: Nhập Môn</a></li>
+              <li><a href="/truyen-mau/chuong-2/">Chương 2: Luyện Khí</a></li>
+            </ul>
+            <ul class="pagination">
+              <li><a href="/truyen-mau/trang-2/">2</a></li>
+            </ul>
+          </body>
+        </html>
+        """
+        let tocPage2HTML = """
+        <html><body>
+          <ul class="list-chapter">
+            <li><a href="/truyen-mau/chuong-3/">Chương 3: Trúc Cơ</a></li>
+          </ul>
+        </body></html>
+        """
+        let ch1HTML = """
+        <html><body>
+          <div id="chapter-c">
+            Chương 1: Nhập Môn<br/>
+            Sương sớm giăng kín đỉnh núi Thanh Vân.<br/>
+            Nguồn: https://truyenfull.vn
+          </div>
+        </body></html>
+        """
+        let ch2HTML = """
+        <html><body>
+          <div id="chapter-c"><p>Linh khí thiên địa hội tụ về đan điền.</p></div>
+        </body></html>
+        """
+        let ch3HTML = """
+        <html><body>
+          <div id="chapter-c"><p>Ánh kiếm rạch ngang bầu trời đêm.</p></div>
+        </body></html>
+        """
+
+        DataSyncMockURLProtocol.setHandler { request, _ in
+            let url = request.url!.absoluteString
+            let body: String
+            switch url {
+            case "https://example.com/truyen-mau/": body = tocHTML
+            case "https://example.com/truyen-mau/trang-2/": body = tocPage2HTML
+            case "https://example.com/truyen-mau/chuong-1/": body = ch1HTML
+            case "https://example.com/truyen-mau/chuong-2/": body = ch2HTML
+            case "https://example.com/truyen-mau/chuong-3/": body = ch3HTML
+            default:
+                return (HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+
+        let scraper = WebNovelScraper(urlSession: session, maxConcurrentRequests: 2)
+        let preview = try await scraper.previewNovel(from: URL(string: "https://example.com/truyen-mau/")!)
+        XCTAssertEqual(preview.title, "Truyện Mẫu Web")
+        XCTAssertEqual(preview.author, "Tác Giả A")
+        XCTAssertEqual(preview.chapters.count, 3)
+        XCTAssertFalse(preview.isSingleChapter)
+
+        let parsedFirstTwo = try await scraper.fetchChapters(from: preview, range: 1...2, onProgress: nil)
+        XCTAssertEqual(parsedFirstTwo.chapters.count, 2)
+        XCTAssertEqual(parsedFirstTwo.removedSpamLines, 1)
+        XCTAssertEqual(parsedFirstTwo.chapters[0].paragraphs, ["Sương sớm giăng kín đỉnh núi Thanh Vân."])
+
+        let novel = NovelDTO(
+            id: "truyen-mau-web",
+            title: preview.title,
+            author: preview.author,
+            chapterCount: 2,
+            sourceURL: preview.sourceURL
+        )
+        let newChapters = try await scraper.checkNewChapters(for: novel, existingChapterCount: 2)
+        XCTAssertEqual(newChapters.count, 1)
+        XCTAssertEqual(newChapters.first?.index, 3)
+        XCTAssertEqual(newChapters.first?.title, "Chương 3: Trúc Cơ")
+    }
+
+    // MARK: - Phase 2 Cloud Sync Clients & CloudAutoSyncManager Tests
+
+    func testWebDAVGitHubGistAndWebServerSyncClients() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DataSyncMockURLProtocol.self]
+        let session = URLSession(configuration: config)
+
+        let state = MockSyncServerState()
+        DataSyncMockURLProtocol.setHandler { request, bodyData in
+            let url = request.url!
+            let method = request.httpMethod ?? "GET"
+
+            if url.host == "dav.example.com" {
+                if method == "PROPFIND" {
+                    return (HTTPURLResponse(url: url, statusCode: 207, httpVersion: nil, headerFields: nil)!, Data())
+                }
+                if method == "PUT" {
+                    state.webdavStored = bodyData
+                    return (HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil)!, Data())
+                }
+                if method == "GET" {
+                    if let stored = state.webdavStored {
+                        return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, stored)
+                    }
+                    return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+                }
+            }
+
+            if url.host == "api.github.com" {
+                if method == "POST" && url.path == "/gists" {
+                    if let bodyData,
+                       let obj = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+                       let files = obj["files"] as? [String: [String: String]],
+                       let content = files["macthanh-sync.json"]?["content"] {
+                        state.gistContent = content
+                    }
+                    let respJSON = #"{"id":"gist-created-123"}"#
+                    return (HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil)!, Data(respJSON.utf8))
+                }
+                if method == "GET" && url.path == "/gists/gist-created-123" {
+                    let escaped = (state.gistContent ?? "")
+                        .replacingOccurrences(of: "\\", with: "\\\\")
+                        .replacingOccurrences(of: "\"", with: "\\\"")
+                    let respJSON = """
+                    {"id":"gist-created-123","files":{"macthanh-sync.json":{"content":"\(escaped)","truncated":false}}}
+                    """
+                    return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(respJSON.utf8))
+                }
+            }
+
+            if url.host == "192.168.1.50" {
+                if method == "POST" {
+                    state.lanStored = bodyData
+                    return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"ok":true}"#.utf8))
+                }
+                if method == "GET" {
+                    if let stored = state.lanStored,
+                       let storedStr = String(data: stored, encoding: .utf8) {
+                        let envelope = #"{"ok":true,"payload":\#(storedStr)}"#
+                        return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(envelope.utf8))
+                    }
+                    return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"ok":true,"payload":null}"#.utf8))
+                }
+            }
+
+            return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+        }
+
+        let samplePayload = SyncPayload(
+            v: 1,
+            exportedAt: 1_765_400_000_000,
+            progress: [ReadingProgressDTO(novelId: "muc-than-ky", chapterIndex: 9, paragraphIndex: 2, scrollPercent: 50, lastReadAt: 1_765_400_000_000)],
+            bookmarks: []
+        )
+
+        // 1. WebDAV
+        let webdav = WebDAVSyncClient(
+            endpointURL: URL(string: "https://dav.example.com/macthanh")!,
+            username: "uy",
+            password: "pw",
+            urlSession: session
+        )
+        let davTest = try await webdav.testConnection()
+        XCTAssertTrue(davTest.contains("207"))
+        XCTAssertNil(try await webdav.pull())
+        try await webdav.push(payload: samplePayload)
+        XCTAssertEqual(try await webdav.pull()?.progress.first?.chapterIndex, 9)
+
+        // 2. GitHub Gist (auto-create then pull)
+        var resolvedId: String?
+        let gist = GitHubGistSyncClient(
+            token: "ghp_testtoken",
+            gistId: "",
+            urlSession: session,
+            onGistIdResolved: { resolvedId = $0 }
+        )
+        try await gist.push(payload: samplePayload)
+        XCTAssertEqual(resolvedId, "gist-created-123")
+
+        let gistPuller = GitHubGistSyncClient(
+            token: "ghp_testtoken",
+            gistId: "gist-created-123",
+            urlSession: session
+        )
+        XCTAssertEqual(try await gistPuller.pull()?.progress.first?.chapterIndex, 9)
+
+        // 3. LAN Web Server
+        let lan = WebServerSyncClient(
+            baseURL: URL(string: "http://192.168.1.50:3000")!,
+            token: "lan-secret",
+            urlSession: session
+        )
+        XCTAssertNil(try await lan.pull())
+        try await lan.push(payload: samplePayload)
+        XCTAssertEqual(try await lan.pull()?.progress.first?.chapterIndex, 9)
+    }
+
+    @MainActor
+    func testCloudAutoSyncManagerMergesAndNeverLeaksSecrets() async throws {
+        let container = try MacThanhModelContainer.create(inMemory: true)
+        let store = SwiftDataLibraryStore(modelContainer: container)
+        let keychain = InMemoryKeychainStore()
+        try keychain.saveSecret("AIzaSecretGeminiKey", forKey: KeychainKeys.geminiApiKey)
+
+        // Local progress is older for novel-a, newer for novel-b
+        try await store.saveProgress(
+            ReadingProgressDTO(novelId: "novel-a", chapterIndex: 2, paragraphIndex: 0, scrollPercent: 10, lastReadAt: 1_000)
+        )
+        try await store.saveProgress(
+            ReadingProgressDTO(novelId: "novel-b", chapterIndex: 15, paragraphIndex: 4, scrollPercent: 60, lastReadAt: 5_000)
+        )
+
+        let remotePayload = SyncPayload(
+            v: 1,
+            exportedAt: 4_000,
+            progress: [
+                ReadingProgressDTO(novelId: "novel-a", chapterIndex: 8, paragraphIndex: 3, scrollPercent: 45, lastReadAt: 4_000),
+                ReadingProgressDTO(novelId: "novel-b", chapterIndex: 1, paragraphIndex: 0, scrollPercent: 0, lastReadAt: 1_000),
+            ],
+            bookmarks: [
+                BookmarkDTO(id: "bm-remote-1", novelId: "novel-a", chapterIndex: 8, chapterTitle: "Chương 8", paragraphIndex: 3, excerpt: "Đoạn hay", note: "Note", createdAt: 4_000),
+            ]
+        )
+        let state = MockSyncServerState()
+        state.lanStored = try JSONEncoder().encode(remotePayload)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DataSyncMockURLProtocol.self]
+        let session = URLSession(configuration: config)
+
+        DataSyncMockURLProtocol.setHandler { request, bodyData in
+            let url = request.url!
+            if request.httpMethod == "GET" {
+                let rawStr = String(data: state.lanStored ?? Data(), encoding: .utf8) ?? "null"
+                let env = #"{"ok":true,"payload":\#(rawStr)}"#
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(env.utf8))
+            }
+            if request.httpMethod == "POST" {
+                state.lanStored = bodyData
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"ok":true}"#.utf8))
+            }
+            return (HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+        }
+
+        let suiteName = "CloudAutoSyncTest-\(UUID().uuidString)"
+        let manager = CloudAutoSyncManager(
+            store: store,
+            keychain: keychain,
+            urlSession: session,
+            defaultsSuiteName: suiteName
+        )
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        try manager.saveSecret("my-lan-token-secret", for: .lanWebServer)
+        manager.updateConfig(
+            CloudSyncConfig(
+                provider: .lanWebServer,
+                autoSyncEnabled: true,
+                endpointURL: "http://192.168.1.99:3000"
+            )
+        )
+
+        await manager.syncNow()
+        XCTAssertNil(manager.lastSyncError)
+
+        // Local store received newer novel-a (8) and kept newer novel-b (15)
+        let mergedA = try await store.fetchProgress(novelId: "novel-a")
+        let mergedB = try await store.fetchProgress(novelId: "novel-b")
+        XCTAssertEqual(mergedA?.chapterIndex, 8)
+        XCTAssertEqual(mergedB?.chapterIndex, 15)
+
+        // Remote received merged payload and zero secrets leaked
+        let pushedText = String(data: state.lanStored ?? Data(), encoding: .utf8) ?? ""
+        XCTAssertFalse(pushedText.contains("AIzaSecretGeminiKey"))
+        XCTAssertFalse(pushedText.contains("my-lan-token-secret"))
+        XCTAssertFalse(pushedText.contains("geminiApiKey"))
+        XCTAssertTrue(pushedText.contains("bm-remote-1"))
+    }
+}
+
+// MARK: - Test Doubles
+
+private final class InMemoryKeychainStore: KeychainStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: String] = [:]
+
+    func saveSecret(_ value: String, forKey key: String) throws {
+        lock.lock()
+        storage[key] = value
+        lock.unlock()
+    }
+
+    func loadSecret(forKey key: String) throws -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage[key]
+    }
+
+    func deleteSecret(forKey key: String) throws {
+        lock.lock()
+        storage.removeValue(forKey: key)
+        lock.unlock()
+    }
+}
+
+private final class MockSyncServerState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _webdavStored: Data?
+    private var _gistContent: String?
+    private var _lanStored: Data?
+
+    var webdavStored: Data? {
+        get { lock.lock(); defer { lock.unlock() }; return _webdavStored }
+        set { lock.lock(); _webdavStored = newValue; lock.unlock() }
+    }
+
+    var gistContent: String? {
+        get { lock.lock(); defer { lock.unlock() }; return _gistContent }
+        set { lock.lock(); _gistContent = newValue; lock.unlock() }
+    }
+
+    var lanStored: Data? {
+        get { lock.lock(); defer { lock.unlock() }; return _lanStored }
+        set { lock.lock(); _lanStored = newValue; lock.unlock() }
+    }
+}
+
+private final class DataSyncMockURLProtocol: URLProtocol {
+    private final class HandlerBox: @unchecked Sendable {
+        let lock = NSLock()
+        var handler: (@Sendable (URLRequest, Data?) -> (HTTPURLResponse, Data))?
+    }
+
+    private static let box = HandlerBox()
+
+    static func setHandler(_ handler: (@Sendable (URLRequest, Data?) -> (HTTPURLResponse, Data))?) {
+        box.lock.lock()
+        box.handler = handler
+        box.lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let bodyData = request.httpBody ?? readStream(request.httpBodyStream)
+        box.lock.lock()
+        let handler = Self.box.handler
+        box.lock.unlock()
+
+        guard let handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        let (response, data) = handler(request, bodyData)
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private func readStream(_ stream: InputStream?) -> Data? {
+        guard let stream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count > 0 {
+                data.append(buffer, count: count)
+            } else {
+                break
+            }
+        }
+        return data
+    }
 }

@@ -8,6 +8,7 @@ public struct BookmarkSheet: View {
     public let palette: ReaderThemePalette
     public let libraryStore: LibraryStoring
     public let onSelectBookmark: (BookmarkDTO) -> Void
+    public var onBookmarkChanged: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var bookmarks: [BookmarkDTO] = []
@@ -20,7 +21,8 @@ public struct BookmarkSheet: View {
         currentParagraphIndex: Int,
         palette: ReaderThemePalette,
         libraryStore: LibraryStoring,
-        onSelectBookmark: @escaping (BookmarkDTO) -> Void
+        onSelectBookmark: @escaping (BookmarkDTO) -> Void,
+        onBookmarkChanged: (() -> Void)? = nil
     ) {
         self.novelId = novelId
         self.currentChapter = currentChapter
@@ -28,6 +30,7 @@ public struct BookmarkSheet: View {
         self.palette = palette
         self.libraryStore = libraryStore
         self.onSelectBookmark = onSelectBookmark
+        self.onBookmarkChanged = onBookmarkChanged
     }
 
     public var body: some View {
@@ -133,6 +136,7 @@ public struct BookmarkSheet: View {
         try? await libraryStore.addBookmark(bookmark)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         newNote = ""
+        onBookmarkChanged?()
         await reloadBookmarks()
     }
 
@@ -143,6 +147,7 @@ public struct BookmarkSheet: View {
             for item in targets {
                 try? await libraryStore.deleteBookmark(id: item.id)
             }
+            onBookmarkChanged?()
         }
     }
 }

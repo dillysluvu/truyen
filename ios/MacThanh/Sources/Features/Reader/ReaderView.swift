@@ -31,7 +31,9 @@ public struct ReaderView: View {
     @State private var dragStartBrightness: CGFloat?
 
     @State private var volumeObserver = VolumeButtonObserver()
+    @State private var autoScrollController = AutoScrollController()
     @State private var scrollProxyRef: ScrollViewProxy?
+    @State private var isCheckingUpdates: Bool = false
 
     public init(
         novelId: String,
@@ -101,10 +103,15 @@ public struct ReaderView: View {
                     .transition(.opacity)
             }
 
+            if settings.readingMode == .scroll && autoScrollController.isScrolling {
+                autoScrollFloatingPill
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             if isChromeVisible {
                 chromeOverlay
                     .transition(.opacity)
-            } else if let chapter = currentChapter {
+            } else if settings.readingMode == .scroll, let chapter = currentChapter {
                 minimalReadingFooter(chapter: chapter)
                     .transition(.opacity)
             }
@@ -118,6 +125,7 @@ public struct ReaderView: View {
         }
         .onAppear {
             environment.isReaderFocused = true
+            autoScrollController.updateSpeed(settings.autoScrollSpeed)
             syncKeepAwake()
             syncVolumeObserver()
         }
@@ -125,6 +133,7 @@ public struct ReaderView: View {
             environment.isReaderFocused = false
             UIApplication.shared.isIdleTimerDisabled = false
             volumeObserver.stop()
+            autoScrollController.pause()
             Task {
                 await persistProgress()
                 await environment.syncWidgetSnapshot()
@@ -133,11 +142,22 @@ public struct ReaderView: View {
         .onChange(of: settings.tts.keepAwake) { _, _ in
             syncKeepAwake()
         }
+        .onChange(of: settings.autoScrollSpeed) { _, newSpeed in
+            autoScrollController.updateSpeed(newSpeed)
+        }
+        .onChange(of: settings.readingMode) { _, newMode in
+            if newMode == .paged {
+                autoScrollController.pause()
+            }
+        }
         .onChange(of: volumePageTurnEnabled) { _, _ in
             syncVolumeObserver()
         }
-        .onChange(of: ttsController.playbackState) { _, _ in
+        .onChange(of: ttsController.playbackState) { _, newState in
             syncVolumeObserver()
+            if newState == .playing || newState == .loading {
+                autoScrollController.pause()
+            }
         }
         .onChange(of: ttsController.currentChapterIndex) { _, newChapterIndex in
             guard ttsController.currentNovelId == novelId,
@@ -166,15 +186,19 @@ public struct ReaderView: View {
                 currentChapter: currentChapter,
                 currentParagraphIndex: activeTTSParagraphIndex ?? visibleParagraphIndex,
                 palette: palette,
-                libraryStore: environment.libraryStore
-            ) { bookmark in
-                Task {
-                    await openChapter(
-                        index: bookmark.chapterIndex,
-                        scrollToParagraph: bookmark.paragraphIndex
-                    )
+                libraryStore: environment.libraryStore,
+                onSelectBookmark: { bookmark in
+                    Task {
+                        await openChapter(
+                            index: bookmark.chapterIndex,
+                            scrollToParagraph: bookmark.paragraphIndex
+                        )
+                    }
+                },
+                onBookmarkChanged: {
+                    environment.cloudSyncManager.scheduleDebouncedAutoSync()
                 }
-            }
+            )
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showSettingsSheet) {
@@ -211,58 +235,101 @@ public struct ReaderView: View {
         }
     }
 
+    @ViewBuilder
     private func readingSurface(chapter: ChapterDTO) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: paragraphSpacingPoints) {
-                    chapterHeader(chapter)
-
-                    ForEach(Array(chapter.paragraphs.enumerated()), id: \.offset) { index, paragraph in
-                        let isHighlighted = activeTTSSpannedParagraphs.contains(index)
-
-                        paragraphRow(
-                            index: index,
-                            text: paragraph,
-                            isHighlighted: isHighlighted,
-                            chapter: chapter
-                        )
-                        .id(index)
-                        .onAppear {
-                            visibleParagraphIndex = index
-                        }
-                    }
-
-                    chapterFooterNavigation(chapter)
-                }
-                .padding(.horizontal, CGFloat(settings.pageMargin))
-                .padding(.top, 74)
-                .padding(.bottom, 110)
-                .frame(maxWidth: CGFloat(settings.contentWidth), alignment: .leading)
-                .frame(maxWidth: .infinity)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if !touchToListenEnabled {
+        if settings.readingMode == .paged {
+            PagedReaderView(
+                novelTitle: novel?.title ?? "",
+                chapter: chapter,
+                settings: settings,
+                palette: palette,
+                initialParagraphIndex: visibleParagraphIndex,
+                activeTTSParagraphIndex: activeTTSParagraphIndex,
+                activeTTSSpannedParagraphs: activeTTSSpannedParagraphs,
+                onToggleChrome: {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         isChromeVisible.toggle()
                     }
-                }
-            }
-            .onAppear {
-                scrollProxyRef = proxy
-                if let target = initialParagraphIndex, target > 0 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                        proxy.scrollTo(target, anchor: .top)
+                },
+                onSpeakParagraph: { paragraphIdx in
+                    Task { await playFromParagraph(paragraphIdx, in: chapter) }
+                },
+                onBookmarkParagraph: { paragraphIdx in
+                    Task { await addQuickBookmark(chapter: chapter, paragraphIndex: paragraphIdx) }
+                },
+                onAskAIParagraph: { term in
+                    aiPrefilledTerm = term
+                    showAISheet = true
+                },
+                onVisibleParagraphChanged: { paragraphIdx in
+                    visibleParagraphIndex = paragraphIdx
+                },
+                onRequestPreviousChapter: {
+                    if chapter.index > 1 {
+                        Task { await openChapter(index: chapter.index - 1, scrollToParagraph: 0) }
+                    }
+                },
+                onRequestNextChapter: {
+                    let total = max(chapters.count, novel?.chapterCount ?? 0)
+                    if chapter.index < total {
+                        Task { await openChapter(index: chapter.index + 1, scrollToParagraph: 0) }
                     }
                 }
-            }
-            .onChange(of: activeTTSParagraphIndex) { _, newParagraphIndex in
-                guard settings.tts.autoScroll,
-                      let newParagraphIndex else {
-                    return
+            )
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: paragraphSpacingPoints) {
+                        chapterHeader(chapter)
+
+                        ForEach(Array(chapter.paragraphs.enumerated()), id: \.offset) { index, paragraph in
+                            let isHighlighted = activeTTSSpannedParagraphs.contains(index)
+
+                            paragraphRow(
+                                index: index,
+                                text: paragraph,
+                                isHighlighted: isHighlighted,
+                                chapter: chapter
+                            )
+                            .id(index)
+                            .onAppear {
+                                visibleParagraphIndex = index
+                            }
+                        }
+
+                        chapterFooterNavigation(chapter)
+                    }
+                    .padding(.horizontal, CGFloat(settings.pageMargin))
+                    .padding(.top, 74)
+                    .padding(.bottom, 110)
+                    .frame(maxWidth: CGFloat(settings.contentWidth), alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .background(ScrollViewAutoScrollBridge(controller: autoScrollController))
                 }
-                withAnimation(.easeInOut(duration: 0.32)) {
-                    proxy.scrollTo(newParagraphIndex, anchor: .center)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if !touchToListenEnabled {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            isChromeVisible.toggle()
+                        }
+                    }
+                }
+                .onAppear {
+                    scrollProxyRef = proxy
+                    if let target = initialParagraphIndex, target > 0 {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                            proxy.scrollTo(target, anchor: .top)
+                        }
+                    }
+                }
+                .onChange(of: activeTTSParagraphIndex) { _, newParagraphIndex in
+                    guard settings.tts.autoScroll,
+                          let newParagraphIndex else {
+                        return
+                    }
+                    withAnimation(.easeInOut(duration: 0.32)) {
+                        proxy.scrollTo(newParagraphIndex, anchor: .center)
+                    }
                 }
             }
         }
@@ -438,6 +505,43 @@ public struct ReaderView: View {
 
                 Spacer()
 
+                if let activeNovel = novel, activeNovel.sourceURL != nil {
+                    Button {
+                        Task { await refreshChaptersFromWeb(activeNovel) }
+                    } label: {
+                        Group {
+                            if isCheckingUpdates {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 14, weight: .semibold))
+                            }
+                        }
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 36, height: 36)
+                        .background(palette.surfaceElevated.opacity(0.92), in: Circle())
+                    }
+                    .disabled(isCheckingUpdates)
+                    .accessibilityLabel("Kiểm tra chương mới")
+                }
+
+                if settings.readingMode == .scroll {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        autoScrollController.toggle(speed: settings.autoScrollSpeed)
+                    } label: {
+                        Image(systemName: autoScrollController.isScrolling ? "pause.rectangle.fill" : "arrow.down.circle")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(autoScrollController.isScrolling ? palette.accent : palette.text)
+                            .frame(width: 36, height: 36)
+                            .background(
+                                (autoScrollController.isScrolling ? palette.accentSoft : palette.surfaceElevated.opacity(0.92)),
+                                in: Circle()
+                            )
+                    }
+                    .accessibilityLabel("Tự cuộn rảnh tay")
+                }
+
                 Button {
                     touchToListenEnabled.toggle()
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -597,6 +701,55 @@ public struct ReaderView: View {
         .allowsHitTesting(false)
     }
 
+    private var autoScrollFloatingPill: some View {
+        VStack {
+            Spacer()
+            HStack(spacing: 12) {
+                Button {
+                    autoScrollController.pause()
+                } label: {
+                    Image(systemName: "pause.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.isDark ? Color.black : Color.white)
+                        .frame(width: 28, height: 28)
+                        .background(palette.accent, in: Circle())
+                }
+                .buttonStyle(.plain)
+
+                Text("Tự cuộn \(String(format: "%.1fx", settings.autoScrollSpeed))")
+                    .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
+                    .foregroundStyle(palette.text)
+
+                Button {
+                    let steps = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+                    let current = settings.autoScrollSpeed
+                    let next = steps.first(where: { $0 > current + 0.05 }) ?? steps[0]
+                    themeManager.update(persistTo: environment.libraryStore) {
+                        $0.autoScrollSpeed = next
+                    }
+                    autoScrollController.updateSpeed(next)
+                } label: {
+                    Text("Đổi tốc độ")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(palette.accentSoft, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                Capsule()
+                    .fill(palette.surfaceElevated.opacity(0.96))
+                    .shadow(color: .black.opacity(0.22), radius: 10, x: 0, y: 4)
+            )
+            .overlay(Capsule().strokeBorder(palette.border, lineWidth: 1))
+            .padding(.bottom, isChromeVisible ? 78 : 28)
+        }
+    }
+
     private func brightnessHUD(_ value: CGFloat) -> some View {
         VStack(spacing: 8) {
             Image(systemName: value > 0.5 ? "sun.max.fill" : "sun.min.fill")
@@ -710,9 +863,21 @@ public struct ReaderView: View {
             lastReadAt: EpochMillis.now()
         )
         try? await environment.libraryStore.saveProgress(progress)
+        environment.cloudSyncManager.scheduleDebouncedAutoSync()
+    }
+
+    private func refreshChaptersFromWeb(_ activeNovel: NovelDTO) async {
+        isCheckingUpdates = true
+        defer { isCheckingUpdates = false }
+        let added = await environment.checkNewChapters(for: activeNovel)
+        if added > 0 {
+            novel = try? await environment.libraryStore.fetchNovel(id: novelId)
+            chapters = (try? await environment.libraryStore.fetchChapters(novelId: novelId)) ?? []
+        }
     }
 
     private func playFromParagraph(_ paragraphIndex: Int, in chapter: ChapterDTO) async {
+        autoScrollController.pause()
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         await environment.resumeOrStartPlayback(
             novelId: novelId,
@@ -743,6 +908,7 @@ public struct ReaderView: View {
         )
         try? await environment.libraryStore.addBookmark(bookmark)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        environment.cloudSyncManager.scheduleDebouncedAutoSync()
         environment.showToast("Đã lưu dấu trang tại Đoạn \(paragraphIndex + 1)")
     }
 

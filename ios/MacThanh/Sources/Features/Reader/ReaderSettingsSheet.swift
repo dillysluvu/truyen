@@ -95,6 +95,45 @@ public struct ReaderSettingsSheet: View {
 
     private var typographySection: some View {
         Section("Kiểu chữ & Bố cục") {
+            Picker("Chế độ đọc", selection: Binding(
+                get: { settings.readingMode },
+                set: { newMode in
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    themeManager.update(persistTo: environment.libraryStore) {
+                        $0.readingMode = newMode
+                    }
+                }
+            )) {
+                ForEach(ReaderReadingMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if settings.readingMode == .scroll {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Tốc độ tự cuộn rảnh tay")
+                        Spacer()
+                        Text(String(format: "%.1fx", settings.autoScrollSpeed))
+                            .foregroundStyle(palette.muted)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { settings.autoScrollSpeed },
+                            set: { value in
+                                themeManager.update(persistTo: environment.libraryStore) {
+                                    $0.autoScrollSpeed = value
+                                }
+                            }
+                        ),
+                        in: 0.5...3.0,
+                        step: 0.1
+                    )
+                    .tint(palette.accent)
+                }
+            }
+
             Picker("Phông chữ", selection: Binding(
                 get: { settings.fontFamily },
                 set: { newFont in

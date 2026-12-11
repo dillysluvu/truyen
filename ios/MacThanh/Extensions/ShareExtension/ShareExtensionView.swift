@@ -13,7 +13,7 @@ struct ShareImportSummaryItem: Identifiable, Sendable, Equatable {
             return "EPUB"
         case "json":
             return "JSON"
-        case "url":
+        case "url", "weburl":
             return "LIÊN KẾT"
         case "text":
             return "VĂN BẢN"

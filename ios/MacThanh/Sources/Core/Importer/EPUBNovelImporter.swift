@@ -1,7 +1,13 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import ZIPFoundation
 
 public struct EPUBNovelImporter: Sendable {
+    private static let maxReserveCapacityBytes = 4 * 1024 * 1024
+    private static let maxRawCoverBytes = 400 * 1024
+    private static let maxCoverPixelDimension = 600
+
     private static let excludedGuideTypes: Set<String> = [
         "cover",
         "toc",
@@ -38,8 +44,27 @@ public struct EPUBNovelImporter: Sendable {
     private static let semanticExcludedBodyTypeRegex = compile(
         #"\b(?:cover|titlepage|halftitlepage|toc|copyright-page|colophon|dedication|acknowledgm?ents?|preface|foreword|imprint|landmarks|glossary|bibliography|index)\b"#
     )
+    private static let drmMarkerRegex = compile(#"<(?:\w+:)?(?:EncryptedData|EncryptedKey|CipherData)\b"#)
+    private static let strayAmpersandRegex = compile(#"&(?!(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);)"#)
 
     public init() {}
+
+    public func parse(fileURL: URL, fileName: String? = nil) throws -> ParsedImportResult {
+        let resolvedName = fileName ?? (fileURL.lastPathComponent.isEmpty ? "Truyện EPUB.epub" : fileURL.lastPathComponent)
+        let resourceValues = try? fileURL.resourceValues(forKeys: [.isDirectoryKey])
+        if resourceValues?.isDirectory == true {
+            let directorySource = try DirectoryEPUBSource(rootURL: fileURL)
+            return try parse(source: directorySource, fileName: resolvedName)
+        }
+
+        if let archive = try? Archive(url: fileURL, accessMode: .read) {
+            let archiveSource = ArchiveEPUBSource(archive: archive)
+            return try parse(source: archiveSource, fileName: resolvedName)
+        }
+
+        let data = try Data(contentsOf: fileURL)
+        return try parse(data: data, fileName: resolvedName)
+    }
 
     public func parse(data: Data, fileName: String = "Truyện EPUB.epub") throws -> ParsedImportResult {
         let archive: Archive
@@ -49,18 +74,22 @@ public struct EPUBNovelImporter: Sendable {
             throw NovelImportError.invalidEPUBArchive("Không thể giải nén tệp ZIP/EPUB.")
         }
 
-        let entriesByPath = buildEntryIndex(from: archive)
-        var opfPath: String?
+        let archiveSource = ArchiveEPUBSource(archive: archive)
+        return try parse(source: archiveSource, fileName: fileName)
+    }
 
-        if let containerEntry = findEntry(in: entriesByPath, path: "META-INF/container.xml"),
-           let containerData = try? extractData(from: archive, entry: containerEntry) {
+    // MARK: - Core EPUB Parsing Pipeline
+
+    private func parse(source: EPUBContentSource, fileName: String) throws -> ParsedImportResult {
+        try checkDRMProtection(in: source)
+
+        var opfPath: String?
+        if let containerData = source.readDataIfPresent(path: "META-INF/container.xml") {
             opfPath = parseContainerXML(containerData)
         }
 
         if opfPath == nil {
-            opfPath = entriesByPath.values
-                .first(where: { $0.path.lowercased().hasSuffix(".opf") })?
-                .path
+            opfPath = source.allPaths.first(where: { $0.lowercased().hasSuffix(".opf") })
         }
 
         var suggestedTitle = fileName
@@ -83,11 +112,10 @@ public struct EPUBNovelImporter: Sendable {
         var orderedSpineItems: [SpineCandidate] = []
         var excludedPaths = Set<String>()
         var tocLabelByPath: [String: String] = [:]
-        var coverCandidate: (entry: Entry, path: String, mediaType: String?)?
+        var coverCandidate: (path: String, mediaType: String?)?
 
         if let opfPath,
-           let opfEntry = findEntry(in: entriesByPath, path: opfPath),
-           let opfData = try? extractData(from: archive, entry: opfEntry),
+           let opfData = source.readDataIfPresent(path: opfPath),
            let opf = parseOPFXML(opfData) {
             let opfDir = parentDirectory(of: opfPath)
 
@@ -101,15 +129,17 @@ public struct EPUBNovelImporter: Sendable {
                 suggestedDescription = description
             }
 
-            let manifestById = Dictionary(uniqueKeysWithValues: opf.manifest.map { ($0.id, $0) })
+            var manifestById: [String: OPFManifestItem] = [:]
+            for item in opf.manifest where manifestById[item.id] == nil {
+                manifestById[item.id] = item
+            }
 
             var ncxPath: String?
             for item in opf.manifest {
                 let resolved = resolveZipPath(baseDir: opfDir, href: item.href)
                 if item.properties.lowercased().split(separator: " ").contains("nav") {
                     excludedPaths.insert(resolved.lowercased())
-                    if let navEntry = findEntry(in: entriesByPath, path: resolved),
-                       let navData = try? extractData(from: archive, entry: navEntry),
+                    if let navData = source.readDataIfPresent(path: resolved),
                        let navHtml = decodeHTMLString(navData) {
                         let navDir = parentDirectory(of: resolved)
                         for (path, label) in parseNavTocLabels(navHtml: navHtml, navDir: navDir) {
@@ -127,8 +157,7 @@ public struct EPUBNovelImporter: Sendable {
 
             if let ncxPath {
                 excludedPaths.insert(ncxPath.lowercased())
-                if let ncxEntry = findEntry(in: entriesByPath, path: ncxPath),
-                   let ncxData = try? extractData(from: archive, entry: ncxEntry) {
+                if let ncxData = source.readDataIfPresent(path: ncxPath) {
                     let ncxDir = parentDirectory(of: ncxPath)
                     for (path, label) in parseNCXTocLabels(ncxData: ncxData, ncxDir: ncxDir) {
                         setTocLabelIfBetter(&tocLabelByPath, resolvedPath: path, label: label)
@@ -151,8 +180,8 @@ public struct EPUBNovelImporter: Sendable {
             // 1) EPUB 3 cover-image property
             for item in opf.manifest where item.properties.lowercased().split(separator: " ").contains("cover-image") {
                 let resolved = resolveZipPath(baseDir: opfDir, href: item.href)
-                if let entry = findEntry(in: entriesByPath, path: resolved) {
-                    coverCandidate = (entry, resolved, item.mediaType)
+                if source.contains(path: resolved) {
+                    coverCandidate = (resolved, item.mediaType)
                     break
                 }
             }
@@ -162,21 +191,16 @@ public struct EPUBNovelImporter: Sendable {
                 if let item = manifestById[coverMeta] {
                     let resolved = resolveZipPath(baseDir: opfDir, href: item.href)
                     if isImagePathOrType(href: item.href, mediaType: item.mediaType) {
-                        if let entry = findEntry(in: entriesByPath, path: resolved) {
-                            coverCandidate = (entry, resolved, item.mediaType)
+                        if source.contains(path: resolved) {
+                            coverCandidate = (resolved, item.mediaType)
                         }
-                    } else if let found = extractImageFromCoverHTML(
-                        archive: archive,
-                        entriesByPath: entriesByPath,
-                        htmlPath: resolved
-                    ) {
-                        coverCandidate = (found.entry, found.path, nil)
+                    } else if let foundPath = extractImageFromCoverHTML(source: source, htmlPath: resolved) {
+                        coverCandidate = (foundPath, nil)
                     }
                 } else {
                     let resolved = resolveZipPath(baseDir: opfDir, href: coverMeta)
-                    if isImagePathOrType(href: resolved, mediaType: nil),
-                       let entry = findEntry(in: entriesByPath, path: resolved) {
-                        coverCandidate = (entry, resolved, nil)
+                    if isImagePathOrType(href: resolved, mediaType: nil), source.contains(path: resolved) {
+                        coverCandidate = (resolved, nil)
                     }
                 }
             }
@@ -187,8 +211,8 @@ public struct EPUBNovelImporter: Sendable {
                     if isImagePathOrType(href: item.href, mediaType: item.mediaType) &&
                         VietnameseSpamStripper.matches(Self.coverHintRegex, in: "\(item.id) \(item.href)") {
                         let resolved = resolveZipPath(baseDir: opfDir, href: item.href)
-                        if let entry = findEntry(in: entriesByPath, path: resolved) {
-                            coverCandidate = (entry, resolved, item.mediaType)
+                        if source.contains(path: resolved) {
+                            coverCandidate = (resolved, item.mediaType)
                             break
                         }
                     }
@@ -197,12 +221,8 @@ public struct EPUBNovelImporter: Sendable {
 
             // 4) Guide <reference type="cover" ... />
             if coverCandidate == nil, let coverGuidePath,
-               let found = extractImageFromCoverHTML(
-                   archive: archive,
-                   entriesByPath: entriesByPath,
-                   htmlPath: coverGuidePath
-               ) {
-                coverCandidate = (found.entry, found.path, nil)
+               let foundPath = extractImageFromCoverHTML(source: source, htmlPath: coverGuidePath) {
+                coverCandidate = (foundPath, nil)
             }
 
             // Spine items
@@ -225,71 +245,73 @@ public struct EPUBNovelImporter: Sendable {
             if coverCandidate == nil, let firstPath = orderedSpineItems.first?.path {
                 let lower = firstPath.lowercased()
                 if lower.contains("cover") || lower.contains("title") || lower.contains("bia"),
-                   let found = extractImageFromCoverHTML(
-                       archive: archive,
-                       entriesByPath: entriesByPath,
-                       htmlPath: firstPath
-                   ) {
-                    coverCandidate = (found.entry, found.path, nil)
+                   let foundPath = extractImageFromCoverHTML(source: source, htmlPath: firstPath) {
+                    coverCandidate = (foundPath, nil)
                 }
             }
         }
 
-        // 6) Fallback scan of ZIP image entries
+        // 6) Fallback scan of image entries
         if coverCandidate == nil {
-            let imageEntries = entriesByPath.values
-                .filter { entry in
-                    let lower = entry.path.lowercased()
+            let imagePaths = source.allPaths
+                .filter { path in
+                    let lower = path.lowercased()
                     return lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") ||
                         lower.hasSuffix(".png") || lower.hasSuffix(".webp") || lower.hasSuffix(".gif")
                 }
-                .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
 
-            let preferred = imageEntries.first { entry in
-                let lower = entry.path.lowercased()
+            let preferred = imagePaths.first { path in
+                let lower = path.lowercased()
                 return lower.contains("cover") || lower.contains("bia")
-            } ?? (imageEntries.count == 1 ? imageEntries.first : nil)
+            } ?? (imagePaths.count == 1 ? imagePaths.first : nil)
 
             if let preferred {
-                coverCandidate = (preferred, preferred.path, nil)
+                coverCandidate = (preferred, nil)
             }
         }
 
         if let coverCandidate,
-           let coverData = try? extractData(from: archive, entry: coverCandidate.entry),
-           !coverData.isEmpty {
-            let mime = inferImageMimeType(path: coverCandidate.path, declaredMediaType: coverCandidate.mediaType)
-            suggestedCoverUrl = "data:\(mime);base64,\(coverData.base64EncodedString())"
+           let rawCoverData = source.readDataIfPresent(path: coverCandidate.path),
+           !rawCoverData.isEmpty {
+            let rawMime = inferImageMimeType(path: coverCandidate.path, declaredMediaType: coverCandidate.mediaType)
+            let (finalData, finalMime) = downscaleCoverIfNeeded(rawCoverData, mimeType: rawMime)
+            suggestedCoverUrl = "data:\(finalMime);base64,\(finalData.base64EncodedString())"
         }
 
         if orderedSpineItems.isEmpty {
-            let fallbackEntries = entriesByPath.values
-                .filter { entry in
-                    VietnameseSpamStripper.matches(Self.htmlExtensionRegex, in: entry.path) &&
-                        !isExcludedFilenameOrId(hrefOrPath: entry.path)
+            let fallbackPaths = source.allPaths
+                .filter { path in
+                    VietnameseSpamStripper.matches(Self.htmlExtensionRegex, in: path) &&
+                        !isExcludedFilenameOrId(hrefOrPath: path)
                 }
-                .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
 
-            orderedSpineItems = fallbackEntries.map {
-                SpineCandidate(id: "", href: $0.path, path: $0.path, properties: "")
+            orderedSpineItems = fallbackPaths.map {
+                SpineCandidate(id: "", href: $0, path: $0, properties: "")
             }
         }
 
         var chapters: [ParsedChapterInput] = []
         var totalRemovedSpam = 0
 
-        func extractChapters(minWords: Int) {
+        func extractChapters(
+            from items: [SpineCandidate],
+            minWords: Int,
+            ignoreExclusions: Bool
+        ) {
             chapters.removeAll(keepingCapacity: true)
             totalRemovedSpam = 0
 
-            for spineItem in orderedSpineItems {
+            for spineItem in items {
                 let lowerPath = spineItem.path.lowercased()
-                if excludedPaths.contains(lowerPath) { continue }
-                if spineItem.properties.lowercased().split(separator: " ").contains("nav") { continue }
-                if isExcludedFilenameOrId(hrefOrPath: spineItem.href, itemId: spineItem.id) { continue }
+                if !ignoreExclusions {
+                    if excludedPaths.contains(lowerPath) { continue }
+                    if spineItem.properties.lowercased().split(separator: " ").contains("nav") { continue }
+                    if isExcludedFilenameOrId(hrefOrPath: spineItem.href, itemId: spineItem.id) { continue }
+                }
 
-                guard let entry = findEntry(in: entriesByPath, path: spineItem.path),
-                      let htmlData = try? extractData(from: archive, entry: entry),
+                guard let htmlData = source.readDataIfPresent(path: spineItem.path),
                       let html = decodeHTMLString(htmlData) else {
                     continue
                 }
@@ -299,13 +321,17 @@ public struct EPUBNovelImporter: Sendable {
                 let rawParagraphs = VietnameseSpamStripper.splitParagraphs(stripResult.cleaned)
                 let tocLabel = tocLabelByPath[lowerPath]
 
-                if isNonChapterEpubPage(
+                if !ignoreExclusions && isNonChapterEpubPage(
                     parsed: parsedPage,
                     tocLabel: tocLabel,
                     cleanedParagraphs: rawParagraphs,
                     suggestedTitle: suggestedTitle,
                     suggestedAuthor: suggestedAuthor
                 ) {
+                    continue
+                }
+
+                if ignoreExclusions && isTocLikePage(parsedPage) {
                     continue
                 }
 
@@ -340,9 +366,47 @@ public struct EPUBNovelImporter: Sendable {
             }
         }
 
-        extractChapters(minWords: VietnameseSpamStripper.minEPUBChapterWords)
+        extractChapters(
+            from: orderedSpineItems,
+            minWords: VietnameseSpamStripper.minEPUBChapterWords,
+            ignoreExclusions: false
+        )
         if chapters.isEmpty {
-            extractChapters(minWords: 1)
+            extractChapters(from: orderedSpineItems, minWords: 1, ignoreExclusions: false)
+        }
+
+        // Rescue fallback when OPF spine yielded 0 chapters (e.g., broken OPF or combined HTML file)
+        if chapters.isEmpty {
+            let allHTMLCandidates = source.allPaths
+                .filter { VietnameseSpamStripper.matches(Self.htmlExtensionRegex, in: $0) }
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                .map { SpineCandidate(id: "", href: $0, path: $0, properties: "") }
+
+            extractChapters(from: allHTMLCandidates, minWords: 1, ignoreExclusions: true)
+
+            // If still a single giant combined page with chapter headings, split with TXTNovelImporter
+            if chapters.count <= 1 {
+                let combinedLines = chapters.first?.paragraphs ?? allHTMLCandidates.flatMap { candidate -> [String] in
+                    guard let htmlData = source.readDataIfPresent(path: candidate.path),
+                          let html = decodeHTMLString(htmlData) else { return [] }
+                    return parseXHTMLPage(data: htmlData, html: html).lines
+                }
+                if !combinedLines.isEmpty {
+                    let headingCount = combinedLines.filter {
+                        VietnameseSpamStripper.matches(VietnameseSpamStripper.chapterHeadingRegex, in: $0)
+                    }.count
+                    if headingCount >= 2 {
+                        let txtSplit = TXTNovelImporter().parse(
+                            rawText: combinedLines.joined(separator: "\n"),
+                            fallbackTitle: suggestedTitle
+                        )
+                        if !txtSplit.chapters.isEmpty {
+                            chapters = txtSplit.chapters
+                            totalRemovedSpam += txtSplit.removedSpamLines
+                        }
+                    }
+                }
+            }
         }
 
         guard !chapters.isEmpty else {
@@ -360,45 +424,89 @@ public struct EPUBNovelImporter: Sendable {
         )
     }
 
-    // MARK: - ZIP Helpers
+    // MARK: - DRM & Cover Helpers
 
-    private func buildEntryIndex(from archive: Archive) -> [String: Entry] {
-        var index: [String: Entry] = [:]
-        for entry in archive where entry.type == .file {
-            let normalized = normalizeLookupPath(entry.path)
-            index[normalized] = entry
-            if let decoded = normalized.removingPercentEncoding, decoded != normalized {
-                index[decoded] = entry
+    private func checkDRMProtection(in source: EPUBContentSource) throws {
+        if let rightsData = source.readDataIfPresent(path: "META-INF/rights.xml"),
+           let rightsXML = decodeHTMLString(rightsData),
+           VietnameseSpamStripper.matches(Self.drmMarkerRegex, in: rightsXML) {
+            throw NovelImportError.invalidEPUBArchive(
+                "Tệp EPUB này có khóa bản quyền (DRM) nên không thể giải mã."
+            )
+        }
+
+        if let encData = source.readDataIfPresent(path: "META-INF/encryption.xml"),
+           let encXML = decodeHTMLString(encData),
+           VietnameseSpamStripper.matches(Self.drmMarkerRegex, in: encXML) {
+            let isFontObfuscationOnly = isFontEmbeddingOnlyEncryption(encXML)
+            if !isFontObfuscationOnly {
+                throw NovelImportError.invalidEPUBArchive(
+                    "Tệp EPUB này có khóa bản quyền (DRM) nên không thể giải mã."
+                )
             }
         }
-        return index
     }
 
-    private func findEntry(in entriesByPath: [String: Entry], path: String) -> Entry? {
-        let normalized = normalizeLookupPath(path)
-        if let direct = entriesByPath[normalized] {
-            return direct
+    private func isFontEmbeddingOnlyEncryption(_ xml: String) -> Bool {
+        let lower = xml.lowercased()
+        let hasFontAlgorithm =
+            lower.contains("idpf.org/2008/embedding") ||
+            lower.contains("ns.adobe.com/pdf/enc#rc")
+        guard hasFontAlgorithm else { return false }
+
+        // If any CipherReference points to HTML/OPF content or non-font AES/RSA algorithm, treat as DRM
+        if lower.contains(".xhtml") || lower.contains(".html") || lower.contains(".opf") {
+            return false
         }
-        if let decoded = normalized.removingPercentEncoding {
-            return entriesByPath[decoded]
+        if lower.contains("xmlenc#aes") || lower.contains("xmlenc#rsa") || lower.contains("fairplay") {
+            return false
         }
-        return nil
+        return true
     }
 
-    private func normalizeLookupPath(_ path: String) -> String {
-        path.replacingOccurrences(of: "\\", with: "/")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            .lowercased()
+    private func downscaleCoverIfNeeded(_ data: Data, mimeType: String) -> (Data, String) {
+        guard data.count > Self.maxRawCoverBytes, mimeType != "image/svg+xml" else {
+            return (data, mimeType)
+        }
+        guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return (data, mimeType)
+        }
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Self.maxCoverPixelDimension,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(
+            imageSource,
+            0,
+            thumbOptions as CFDictionary
+        ) else {
+            return (data, mimeType)
+        }
+        let outData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            outData as CFMutableData,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return (data, mimeType)
+        }
+        let destOptions: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: 0.78,
+        ]
+        CGImageDestinationAddImage(destination, cgImage, destOptions as CFDictionary)
+        guard CGImageDestinationFinalize(destination), outData.length > 0 else {
+            return (data, mimeType)
+        }
+        let resized = outData as Data
+        if resized.count < data.count {
+            return (resized, "image/jpeg")
+        }
+        return (data, mimeType)
     }
 
-    private func extractData(from archive: Archive, entry: Entry) throws -> Data {
-        var data = Data()
-        data.reserveCapacity(Int(entry.uncompressedSize))
-        _ = try archive.extract(entry, bufferSize: 32 * 1024) { chunk in
-            data.append(chunk)
-        }
-        return data
-    }
+    // MARK: - Path & Encoding Utilities
 
     private func decodeHTMLString(_ data: Data) -> String? {
         try? TXTNovelImporter().decodeTextData(data)
@@ -429,7 +537,7 @@ public struct EPUBNovelImporter: Sendable {
         return resolved.joined(separator: "/")
     }
 
-    // MARK: - XML Parsing (container.xml & OPF & NCX)
+    // MARK: - XML Parsing (container.xml, OPF & NCX)
 
     private func parseContainerXML(_ data: Data) -> String? {
         let delegate = ContainerXMLParserDelegate()
@@ -473,8 +581,135 @@ public struct EPUBNovelImporter: Sendable {
         let delegate = OPFXMLParserDelegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
-        guard parser.parse() else { return nil }
-        return delegate.buildDocument()
+        if parser.parse() {
+            let doc = delegate.buildDocument()
+            if !doc.manifest.isEmpty || doc.title != nil {
+                return doc
+            }
+        }
+
+        // Retry after escaping stray '&' entities and trimming leading BOM/whitespace
+        if let rawXML = decodeHTMLString(data) {
+            let trimmedXML = rawXML.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sanitizedXML = VietnameseSpamStripper.replacingMatches(
+                Self.strayAmpersandRegex,
+                in: trimmedXML,
+                with: "&amp;"
+            )
+            if let sanitizedData = sanitizedXML.data(using: .utf8) {
+                let retryDelegate = OPFXMLParserDelegate()
+                let retryParser = XMLParser(data: sanitizedData)
+                retryParser.delegate = retryDelegate
+                if retryParser.parse() {
+                    let doc = retryDelegate.buildDocument()
+                    if !doc.manifest.isEmpty || doc.title != nil {
+                        return doc
+                    }
+                }
+            }
+
+            // Regex fallback for severely malformed OPFs
+            return parseOPFRegexFallback(sanitizedXML)
+        }
+
+        return nil
+    }
+
+    private func parseOPFRegexFallback(_ xml: String) -> OPFDocument? {
+        let title = extractXMLTagText(xml, tag: "title")
+        let author = extractXMLTagText(xml, tag: "creator")
+        let description = extractXMLTagText(xml, tag: "description")
+        let spineTocId = firstCapture(pattern: #"<spine\b[^>]*\btoc=["']([^"']+)["']"#, in: xml)
+
+        var coverMetaContent: String?
+        if let metaRegex = try? NSRegularExpression(pattern: #"<meta\b([^>]+)\/?>"#, options: [.caseInsensitive]) {
+            let range = NSRange(xml.startIndex..<xml.endIndex, in: xml)
+            for match in metaRegex.matches(in: xml, options: [], range: range) {
+                guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
+                let attrs = String(xml[attrRange])
+                if firstCapture(pattern: #"\bname=["'](cover)["']"#, in: attrs) != nil,
+                   let content = firstCapture(pattern: #"\bcontent=["']([^"']+)["']"#, in: attrs),
+                   !content.isEmpty {
+                    coverMetaContent = decodeXMLEntities(content).trimmingCharacters(in: .whitespacesAndNewlines)
+                    break
+                }
+            }
+        }
+
+        var manifest: [OPFManifestItem] = []
+        if let itemRegex = try? NSRegularExpression(pattern: #"<item\b([^>]+)\/?>"#, options: [.caseInsensitive]) {
+            let range = NSRange(xml.startIndex..<xml.endIndex, in: xml)
+            for match in itemRegex.matches(in: xml, options: [], range: range) {
+                guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
+                let attrs = String(xml[attrRange])
+                guard let id = firstCapture(pattern: #"\bid=["']([^"']+)["']"#, in: attrs),
+                      let href = firstCapture(pattern: #"\bhref=["']([^"']+)["']"#, in: attrs) else {
+                    continue
+                }
+                let mediaType = firstCapture(pattern: #"\bmedia-type=["']([^"']+)["']"#, in: attrs) ?? ""
+                let properties = firstCapture(pattern: #"\bproperties=["']([^"']+)["']"#, in: attrs) ?? ""
+                manifest.append(
+                    OPFManifestItem(
+                        id: decodeXMLEntities(id),
+                        href: decodeXMLEntities(href),
+                        mediaType: decodeXMLEntities(mediaType),
+                        properties: decodeXMLEntities(properties)
+                    )
+                )
+            }
+        }
+
+        var spineRefs: [String] = []
+        if let itemrefRegex = try? NSRegularExpression(pattern: #"<itemref\b([^>]+)\/?>"#, options: [.caseInsensitive]) {
+            let range = NSRange(xml.startIndex..<xml.endIndex, in: xml)
+            for match in itemrefRegex.matches(in: xml, options: [], range: range) {
+                guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
+                let attrs = String(xml[attrRange])
+                if let idref = firstCapture(pattern: #"\bidref=["']([^"']+)["']"#, in: attrs) {
+                    spineRefs.append(decodeXMLEntities(idref))
+                }
+            }
+        }
+
+        var guideRefs: [OPFGuideReference] = []
+        if let guideRegex = try? NSRegularExpression(pattern: #"<reference\b([^>]+)\/?>"#, options: [.caseInsensitive]) {
+            let range = NSRange(xml.startIndex..<xml.endIndex, in: xml)
+            for match in guideRegex.matches(in: xml, options: [], range: range) {
+                guard let attrRange = Range(match.range(at: 1), in: xml) else { continue }
+                let attrs = String(xml[attrRange])
+                if let type = firstCapture(pattern: #"\btype=["']([^"']+)["']"#, in: attrs),
+                   let href = firstCapture(pattern: #"\bhref=["']([^"']+)["']"#, in: attrs) {
+                    guideRefs.append(
+                        OPFGuideReference(
+                            type: decodeXMLEntities(type),
+                            href: decodeXMLEntities(href)
+                        )
+                    )
+                }
+            }
+        }
+
+        if manifest.isEmpty && title == nil {
+            return nil
+        }
+
+        return OPFDocument(
+            title: title,
+            author: author,
+            description: description,
+            coverMetaContent: coverMetaContent,
+            spineTocId: spineTocId,
+            manifest: manifest,
+            spineItemRefs: spineRefs,
+            guideReferences: guideRefs
+        )
+    }
+
+    private func extractXMLTagText(_ xml: String, tag: String) -> String? {
+        let pattern = "<(?:[a-z0-9_-]+:)?\(tag)\\b[^>]*>([\\s\\S]*?)<\\/(?:[a-z0-9_-]+:)?\(tag)>"
+        guard let raw = firstCapture(pattern: pattern, in: xml) else { return nil }
+        let cleaned = collapseWhitespace(stripTagsAndDecodeEntities(raw))
+        return cleaned.isEmpty ? nil : cleaned
     }
 
     private func parseNCXTocLabels(ncxData: Data, ncxDir: String) -> [String: String] {
@@ -570,15 +805,13 @@ public struct EPUBNovelImporter: Sendable {
         }
     }
 
-    // MARK: - Cover Helpers
+    // MARK: - Cover HTML Extraction
 
     private func extractImageFromCoverHTML(
-        archive: Archive,
-        entriesByPath: [String: Entry],
+        source: EPUBContentSource,
         htmlPath: String
-    ) -> (entry: Entry, path: String)? {
-        guard let entry = findEntry(in: entriesByPath, path: htmlPath),
-              let data = try? extractData(from: archive, entry: entry),
+    ) -> String? {
+        guard let data = source.readDataIfPresent(path: htmlPath),
               let html = decodeHTMLString(data) else {
             return nil
         }
@@ -597,8 +830,8 @@ public struct EPUBNovelImporter: Sendable {
                let srcRange = Range(match.range(at: 1), in: html) {
                 let htmlDir = parentDirectory(of: htmlPath)
                 let resolved = resolveZipPath(baseDir: htmlDir, href: String(html[srcRange]))
-                if let imgEntry = findEntry(in: entriesByPath, path: resolved) {
-                    return (imgEntry, resolved)
+                if source.contains(path: resolved) {
+                    return resolved
                 }
             }
         }
@@ -637,7 +870,6 @@ public struct EPUBNovelImporter: Sendable {
     }
 
     private func parseXHTMLPage(data: Data, html: String) -> ParsedHTMLPage {
-        // Attempt structured XMLParser extraction first (valid XHTML)
         let delegate = XHTMLPageParserDelegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
@@ -653,7 +885,6 @@ public struct EPUBNovelImporter: Sendable {
             )
         }
 
-        // Resilient fallback for legacy HTML4 / non-strict XHTML EPUB chapters
         return parseHTMLFallback(html)
     }
 
@@ -1079,6 +1310,136 @@ public struct EPUBNovelImporter: Sendable {
             return try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
         } catch {
             preconditionFailure("Invalid EPUB regex pattern: \(pattern) -> \(error)")
+        }
+    }
+
+    // MARK: - EPUB Source Abstraction (Flat ZIP & Directory Package)
+
+    private protocol EPUBContentSource {
+        var allPaths: [String] { get }
+        func contains(path: String) -> Bool
+        func readDataIfPresent(path: String) -> Data?
+    }
+
+    private static func normalizeLookupPath(_ path: String) -> String {
+        path.replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .lowercased()
+    }
+
+    private struct ArchiveEPUBSource: EPUBContentSource {
+        let archive: Archive
+        let entriesByPath: [String: Entry]
+        let allPaths: [String]
+
+        init(archive: Archive) {
+            self.archive = archive
+            var index: [String: Entry] = [:]
+            var paths: [String] = []
+            for entry in archive where entry.type == .file {
+                paths.append(entry.path)
+                let normalized = EPUBNovelImporter.normalizeLookupPath(entry.path)
+                index[normalized] = entry
+                if let decoded = normalized.removingPercentEncoding, decoded != normalized {
+                    index[decoded] = entry
+                }
+            }
+            self.entriesByPath = index
+            self.allPaths = paths
+        }
+
+        func contains(path: String) -> Bool {
+            entry(for: path) != nil
+        }
+
+        func readDataIfPresent(path: String) -> Data? {
+            guard let entry = entry(for: path) else { return nil }
+            var data = Data()
+            let reserveBytes = min(Int(clamping: entry.uncompressedSize), EPUBNovelImporter.maxReserveCapacityBytes)
+            if reserveBytes > 0 {
+                data.reserveCapacity(reserveBytes)
+            }
+            do {
+                _ = try archive.extract(entry, bufferSize: 32 * 1024) { chunk in
+                    data.append(chunk)
+                }
+                return data
+            } catch {
+                return nil
+            }
+        }
+
+        private func entry(for path: String) -> Entry? {
+            let normalized = EPUBNovelImporter.normalizeLookupPath(path)
+            if let direct = entriesByPath[normalized] {
+                return direct
+            }
+            if let decoded = normalized.removingPercentEncoding {
+                return entriesByPath[decoded]
+            }
+            return nil
+        }
+    }
+
+    private struct DirectoryEPUBSource: EPUBContentSource {
+        let filesByPath: [String: URL]
+        let allPaths: [String]
+
+        init(rootURL: URL) throws {
+            let standardizedRoot = rootURL.standardizedFileURL
+            let rootPrefix = standardizedRoot.path.hasSuffix("/")
+                ? standardizedRoot.path
+                : standardizedRoot.path + "/"
+
+            var map: [String: URL] = [:]
+            var paths: [String] = []
+
+            if let enumerator = FileManager.default.enumerator(
+                at: standardizedRoot,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                for case let fileURL as URL in enumerator {
+                    let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey])
+                    guard values?.isRegularFile == true else { continue }
+                    let fullPath = fileURL.standardizedFileURL.path
+                    let relPath: String
+                    if fullPath.hasPrefix(rootPrefix) {
+                        relPath = String(fullPath.dropFirst(rootPrefix.count))
+                    } else {
+                        relPath = fileURL.lastPathComponent
+                    }
+                    paths.append(relPath)
+                    let normalized = EPUBNovelImporter.normalizeLookupPath(relPath)
+                    map[normalized] = fileURL
+                    if let decoded = normalized.removingPercentEncoding, decoded != normalized {
+                        map[decoded] = fileURL
+                    }
+                }
+            }
+
+            self.filesByPath = map
+            self.allPaths = paths
+        }
+
+        func contains(path: String) -> Bool {
+            url(for: path) != nil
+        }
+
+        func readDataIfPresent(path: String) -> Data? {
+            guard let url = url(for: path) else { return nil }
+            return try? Data(contentsOf: url)
+        }
+
+        private func url(for path: String) -> URL? {
+            let normalized = EPUBNovelImporter.normalizeLookupPath(path)
+            if let direct = filesByPath[normalized] {
+                return direct
+            }
+            if let decoded = normalized.removingPercentEncoding {
+                return filesByPath[decoded]
+            }
+            return nil
         }
     }
 

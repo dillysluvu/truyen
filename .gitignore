@@ -35,3 +35,4 @@ ios/MacThanh/Resources/Fonts/*.ttf
 ios/MacThanh/MacThanh.xcodeproj/
 ios/MacThanh/build/
 /MacThanh-unsigned.ipa
+.mac-thanh-sync.json

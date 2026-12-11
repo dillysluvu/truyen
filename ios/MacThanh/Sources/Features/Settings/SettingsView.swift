@@ -259,10 +259,36 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - Sync & Backup
+    // MARK: - Sync, Backup & Offline Voices
 
     private var syncAndBackupSection: some View {
-        Section("Đồng bộ & Sao lưu") {
+        Section("Đồng bộ, Sao lưu & Offline") {
+            NavigationLink {
+                CloudSyncSettingsView()
+                    .environment(environment)
+                    .environment(themeManager)
+            } label: {
+                HStack {
+                    Label("Đồng bộ Đám mây / LAN tự động", systemImage: "icloud.and.arrow.up")
+                        .foregroundStyle(palette.text)
+                    Spacer()
+                    if environment.cloudSyncManager.config.provider != .none {
+                        Text(environment.cloudSyncManager.config.provider.displayName)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                    }
+                }
+            }
+
+            NavigationLink {
+                OfflineVoicesView()
+                    .environment(environment)
+                    .environment(themeManager)
+            } label: {
+                Label("Giọng đọc & Kho âm thanh Offline", systemImage: "arrow.down.circle")
+                    .foregroundStyle(palette.text)
+            }
+
             Button {
                 showSyncCodeSheet = true
             } label: {

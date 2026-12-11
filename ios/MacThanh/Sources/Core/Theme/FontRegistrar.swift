@@ -113,6 +113,33 @@ public enum FontRegistrar {
         return italic ? fallback.italic() : fallback
     }
 
+    /// Resolves a matching `UIFont` for CoreText/NSAttributedString measurement in `PagedReaderView`.
+    public static func uiFont(
+        for fontId: ReaderFontId,
+        size: CGFloat,
+        weight: Font.Weight = .regular
+    ) -> UIFont {
+        registerBundledFonts()
+        let slot = styleSlot(for: weight, italic: false)
+
+        lock.lock()
+        let mappedName = resolvedPostScriptNames[fontId]?[slot]
+            ?? resolvedPostScriptNames[fontId]?[.regular]
+        lock.unlock()
+
+        if let mappedName, let font = UIFont(name: mappedName, size: size) {
+            return font
+        }
+        let fallbackCandidate = preferredPostScriptName(for: fontId, weight: weight, italic: false)
+        if let font = UIFont(name: fallbackCandidate, size: size) {
+            return font
+        }
+        if let font = UIFont(name: fontId.regularFontName, size: size) {
+            return font
+        }
+        return UIFont.systemFont(ofSize: size)
+    }
+
     private static func indexResolvedDescriptors(from urls: [URL]) {
         for url in urls {
             guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] else {

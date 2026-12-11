@@ -122,11 +122,7 @@ public actor SwiftDataLibraryStore: LibraryStoring {
 
     public func upsertChapters(_ chapters: [ChapterDTO]) async throws {
         guard !chapters.isEmpty else { return }
-        let deduplicated = deduplicateChaptersById(chapters)
-        for chapter in deduplicated {
-            try upsertChapterEntity(chapter)
-        }
-        try modelContext.save()
+        try batchUpsertChapters(chapters)
     }
 
     @discardableResult
@@ -153,17 +149,15 @@ public actor SwiftDataLibraryStore: LibraryStoring {
             )
         }
 
-        for chapter in newChapters {
-            try upsertChapterEntity(chapter)
-        }
+        try batchUpsertChapters(newChapters)
 
         if var novel = try await fetchNovel(id: novelId) {
             novel.chapterCount = existingChapters.count + newChapters.count
             novel.updatedAt = now
             try upsertNovelEntity(novel)
+            try modelContext.save()
         }
 
-        try modelContext.save()
         return newChapters.count
     }
 
@@ -448,10 +442,7 @@ public actor SwiftDataLibraryStore: LibraryStoring {
             try upsertNovelEntity(novel)
         }
 
-        let deduplicatedChapters = deduplicateChaptersById(payload.chapters)
-        for chapter in deduplicatedChapters {
-            try upsertChapterEntity(chapter)
-        }
+        try batchUpsertChapters(payload.chapters, saveAtEnd: false)
 
         let deduplicatedProgress = deduplicateById(payload.progress) { $0.novelId }
         for progress in deduplicatedProgress {
@@ -468,6 +459,48 @@ public actor SwiftDataLibraryStore: LibraryStoring {
     }
 
     // MARK: - Private Upsert Helpers
+
+    private func batchUpsertChapters(_ chapters: [ChapterDTO], saveAtEnd: Bool = true) throws {
+        let deduplicated = deduplicateChaptersById(chapters)
+        guard !deduplicated.isEmpty else { return }
+
+        let groupedByNovel = Dictionary(grouping: deduplicated, by: \.novelId)
+        var pendingOps = 0
+        let chunkSize = 200
+
+        for (novelId, novelChapters) in groupedByNovel {
+            let targetNovelId = novelId
+            let existingEntities = try modelContext.fetch(
+                FetchDescriptor<ChapterEntity>(
+                    predicate: #Predicate<ChapterEntity> { $0.novelId == targetNovelId }
+                )
+            )
+            var existingById: [String: ChapterEntity] = [:]
+            existingById.reserveCapacity(existingEntities.count)
+            for entity in existingEntities {
+                existingById[entity.id] = entity
+            }
+
+            for chapter in novelChapters {
+                if let existing = existingById[chapter.id] {
+                    existing.update(from: chapter)
+                } else {
+                    let inserted = ChapterEntity.fromDTO(chapter)
+                    modelContext.insert(inserted)
+                    existingById[chapter.id] = inserted
+                }
+                pendingOps += 1
+                if pendingOps >= chunkSize {
+                    try modelContext.save()
+                    pendingOps = 0
+                }
+            }
+        }
+
+        if saveAtEnd || pendingOps > 0 {
+            try modelContext.save()
+        }
+    }
 
     private func upsertNovelEntity(_ novel: NovelDTO) throws {
         let targetId = novel.id

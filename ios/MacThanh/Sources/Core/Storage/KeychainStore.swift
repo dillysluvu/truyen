@@ -22,6 +22,9 @@ public enum KeychainKeys: Sendable {
     public static let geminiApiKey = "geminiApiKey"
     public static let azureSpeechKey = "azureSpeechKey"
     public static let azureSpeechRegion = "azureSpeechRegion"
+    public static let webdavPassword = "webdavPassword"
+    public static let githubGistToken = "githubGistToken"
+    public static let lanSyncToken = "lanSyncToken"
 }
 
 public final class KeychainStore: KeychainStoring, @unchecked Sendable {

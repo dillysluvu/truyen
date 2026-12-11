@@ -57,6 +57,10 @@ public final class AppEnvironment {
     public let ambientEngine: ProceduralAmbientEngine
     public let nowPlayingManager: NowPlayingManager
     public let ttsCache: TTSDiskCache
+    public let offlineVault: OfflineAudioVault
+    public let offlineVoiceManager: OfflineVoicePackManager
+    public let webScraper: WebNovelScraper
+    public let cloudSyncManager: CloudAutoSyncManager
     public let pronunciationProcessor: PronunciationProcessor
     public let ttsController: TTSPlaybackController
     public let aiClient: GeminiAPIClient
@@ -105,6 +109,14 @@ public final class AppEnvironment {
         self.ambientEngine = ProceduralAmbientEngine()
         self.nowPlayingManager = NowPlayingManager()
         self.ttsCache = TTSDiskCache()
+        self.offlineVault = OfflineAudioVault()
+        self.offlineVoiceManager = OfflineVoicePackManager()
+        self.webScraper = WebNovelScraper()
+        self.cloudSyncManager = CloudAutoSyncManager(
+            store: self.libraryStore,
+            keychain: self.keychain,
+            codec: self.syncCodec
+        )
         self.pronunciationProcessor = PronunciationProcessor()
         self.ttsController = TTSPlaybackController(
             libraryStore: self.libraryStore,
@@ -112,7 +124,8 @@ public final class AppEnvironment {
             pronunciation: self.pronunciationProcessor,
             ambient: self.ambientEngine,
             nowPlaying: self.nowPlayingManager,
-            cache: self.ttsCache
+            cache: self.ttsCache,
+            offlineVault: self.offlineVault
         )
         self.aiClient = GeminiAPIClient()
         self.loreExtractor = CharacterLoreExtractor(
@@ -179,6 +192,11 @@ public final class AppEnvironment {
     public func handleSceneDidBecomeActive() async {
         await drainPendingShareImports()
         await handlePendingWidgetCommandIfAny()
+        await cloudSyncManager.autoSyncIfEnabled()
+        if cloudSyncManager.lastSyncMessage != nil {
+            await themeManager.load(from: libraryStore)
+            await refreshLibrary()
+        }
         await syncWidgetSnapshot()
     }
 
@@ -351,11 +369,34 @@ public final class AppEnvironment {
         }
         do {
             try await libraryStore.deleteNovel(id: novel.id)
+            try? await offlineVault.deleteOfflineAudio(for: novel.id)
             await refreshLibrary()
             await syncWidgetSnapshot()
             showToast("Đã xóa \"\(novel.title)\"")
         } catch {
             showToast("Không thể xóa truyện: \(error.localizedDescription)")
+        }
+    }
+
+    @discardableResult
+    public func checkNewChapters(for novel: NovelDTO) async -> Int {
+        do {
+            let newInputs = try await webScraper.checkNewChapters(
+                for: novel,
+                existingChapterCount: novel.chapterCount
+            )
+            guard !newInputs.isEmpty else {
+                showToast("Chưa có chương mới cho \"\(novel.title)\"")
+                return 0
+            }
+            let added = try await libraryStore.appendChapters(newInputs, toNovelId: novel.id)
+            await refreshLibrary()
+            await syncWidgetSnapshot()
+            showToast("Đã thêm \(added) chương mới cho \"\(novel.title)\"")
+            return added
+        } catch {
+            showToast(error.localizedDescription)
+            return 0
         }
     }
 
@@ -389,7 +430,7 @@ public final class AppEnvironment {
     }
 
     @discardableResult
-    public func persistParsedNovel(_ parsed: ParsedImportResult) async throws -> NovelDTO {
+    public func persistParsedNovel(_ parsed: ParsedImportResult, sourceURL: String? = nil) async throws -> NovelDTO {
         guard !parsed.chapters.isEmpty else {
             throw NSError(
                 domain: "MacThanhImport",
@@ -417,7 +458,8 @@ public final class AppEnvironment {
             chapterCount: parsed.chapters.count,
             isSeeded: false,
             createdAt: now,
-            updatedAt: now
+            updatedAt: now,
+            sourceURL: sourceURL
         )
 
         let chapters = parsed.chapters.enumerated().map { offset, input in
@@ -452,24 +494,42 @@ public final class AppEnvironment {
             }
 
             do {
-                let outcome = try await importer.parseFile(at: fileURL)
-                switch outcome {
-                case .novel(var parsed):
+                let kind = item.sourceType.lowercased()
+                if kind == "weburl" || kind == "url" {
+                    let rawURL = try String(contentsOf: fileURL, encoding: .utf8)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let targetURL = URL(string: rawURL) else {
+                        throw WebScraperError.invalidURL
+                    }
+                    let preview = try await webScraper.previewNovel(from: targetURL)
+                    let range: ClosedRange<Int>? = preview.isSingleChapter
+                        ? nil
+                        : (1...min(30, max(1, preview.chapters.count)))
+                    var parsed = try await webScraper.fetchChapters(from: preview, range: range, onProgress: nil)
                     if let suggested = item.suggestedTitle, !suggested.isEmpty,
                        parsed.suggestedTitle.isEmpty || parsed.suggestedTitle == "Truyện mới" {
                         parsed.suggestedTitle = suggested
                     }
-                    _ = try await persistParsedNovel(parsed)
-                case .backup(let backup):
-                    migrateLegacySecrets(from: backup.settings)
-                    try await libraryStore.restoreBackup(backup)
-                    await themeManager.load(from: libraryStore)
+                    _ = try await persistParsedNovel(parsed, sourceURL: preview.sourceURL)
+                } else {
+                    let outcome = try await importer.parseFile(at: fileURL)
+                    switch outcome {
+                    case .novel(var parsed):
+                        if let suggested = item.suggestedTitle, !suggested.isEmpty,
+                           parsed.suggestedTitle.isEmpty || parsed.suggestedTitle == "Truyện mới" {
+                            parsed.suggestedTitle = suggested
+                        }
+                        _ = try await persistParsedNovel(parsed)
+                    case .backup(let backup):
+                        migrateLegacySecrets(from: backup.settings)
+                        try await libraryStore.restoreBackup(backup)
+                        await themeManager.load(from: libraryStore)
+                    }
                 }
                 importedCount += 1
                 try? FileManager.default.removeItem(at: fileURL)
                 SharedAppGroup.removePendingShareImport(id: item.id)
             } catch {
-                // Keep item or drop corrupted payload after logging toast
                 try? FileManager.default.removeItem(at: fileURL)
                 SharedAppGroup.removePendingShareImport(id: item.id)
             }

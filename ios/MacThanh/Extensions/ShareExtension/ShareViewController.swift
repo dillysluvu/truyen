@@ -92,16 +92,29 @@ public final class ShareViewController: UIViewController {
         }
 
         var importedSummaries: [ShareImportSummaryItem] = []
+        var seenWebURLPayloads: Set<String> = []
 
         for provider in providers {
             if let result = await Self.extractPayload(from: provider, into: inboxURL) {
+                if result.pendingRecord.sourceType == "webURL",
+                   let urlString = result.webURLString {
+                    if seenWebURLPayloads.contains(urlString) {
+                        if let duplicateURL = result.pendingRecord.resolvedFileURL() {
+                            try? FileManager.default.removeItem(at: duplicateURL)
+                        }
+                        continue
+                    }
+                    seenWebURLPayloads.insert(urlString)
+                }
                 SharedAppGroup.enqueuePendingShareImport(result.pendingRecord)
                 importedSummaries.append(result.summary)
             }
         }
 
         if importedSummaries.isEmpty {
-            viewModel.state = .failed("Định dạng được chia sẻ chưa được hỗ trợ. Hỗ trợ .epub, .txt, .json và văn bản.")
+            viewModel.state = .failed(
+                "Định dạng được chia sẻ chưa được hỗ trợ. Hỗ trợ .epub, .txt, .json, văn bản và liên kết web Safari."
+            )
             return
         }
 
@@ -136,6 +149,17 @@ public final class ShareViewController: UIViewController {
     private struct ExtractedResult: Sendable {
         let pendingRecord: PendingShareImport
         let summary: ShareImportSummaryItem
+        let webURLString: String?
+
+        init(
+            pendingRecord: PendingShareImport,
+            summary: ShareImportSummaryItem,
+            webURLString: String? = nil
+        ) {
+            self.pendingRecord = pendingRecord
+            self.summary = summary
+            self.webURLString = webURLString
+        }
     }
 
     private static func extractPayload(
@@ -196,6 +220,14 @@ public final class ShareViewController: UIViewController {
             }
         }
 
+        // Prioritize web URLs (e.g. Safari shares attaching both public.url and public.plain-text)
+        // before falling back to plain text/data.
+        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+            if let result = await extractURLItem(provider: provider, inboxURL: inboxURL) {
+                return result
+            }
+        }
+
         if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
             if let result = await extractTextOrFile(
                 provider: provider,
@@ -212,12 +244,6 @@ public final class ShareViewController: UIViewController {
                 typeIdentifier: UTType.text.identifier,
                 inboxURL: inboxURL
             ) {
-                return result
-            }
-        }
-
-        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            if let result = await extractURLItem(provider: provider, inboxURL: inboxURL) {
                 return result
             }
         }
@@ -314,28 +340,25 @@ public final class ShareViewController: UIViewController {
             provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
                 if let text = item as? String {
                     continuation.resume(
-                        returning: persistRawText(
+                        returning: persistTextOrWebURL(
                             text,
                             suggestedName: suggestedName,
-                            sourceType: "text",
                             inboxURL: inboxURL
                         )
                     )
                 } else if let attributed = item as? NSAttributedString {
                     continuation.resume(
-                        returning: persistRawText(
+                        returning: persistTextOrWebURL(
                             attributed.string,
                             suggestedName: suggestedName,
-                            sourceType: "text",
                             inboxURL: inboxURL
                         )
                     )
                 } else if let data = item as? Data, let text = decodeTextData(data) {
                     continuation.resume(
-                        returning: persistRawText(
+                        returning: persistTextOrWebURL(
                             text,
                             suggestedName: suggestedName,
-                            sourceType: "text",
                             inboxURL: inboxURL
                         )
                     )
@@ -407,16 +430,27 @@ public final class ShareViewController: UIViewController {
                     return
                 }
 
-                let title = suggestedName ?? url.host ?? "Liên kết đã chia sẻ"
-                let content = "\(title)\n\(url.absoluteString)"
-                continuation.resume(
-                    returning: persistRawText(
-                        content,
-                        suggestedName: title,
-                        sourceType: "url",
-                        inboxURL: inboxURL
+                let title = suggestedName ?? url.host ?? "Liên kết web"
+                let scheme = url.scheme?.lowercased()
+                if scheme == "http" || scheme == "https" {
+                    continuation.resume(
+                        returning: persistRawText(
+                            url.absoluteString,
+                            suggestedName: title,
+                            sourceType: "webURL",
+                            inboxURL: inboxURL
+                        )
                     )
-                )
+                } else {
+                    continuation.resume(
+                        returning: persistRawText(
+                            url.absoluteString,
+                            suggestedName: title,
+                            sourceType: "url",
+                            inboxURL: inboxURL
+                        )
+                    )
+                }
             }
         }
     }
@@ -534,6 +568,38 @@ public final class ShareViewController: UIViewController {
         }
     }
 
+    private static func persistTextOrWebURL(
+        _ rawText: String,
+        suggestedName: String?,
+        inboxURL: URL
+    ) -> ExtractedResult? {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty,
+           !trimmed.contains(where: \.isNewline),
+           !trimmed.contains(where: \.isWhitespace),
+           let url = URL(string: trimmed),
+           let scheme = url.scheme?.lowercased(),
+           (scheme == "http" || scheme == "https"),
+           url.host != nil {
+            let title = (suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? suggestedName!
+                : (url.host ?? "Liên kết web")
+            return persistRawText(
+                url.absoluteString,
+                suggestedName: title,
+                sourceType: "webURL",
+                inboxURL: inboxURL
+            )
+        }
+
+        return persistRawText(
+            rawText,
+            suggestedName: suggestedName,
+            sourceType: "text",
+            inboxURL: inboxURL
+        )
+    }
+
     private static func persistRawText(
         _ rawText: String,
         suggestedName: String?,
@@ -575,7 +641,11 @@ public final class ShareViewController: UIViewController {
                 suggestedTitle: title,
                 byteCount: Int64(data.count)
             )
-            return ExtractedResult(pendingRecord: pending, summary: summary)
+            return ExtractedResult(
+                pendingRecord: pending,
+                summary: summary,
+                webURLString: sourceType == "webURL" ? trimmed : nil
+            )
         } catch {
             return nil
         }

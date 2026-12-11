@@ -459,6 +459,110 @@ final class AudioTTSTests: XCTestCase {
         XCTAssertEqual(envelope.engineLabel, "Google Dịch (Dự phòng)")
         XCTAssertFalse(envelope.shouldPersistCache)
     }
+
+    // MARK: - OfflineAudioVault & OfflineVoicePackManager
+
+    func testOfflineAudioVaultStoreLookupSummariesAndDeletion() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacThanhOfflineVaultTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let vault = OfflineAudioVault(baseDirectoryURL: tempDir)
+        let sampleA = Data(repeating: 0xAA, count: 128)
+        let sampleB = Data(repeating: 0xBB, count: 256)
+        let sampleC = Data(repeating: 0xCC, count: 64)
+
+        _ = try await vault.store(
+            data: sampleA,
+            novelId: "novel-1",
+            chapterIndex: 1,
+            sentenceIndex: 0,
+            voiceId: "tiktok-huong",
+            fileExtension: "mp3"
+        )
+        _ = try await vault.store(
+            data: sampleB,
+            novelId: "novel-1",
+            chapterIndex: 3,
+            sentenceIndex: 2,
+            voiceId: "tiktok-huong",
+            fileExtension: "mp3"
+        )
+        _ = try await vault.store(
+            data: sampleC,
+            novelId: "novel-2",
+            chapterIndex: 1,
+            sentenceIndex: 0,
+            voiceId: "edge-emma",
+            fileExtension: "wav"
+        )
+
+        let hit = await vault.cachedFileURL(
+            novelId: "novel-1",
+            chapterIndex: 3,
+            sentenceIndex: 2,
+            voiceId: "tiktok-huong"
+        )
+        XCTAssertNotNil(hit)
+        let miss = await vault.cachedFileURL(
+            novelId: "novel-1",
+            chapterIndex: 3,
+            sentenceIndex: 2,
+            voiceId: "tiktok-bv560"
+        )
+        XCTAssertNil(miss)
+
+        let indices = await vault.downloadedChapterIndices(for: "novel-1")
+        XCTAssertEqual(indices, Set([1, 3]))
+
+        let novel1Bytes = await vault.totalBytes(for: "novel-1")
+        XCTAssertEqual(novel1Bytes, 384)
+
+        let summaries = await vault.storageSummaries()
+        XCTAssertEqual(summaries.count, 2)
+        XCTAssertEqual(summaries[0].novelId, "novel-1")
+        XCTAssertEqual(summaries[0].fileCount, 2)
+        XCTAssertEqual(summaries[0].bytes, 384)
+
+        try await vault.deleteOfflineAudio(for: "novel-1")
+        let afterDeleteNovel1 = await vault.totalBytes(for: "novel-1")
+        XCTAssertEqual(afterDeleteNovel1, 0)
+        let remainingSummaries = await vault.storageSummaries()
+        XCTAssertEqual(remainingSummaries.count, 1)
+        XCTAssertEqual(remainingSummaries[0].novelId, "novel-2")
+
+        try await vault.deleteAll()
+        let emptySummaries = await vault.storageSummaries()
+        XCTAssertTrue(emptySummaries.isEmpty)
+    }
+
+    @MainActor
+    func testOfflineVoicePackManagerCatalogAndSystemVoiceDetection() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacThanhOfflineVoicesTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let manager = OfflineVoicePackManager(baseDirectoryURL: tempDir)
+        XCTAssertEqual(manager.packs.count, 2)
+        XCTAssertEqual(manager.packs.map(\.id), ["vi_VN-vais1000-medium", "vi_VN-25hours_single-low"])
+        XCTAssertTrue(manager.packs.allSatisfy { !$0.isInstalled })
+        XCTAssertEqual(manager.totalInstalledBytes, 0)
+
+        manager.refreshSystemVoices()
+        XCTAssertFalse(manager.bestSystemVoiceName.isEmpty)
+        XCTAssertTrue(OfflineVoiceQualityTier.allCases.contains(manager.systemQualityTier))
+
+        // Verify tier mapping & ranking invariants
+        XCTAssertGreaterThan(
+            OfflineVoicePackManager.qualityRank(.premium),
+            OfflineVoicePackManager.qualityRank(.enhanced)
+        )
+        XCTAssertGreaterThan(
+            OfflineVoicePackManager.qualityRank(.enhanced),
+            OfflineVoicePackManager.qualityRank(.default)
+        )
+        XCTAssertEqual(OfflineVoicePackManager.qualityTier(for: []), .unavailable)
+    }
 }
 
 private final class AudioMockURLProtocol: URLProtocol {

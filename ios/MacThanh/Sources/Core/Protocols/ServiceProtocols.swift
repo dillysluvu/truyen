@@ -182,3 +182,24 @@ public protocol AIServiceProviding: Sendable {
 public protocol PronunciationApplying: Sendable {
     func applyRules(_ rules: [PronunciationRuleDTO], to text: String) -> String
 }
+
+// MARK: - Web Scraper & Cloud Sync Protocols
+
+public protocol WebNovelScraping: Sendable {
+    func previewNovel(from url: URL) async throws -> WebNovelPreview
+    func fetchChapters(
+        from preview: WebNovelPreview,
+        range: ClosedRange<Int>?,
+        onProgress: (@Sendable (Int, Int) -> Void)?
+    ) async throws -> ParsedImportResult
+    func checkNewChapters(
+        for novel: NovelDTO,
+        existingChapterCount: Int
+    ) async throws -> [ParsedChapterInput]
+}
+
+public protocol CloudSyncing: Sendable {
+    func push(payload: SyncPayload) async throws
+    func pull() async throws -> SyncPayload?
+    func testConnection() async throws -> String
+}

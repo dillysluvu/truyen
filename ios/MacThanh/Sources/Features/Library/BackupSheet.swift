@@ -7,7 +7,6 @@ public struct BackupSheet: View {
 
     @State private var exportedFileURL: URL?
     @State private var backupSummary: BackupPayload?
-    @State private var showRestorePicker: Bool = false
     @State private var pendingRestoreBackup: BackupPayload?
     @State private var statusMessage: String?
     @State private var errorMessage: String?
@@ -48,7 +47,18 @@ public struct BackupSheet: View {
 
                 Section {
                     Button {
-                        showRestorePicker = true
+                        DocumentPickerPresenter.present(
+                            contentTypes: MacThanhDocumentTypes.backupJsonTypes,
+                            onPick: { localURL in
+                                Task {
+                                    defer { try? FileManager.default.removeItem(at: localURL) }
+                                    await handleRestoreURL(localURL)
+                                }
+                            },
+                            onError: { error in
+                                errorMessage = error.localizedDescription
+                            }
+                        )
                     } label: {
                         Label("Chọn tệp sao lưu (.json) để khôi phục", systemImage: "arrow.down.doc")
                             .foregroundStyle(palette.accent)
@@ -87,18 +97,6 @@ public struct BackupSheet: View {
             }
             .task {
                 await prepareBackupFile()
-            }
-            .sheet(isPresented: $showRestorePicker) {
-                DocumentFilePicker(
-                    contentTypes: MacThanhDocumentTypes.backupJsonTypes,
-                    onPick: { url in
-                        showRestorePicker = false
-                        Task { await handleRestoreURL(url) }
-                    },
-                    onCancel: {
-                        showRestorePicker = false
-                    }
-                )
             }
             .confirmationDialog(
                 "Khôi phục từ bản sao lưu?",

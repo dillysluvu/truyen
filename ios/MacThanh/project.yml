@@ -11,8 +11,8 @@ settings:
   base:
     SWIFT_VERSION: "5.10"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.2.0"
+    CURRENT_PROJECT_VERSION: "3"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 packages:
@@ -102,6 +102,22 @@ targets:
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - public.plain-text
+          - CFBundleTypeName: JSON Document
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.json
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.idpf.epub-container
+            UTTypeDescription: EPUB Document
+            UTTypeConformsTo:
+              - public.zip-archive
+              - public.data
+              - public.content
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - epub
+              public.mime-type:
+                - application/epub+zip
     dependencies:
       - package: ZIPFoundation
       - target: MacThanhWidgets
@@ -179,6 +195,8 @@ targets:
             NSExtensionActivationRule:
               NSExtensionActivationSupportsFileWithMaxCount: 5
               NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
     dependencies:
       - sdk: UniformTypeIdentifiers.framework
       - sdk: ActivityKit.framework

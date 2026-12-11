@@ -3,8 +3,17 @@ import UIKit
 
 public struct AddNovelSheet: View {
     private enum InputMode: String, CaseIterable, Identifiable {
-        case file = "Nhập từ Tệp"
-        case paste = "Dán văn bản"
+        case file = "Từ Tệp"
+        case web = "Từ Web"
+        case paste = "Dán chữ"
+        var id: String { rawValue }
+    }
+
+    private enum WebChapterRangePreset: String, CaseIterable, Identifiable {
+        case first50 = "1–50"
+        case first100 = "1–100"
+        case all = "Tất cả"
+        case custom = "Tùy chỉnh"
         var id: String { rawValue }
     }
 
@@ -13,9 +22,18 @@ public struct AddNovelSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var mode: InputMode = .file
-    @State private var showDocumentPicker: Bool = false
     @State private var selectedFileName: String?
     @State private var parsedResult: ParsedImportResult?
+
+    // Web URL Scraper state
+    @State private var webURLInput: String = ""
+    @State private var isPreviewingWeb: Bool = false
+    @State private var webPreview: WebNovelPreview?
+    @State private var webRangePreset: WebChapterRangePreset = .first50
+    @State private var customStartChapter: Int = 1
+    @State private var customEndChapter: Int = 50
+    @State private var webFetchProgressText: String?
+    @State private var webFetchFraction: Double = 0
 
     @State private var title: String = ""
     @State private var author: String = ""
@@ -57,9 +75,12 @@ public struct AddNovelSheet: View {
                         errorBanner(errorMessage)
                     }
 
-                    if mode == .file {
+                    switch mode {
+                    case .file:
                         fileImportCard
-                    } else {
+                    case .web:
+                        webImportCard
+                    case .paste:
                         pasteTextCard
                     }
 
@@ -77,26 +98,24 @@ public struct AddNovelSheet: View {
                     Button("Đóng") { dismiss() }
                 }
             }
-            .sheet(isPresented: $showDocumentPicker) {
-                DocumentFilePicker(
-                    contentTypes: MacThanhDocumentTypes.novelImportTypes,
-                    onPick: { url in
-                        showDocumentPicker = false
-                        Task { await handlePickedURL(url) }
-                    },
-                    onCancel: {
-                        showDocumentPicker = false
-                    }
-                )
-            }
         }
     }
+
+    // MARK: - File Tab
 
     private var fileImportCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             Button {
                 errorMessage = nil
-                showDocumentPicker = true
+                DocumentPickerPresenter.present(
+                    contentTypes: MacThanhDocumentTypes.novelImportTypes,
+                    onPick: { localURL in
+                        Task { await handlePickedURL(localURL) }
+                    },
+                    onError: { error in
+                        errorMessage = "Không thể đọc tệp đã chọn: \(error.localizedDescription)"
+                    }
+                )
             } label: {
                 VStack(spacing: 10) {
                     ZStack {
@@ -113,11 +132,15 @@ public struct AddNovelSheet: View {
                         }
                     }
 
-                    Text(parsedResult == nil ? "Chọn tệp từ Tệp / iCloud Drive" : (selectedFileName ?? "Chọn tệp khác"))
-                        .font(FontRegistrar.font(for: .beVietnamPro, size: 15, weight: .semibold))
-                        .foregroundStyle(palette.text)
+                    Text(
+                        isParsingFile
+                            ? "Đang giải nén và phân tích tệp EPUB..."
+                            : (parsedResult == nil ? "Chọn tệp từ Tệp / iCloud Drive" : (selectedFileName ?? "Chọn tệp khác"))
+                    )
+                    .font(FontRegistrar.font(for: .beVietnamPro, size: 15, weight: .semibold))
+                    .foregroundStyle(palette.text)
 
-                    Text("Hỗ trợ EPUB, TXT (UTF-8/UTF-16), và JSON sao lưu")
+                    Text("Hỗ trợ EPUB, TXT (UTF-8/UTF-16/1258), và JSON sao lưu")
                         .font(FontRegistrar.font(for: .beVietnamPro, size: 12))
                         .foregroundStyle(palette.muted)
 
@@ -174,6 +197,141 @@ public struct AddNovelSheet: View {
                 .strokeBorder(palette.border, lineWidth: 1)
         )
     }
+
+    // MARK: - Web URL Tab
+
+    private var webImportCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Nhập liên kết truyện hoặc trang chương")
+                .font(FontRegistrar.font(for: .beVietnamPro, size: 14, weight: .semibold))
+                .foregroundStyle(palette.text)
+
+            HStack(spacing: 8) {
+                TextField("https://truyenfull.vision/...", text: $webURLInput)
+                    .font(.system(.subheadline, design: .monospaced))
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(palette.border, lineWidth: 1)
+                    )
+
+                Button {
+                    if let pasted = UIPasteboard.general.string {
+                        webURLInput = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+                        errorMessage = nil
+                    }
+                } label: {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(10)
+                        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(palette.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dán liên kết")
+            }
+
+            Button {
+                Task { await previewWebNovel() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isPreviewingWeb {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "globe")
+                    }
+                    Text(isPreviewingWeb ? "Đang phân tích trang web..." : "Phân tích mục lục / chương")
+                        .font(FontRegistrar.font(for: .beVietnamPro, size: 13, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .foregroundStyle(palette.accent)
+            }
+            .buttonStyle(.plain)
+            .disabled(isPreviewingWeb || isSaving || webURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            if let preview = webPreview {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        BookCoverView(
+                            title: preview.title,
+                            author: preview.author,
+                            coverUrl: preview.coverURL ?? "",
+                            coverAccent: "#2C6B49",
+                            cornerRadius: 8
+                        )
+                        .frame(width: 52)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(preview.title)
+                                .font(FontRegistrar.font(for: .literata, size: 15, weight: .bold))
+                                .foregroundStyle(palette.text)
+                                .lineLimit(2)
+                            if !preview.author.isEmpty {
+                                Text(preview.author)
+                                    .font(.caption)
+                                    .foregroundStyle(palette.muted)
+                            }
+                            Text(preview.isSingleChapter ? "Trang đơn (1 chương)" : "Tìm thấy \(preview.chapters.count) chương")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(palette.accentSoft, in: Capsule())
+                        }
+                    }
+
+                    if !preview.isSingleChapter && preview.chapters.count > 1 {
+                        Picker("Phạm vi tải", selection: $webRangePreset) {
+                            ForEach(WebChapterRangePreset.allCases) { preset in
+                                Text(preset.rawValue).tag(preset)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+
+                        if webRangePreset == .custom {
+                            HStack(spacing: 12) {
+                                Stepper("Từ: \(customStartChapter)", value: $customStartChapter, in: 1...max(1, preview.chapters.count))
+                                    .font(.caption)
+                                Stepper("Đến: \(customEndChapter)", value: $customEndChapter, in: customStartChapter...max(customStartChapter, preview.chapters.count))
+                                    .font(.caption)
+                            }
+                        }
+                    }
+
+                    if let progressText = webFetchProgressText {
+                        VStack(alignment: .leading, spacing: 5) {
+                            ProgressView(value: webFetchFraction)
+                                .tint(palette.accent)
+                            Text(progressText)
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
+                        }
+                    }
+                }
+                .padding(12)
+                .background(palette.surfaceElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(palette.border, lineWidth: 1)
+                )
+            }
+        }
+        .padding(14)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(palette.border, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Paste Tab
 
     private var pasteTextCard: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -245,6 +403,8 @@ public struct AddNovelSheet: View {
         )
     }
 
+    // MARK: - Metadata & Save
+
     private var metadataCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -303,7 +463,7 @@ public struct AddNovelSheet: View {
                 } else {
                     Image(systemName: "checkmark.circle.fill")
                 }
-                Text(isSaving ? "Đang lưu vào Tủ Sách..." : "Lưu vào Tủ Sách & Đọc ngay")
+                Text(isSaving ? "Đang tải & lưu vào Tủ Sách..." : "Lưu vào Tủ Sách & Đọc ngay")
                     .font(FontRegistrar.font(for: .beVietnamPro, size: 15, weight: .semibold))
             }
             .frame(maxWidth: .infinity)
@@ -317,7 +477,7 @@ public struct AddNovelSheet: View {
             )
         }
         .buttonStyle(.plain)
-        .disabled(isSaving || isParsingFile || !canSave)
+        .disabled(isSaving || isParsingFile || isPreviewingWeb || !canSave)
     }
 
     private func formatChip(_ label: String) -> some View {
@@ -367,6 +527,8 @@ public struct AddNovelSheet: View {
         switch mode {
         case .file:
             return parsedResult != nil
+        case .web:
+            return webPreview != nil
         case .paste:
             return !rawContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -376,23 +538,31 @@ public struct AddNovelSheet: View {
         if let parsedResult, let firstChapter = parsedResult.chapters.first {
             return firstChapter.paragraphs.prefix(12).joined(separator: "\n")
         }
+        if let webPreview {
+            return "\(webPreview.title)\n\(webPreview.description)"
+        }
         return String(rawContent.prefix(2500))
     }
 
-    private func handlePickedURL(_ url: URL) async {
+    // MARK: - Actions
+
+    private func handlePickedURL(_ localURL: URL) async {
         errorMessage = nil
         isParsingFile = true
-        defer { isParsingFile = false }
+        defer {
+            isParsingFile = false
+            try? FileManager.default.removeItem(at: localURL)
+        }
 
         do {
-            let outcome = try await environment.importer.parseFile(at: url)
+            let outcome = try await environment.importer.parseFile(at: localURL)
             switch outcome {
             case .novel(let parsed):
                 guard !parsed.chapters.isEmpty else {
                     errorMessage = "Tệp không chứa nội dung chương hợp lệ."
                     return
                 }
-                selectedFileName = url.lastPathComponent
+                selectedFileName = localURL.lastPathComponent
                 parsedResult = parsed
                 title = parsed.suggestedTitle
                 author = parsed.suggestedAuthor ?? ""
@@ -405,6 +575,50 @@ public struct AddNovelSheet: View {
             }
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func previewWebNovel() async {
+        errorMessage = nil
+        let trimmed = webURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed) else {
+            errorMessage = "Liên kết web không hợp lệ."
+            return
+        }
+
+        isPreviewingWeb = true
+        defer { isPreviewingWeb = false }
+
+        do {
+            let preview = try await environment.webScraper.previewNovel(from: url)
+            webPreview = preview
+            customStartChapter = 1
+            customEndChapter = min(50, max(1, preview.chapters.count))
+            if title.isEmpty { title = preview.title }
+            if author.isEmpty { author = preview.author }
+            if descriptionText.isEmpty { descriptionText = preview.description }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func selectedWebRange(for preview: WebNovelPreview) -> ClosedRange<Int>? {
+        if preview.isSingleChapter || preview.chapters.count <= 1 {
+            return nil
+        }
+        let maxCount = preview.chapters.count
+        switch webRangePreset {
+        case .first50:
+            return 1...min(50, maxCount)
+        case .first100:
+            return 1...min(100, maxCount)
+        case .all:
+            return nil
+        case .custom:
+            let start = min(max(1, customStartChapter), maxCount)
+            let end = min(max(start, customEndChapter), maxCount)
+            return start...end
         }
     }
 
@@ -447,9 +661,31 @@ public struct AddNovelSheet: View {
 
         do {
             var finalParsed: ParsedImportResult
-            if mode == .file, let existing = parsedResult {
+            var sourceURLToSave: String?
+
+            switch mode {
+            case .file:
+                guard let existing = parsedResult else { return }
                 finalParsed = existing
-            } else {
+
+            case .web:
+                guard let preview = webPreview else { return }
+                sourceURLToSave = preview.sourceURL
+                let range = selectedWebRange(for: preview)
+                webFetchFraction = 0.02
+                webFetchProgressText = "Đang tải chương 0/\(range?.count ?? preview.chapters.count)..."
+                finalParsed = try await environment.webScraper.fetchChapters(
+                    from: preview,
+                    range: range
+                ) { done, total in
+                    Task { @MainActor in
+                        let safeTotal = max(1, total)
+                        webFetchFraction = Double(done) / Double(safeTotal)
+                        webFetchProgressText = "Đang tải chương \(done)/\(safeTotal)..."
+                    }
+                }
+
+            case .paste:
                 let trimmedRaw = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmedRaw.isEmpty else {
                     errorMessage = "Vui lòng dán nội dung truyện trước khi lưu."
@@ -474,7 +710,7 @@ public struct AddNovelSheet: View {
                 finalParsed.suggestedDescription = trimmedDesc
             }
 
-            let novel = try await environment.persistParsedNovel(finalParsed)
+            let novel = try await environment.persistParsedNovel(finalParsed, sourceURL: sourceURLToSave)
             await environment.refreshLibrary()
             await environment.syncWidgetSnapshot()
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()

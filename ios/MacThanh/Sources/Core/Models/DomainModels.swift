@@ -69,6 +69,45 @@ public enum ReaderFontId: String, Codable, Sendable, CaseIterable, Identifiable 
     }
 }
 
+public enum ReaderReadingMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case scroll = "scroll"
+    case paged = "paged"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .scroll: return "Cuộn dọc"
+        case .paged: return "Lật trang ngang"
+        }
+    }
+}
+
+public enum CloudSyncProviderKind: String, Codable, CaseIterable, Sendable, Identifiable {
+    case none = "none"
+    case webdav = "webdav"
+    case githubGist = "githubGist"
+    case lanWebServer = "lanWebServer"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .none: return "Tắt"
+        case .webdav: return "WebDAV"
+        case .githubGist: return "GitHub Gist"
+        case .lanWebServer: return "LAN Web Server"
+        }
+    }
+}
+
+public enum OfflineVoiceQualityTier: String, Codable, Sendable, CaseIterable {
+    case premium = "premium"
+    case enhanced = "enhanced"
+    case standard = "standard"
+    case unavailable = "unavailable"
+}
+
 // MARK: - Narration, Ambient & TTS Enums
 
 public enum NarrationStyleId: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -431,6 +470,8 @@ public struct ReaderSettings: Codable, Sendable, Equatable {
     public var azureSpeechRegion: String?
     public var tts: TTSSettings
     public var updatedAt: Int64
+    public var readingMode: ReaderReadingMode
+    public var autoScrollSpeed: Double
 
     public static let `default` = ReaderSettings(
         id: "default",
@@ -447,7 +488,9 @@ public struct ReaderSettings: Codable, Sendable, Equatable {
         azureSpeechKey: nil,
         azureSpeechRegion: nil,
         tts: .default,
-        updatedAt: 0
+        updatedAt: 0,
+        readingMode: .scroll,
+        autoScrollSpeed: 1.0
     )
 
     private enum CodingKeys: String, CodingKey {
@@ -466,6 +509,8 @@ public struct ReaderSettings: Codable, Sendable, Equatable {
         case azureSpeechRegion
         case tts
         case updatedAt
+        case readingMode
+        case autoScrollSpeed
     }
 
     public init(
@@ -483,7 +528,9 @@ public struct ReaderSettings: Codable, Sendable, Equatable {
         azureSpeechKey: String? = nil,
         azureSpeechRegion: String? = nil,
         tts: TTSSettings = .default,
-        updatedAt: Int64 = 0
+        updatedAt: Int64 = 0,
+        readingMode: ReaderReadingMode = .scroll,
+        autoScrollSpeed: Double = 1.0
     ) {
         self.id = id
         self.theme = theme
@@ -500,6 +547,8 @@ public struct ReaderSettings: Codable, Sendable, Equatable {
         self.azureSpeechRegion = azureSpeechRegion
         self.tts = tts
         self.updatedAt = updatedAt
+        self.readingMode = readingMode
+        self.autoScrollSpeed = min(3.0, max(0.5, autoScrollSpeed))
     }
 
     public init(from decoder: Decoder) throws {
@@ -520,6 +569,9 @@ public struct ReaderSettings: Codable, Sendable, Equatable {
         self.azureSpeechRegion = try container.decodeIfPresent(String.self, forKey: .azureSpeechRegion)
         self.tts = try container.decodeIfPresent(TTSSettings.self, forKey: .tts) ?? def.tts
         self.updatedAt = try container.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? def.updatedAt
+        self.readingMode = try container.decodeIfPresent(ReaderReadingMode.self, forKey: .readingMode) ?? def.readingMode
+        let decodedScrollSpeed = try container.decodeIfPresent(Double.self, forKey: .autoScrollSpeed) ?? def.autoScrollSpeed
+        self.autoScrollSpeed = min(3.0, max(0.5, decodedScrollSpeed))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -537,6 +589,8 @@ public struct ReaderSettings: Codable, Sendable, Equatable {
         // Secret keys are intentionally omitted from encoded wire payloads.
         try container.encode(tts, forKey: .tts)
         try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(readingMode, forKey: .readingMode)
+        try container.encode(autoScrollSpeed, forKey: .autoScrollSpeed)
     }
 
     public func sanitizedForSync() -> SyncSettingsDTO {
@@ -550,7 +604,9 @@ public struct ReaderSettings: Codable, Sendable, Equatable {
             contentWidth: contentWidth,
             blueLightFilter: blueLightFilter,
             sidebarPinned: sidebarPinned,
-            tts: tts
+            tts: tts,
+            readingMode: readingMode,
+            autoScrollSpeed: autoScrollSpeed
         )
     }
 
@@ -569,6 +625,10 @@ public struct ReaderSettings: Codable, Sendable, Equatable {
             resolved.voiceId = VietnameseNeuralVoices.resolveSupportedVoiceId(tts.voiceId)
             self.tts = resolved
         }
+        if let readingMode = sync.readingMode { self.readingMode = readingMode }
+        if let autoScrollSpeed = sync.autoScrollSpeed {
+            self.autoScrollSpeed = min(3.0, max(0.5, autoScrollSpeed))
+        }
         self.updatedAt = EpochMillis.now()
     }
 }
@@ -585,6 +645,8 @@ public struct SyncSettingsDTO: Codable, Sendable, Equatable {
     public var blueLightFilter: Double?
     public var sidebarPinned: Bool?
     public var tts: TTSSettings?
+    public var readingMode: ReaderReadingMode?
+    public var autoScrollSpeed: Double?
 
     public init(
         theme: ReaderThemeId? = nil,
@@ -596,7 +658,9 @@ public struct SyncSettingsDTO: Codable, Sendable, Equatable {
         contentWidth: Double? = nil,
         blueLightFilter: Double? = nil,
         sidebarPinned: Bool? = nil,
-        tts: TTSSettings? = nil
+        tts: TTSSettings? = nil,
+        readingMode: ReaderReadingMode? = nil,
+        autoScrollSpeed: Double? = nil
     ) {
         self.theme = theme
         self.fontFamily = fontFamily
@@ -608,6 +672,8 @@ public struct SyncSettingsDTO: Codable, Sendable, Equatable {
         self.blueLightFilter = blueLightFilter
         self.sidebarPinned = sidebarPinned
         self.tts = tts
+        self.readingMode = readingMode
+        self.autoScrollSpeed = autoScrollSpeed
     }
 }
 
@@ -626,6 +692,7 @@ public struct NovelDTO: Identifiable, Codable, Sendable, Equatable {
     public var isSeeded: Bool?
     public var createdAt: Int64
     public var updatedAt: Int64
+    public var sourceURL: String?
 
     public init(
         id: String,
@@ -639,7 +706,8 @@ public struct NovelDTO: Identifiable, Codable, Sendable, Equatable {
         chapterCount: Int = 0,
         isSeeded: Bool? = nil,
         createdAt: Int64 = EpochMillis.now(),
-        updatedAt: Int64 = EpochMillis.now()
+        updatedAt: Int64 = EpochMillis.now(),
+        sourceURL: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -653,6 +721,7 @@ public struct NovelDTO: Identifiable, Codable, Sendable, Equatable {
         self.isSeeded = isSeeded
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.sourceURL = sourceURL
     }
 }
 
@@ -1109,5 +1178,117 @@ public struct AICacheEntryDTO: Identifiable, Codable, Sendable, Equatable {
         self.term = term
         self.result = result
         self.updatedAt = updatedAt
+    }
+}
+
+// MARK: - Cloud/LAN Auto-Sync, Web Scraper & Offline Voice Contracts
+
+/// Secret-free Cloud/LAN sync configuration. Passwords and personal access tokens stay in Keychain.
+public struct CloudSyncConfig: Codable, Sendable, Equatable {
+    public var provider: CloudSyncProviderKind
+    public var autoSyncEnabled: Bool
+    public var endpointURL: String
+    public var username: String
+    public var gistId: String
+    public var lastSyncedAt: Int64?
+
+    public static let `default` = CloudSyncConfig(
+        provider: .none,
+        autoSyncEnabled: false,
+        endpointURL: "",
+        username: "",
+        gistId: "",
+        lastSyncedAt: nil
+    )
+
+    public init(
+        provider: CloudSyncProviderKind = .none,
+        autoSyncEnabled: Bool = false,
+        endpointURL: String = "",
+        username: String = "",
+        gistId: String = "",
+        lastSyncedAt: Int64? = nil
+    ) {
+        self.provider = provider
+        self.autoSyncEnabled = autoSyncEnabled
+        self.endpointURL = endpointURL
+        self.username = username
+        self.gistId = gistId
+        self.lastSyncedAt = lastSyncedAt
+    }
+}
+
+public struct WebChapterLink: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var index: Int
+    public var title: String
+    public var url: String
+
+    public init(
+        id: String = UUID().uuidString,
+        index: Int,
+        title: String,
+        url: String
+    ) {
+        self.id = id
+        self.index = index
+        self.title = title
+        self.url = url
+    }
+}
+
+public struct WebNovelPreview: Codable, Sendable, Equatable {
+    public var sourceURL: String
+    public var title: String
+    public var author: String
+    public var description: String
+    public var coverURL: String?
+    public var chapters: [WebChapterLink]
+    public var isSingleChapter: Bool
+
+    public init(
+        sourceURL: String,
+        title: String,
+        author: String = "",
+        description: String = "",
+        coverURL: String? = nil,
+        chapters: [WebChapterLink] = [],
+        isSingleChapter: Bool = false
+    ) {
+        self.sourceURL = sourceURL
+        self.title = title
+        self.author = author
+        self.description = description
+        self.coverURL = coverURL
+        self.chapters = chapters
+        self.isSingleChapter = isSingleChapter
+    }
+}
+
+public struct OfflineVoicePackInfo: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var description: String
+    public var sizeMB: Double
+    public var downloadURL: String
+    public var configURL: String
+    public var isInstalled: Bool
+
+    public init(
+        id: String,
+        name: String,
+        description: String = "",
+        sizeMB: Double,
+        downloadURL: String,
+        configURL: String,
+        isInstalled: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.sizeMB = sizeMB
+        self.downloadURL = downloadURL
+        self.configURL = configURL
+        self.isInstalled = isInstalled
     }
 }
