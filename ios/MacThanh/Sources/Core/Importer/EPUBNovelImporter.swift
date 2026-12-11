@@ -749,7 +749,6 @@ public struct EPUBNovelImporter: Sendable {
     private func normalizeTokenName(_ name: String) -> String {
         let stripped = VietnameseSpamStripper.stripVietnameseDiacritics(name).lowercased()
         return stripped
-            .replacingOccurrences(of: #"[\s_.]+ "#, with: "-", options: .regularExpression)
             .replacingOccurrences(of: #"[\s_.]+"#, with: "-", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
@@ -934,7 +933,7 @@ public struct EPUBNovelImporter: Sendable {
 
     private func cleanHeadingForMatch(_ text: String) -> String {
         var result = text.precomposedStringWithCanonicalMapping
-            .replacingOccurrences(of: #"[\u{200B}-\u{200D}\u{FEFF}]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "[\u{200B}-\u{200D}\u{FEFF}]", with: "", options: .regularExpression)
             .lowercased()
         let trimChars = CharacterSet(charactersIn: " \t\n\r:：-–—·•.,;!?()[]{}«»\"'“”‘’*#~_=")
         result = result.trimmingCharacters(in: trimChars)

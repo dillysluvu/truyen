@@ -368,7 +368,7 @@ public enum VietnameseSentenceSplitter: Sendable {
     private static func protectNonBreakingDots(_ text: String) -> String {
         var out = text
         // Protect decimal/version numbers like 1.5, 2.0.1, 100.000
-        out = replacingRegex(#"(\d)\.(\d)"#, in: out, with: "$1\(dotPlaceholder)$2")
+        out = replacingRegex(#"(?<=\d)\.(?=\d)"#, in: out, with: dotPlaceholder)
         // Protect abbreviations like TP.HCM, Th.S, TS., v.v.
         out = replacingRegex(abbreviationPattern, in: out, options: [.caseInsensitive]) { match in
             match.replacingOccurrences(of: ".", with: dotPlaceholder)

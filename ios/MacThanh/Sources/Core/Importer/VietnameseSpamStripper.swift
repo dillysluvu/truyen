@@ -64,7 +64,7 @@ public enum VietnameseSpamStripper {
     )
 
     private static let leadingZeroNumberRegex = compile(#"\b0+(\d+)\b"#, caseInsensitive: false)
-    private static let zeroWidthCharsRegex = compile(#"[\u{200B}-\u{200D}\u{FEFF}]"#, caseInsensitive: false)
+    private static let zeroWidthCharsRegex = compile("[\u{200B}-\u{200D}\u{FEFF}]", caseInsensitive: false)
     private static let whitespaceRunRegex = compile(#"\s+"#, caseInsensitive: false)
 
     // MARK: - Public API
