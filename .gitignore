@@ -29,3 +29,9 @@ next-env.d.ts
 # test artifacts
 /test-results/
 /playwright-report/
+
+# iOS build artifacts & downloaded fonts
+ios/MacThanh/Resources/Fonts/*.ttf
+ios/MacThanh/MacThanh.xcodeproj/
+ios/MacThanh/build/
+/MacThanh-unsigned.ipa

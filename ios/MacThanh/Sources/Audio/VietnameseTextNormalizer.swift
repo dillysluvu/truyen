@@ -1,0 +1,385 @@
+import Foundation
+
+/// Normalizes Vietnamese web-novel prose for natural TTS synthesis without altering
+/// the on-screen reader text, and builds valid XML/SSML payloads for Edge Neural TTS.
+public enum VietnameseTextNormalizer: Sendable {
+    private static let romanMap: [Character: Int] = [
+        "I": 1,
+        "V": 5,
+        "X": 10,
+        "L": 50,
+        "C": 100
+    ]
+
+    /// Converts a valid Roman numeral (1...399) into an integer.
+    public static func romanToInt(_ roman: String) -> Int? {
+        let upper = roman.uppercased()
+        guard !upper.isEmpty,
+              upper.allSatisfy({ romanMap[$0] != nil }) else {
+            return nil
+        }
+
+        var total = 0
+        var prev = 0
+        for ch in upper.reversed() {
+            guard let val = romanMap[ch] else { return nil }
+            if val < prev {
+                total -= val
+            } else {
+                total += val
+                prev = val
+            }
+        }
+        return (total > 0 && total <= 399) ? total : nil
+    }
+
+    /// Cleans a single paragraph of web-novel artifacts while keeping dialogue quotes
+    /// and compound hyphens intact for natural Vietnamese narration.
+    public static func normalizeParagraph(_ rawParagraph: String) -> String {
+        var text = rawParagraph
+
+        // Strip decorative dividers & markdown wrappers that sound robotic when spoken
+        text = replacingRegex(#"[*_`~]{2,}"#, in: text, with: " ")
+        text = replacingRegex(#"^[=\-*~_#•·♦◆★☆]{3,}$"#, in: text, with: " ")
+        text = replacingRegex(#"[【】《》〈〉]"#, in: text, with: ", ")
+        text = replacingRegex(#"[\[\]()]"#, in: text, with: ", ")
+
+        // Normalize dialogue quotation marks into standard double quotes so TTS preserves
+        // conversational character inflection vs calm narration
+        text = replacingRegex(#"[“”«»「」『』]"#, in: text, with: "\"")
+        text = replacingRegex(#"\"\s*([^\"\n]+?)\s*\""#, in: text, with: "\"$1\"")
+
+        // Convert Roman numerals following Vietnamese section words (Chương IV -> Chương 4)
+        text = replacingRegex(
+            #"\b(Chương|Hồi|Quyển|Tập|Phần|Đệ)\s+([IVXLC]{1,7})\b"#,
+            in: text,
+            options: [.caseInsensitive]
+        ) { fullMatch, groups in
+            guard groups.count >= 2, let num = romanToInt(groups[1]) else {
+                return fullMatch
+            }
+            return "\(groups[0]) \(num)"
+        }
+
+        // Expand common Vietnamese abbreviations for natural speech
+        text = replacingRegex(#"\bTP\.?\s*HCM\b"#, in: text, options: [.caseInsensitive], with: "Thành phố Hồ Chí Minh")
+        text = replacingRegex(#"\bTP\.\s*"#, in: text, with: "Thành phố ")
+        text = replacingRegex(#"\bPGS\.?\s*TS\.?\b"#, in: text, options: [.caseInsensitive], with: "Phó giáo sư Tiến sĩ")
+        text = replacingRegex(#"\bTh\.?S\.?\b"#, in: text, options: [.caseInsensitive], with: "Thạc sĩ")
+        text = replacingRegex(#"\bv\.v\."#, in: text, options: [.caseInsensitive], with: "vân vân")
+        text = replacingRegex(#"\bVD:"#, in: text, options: [.caseInsensitive], with: "Ví dụ:")
+
+        // Strip leading dialogue dashes cleanly before converting mid-sentence dashes
+        text = replacingRegex(#"^\s*[-–—]+\s+"#, in: text, with: "")
+
+        // Smooth dramatic dashes and ellipses into natural breath pauses (~0.3s comma beat)
+        // while keeping ASCII hyphens intact in compound words (e.g. Hán-Việt) and headings
+        text = replacingRegex(#"\s*[—–]\s*"#, in: text, with: ", ")
+        text = replacingRegex(#"\.{3,}|…+"#, in: text, with: "… ")
+        text = replacingRegex(#"!{2,}"#, in: text, with: "!")
+        text = replacingRegex(#"\?{2,}"#, in: text, with: "?")
+        text = replacingRegex(#"[!?]{2,}"#, in: text, with: "!")
+
+        // Clean colliding commas around terminal punctuation or colons
+        text = replacingRegex(#"([.!?…:])\s*,+"#, in: text, with: "$1")
+        text = replacingRegex(#",+\s*([.!?…])"#, in: text, with: "$1")
+        text = replacingRegex(#",\s*,+"#, in: text, with: ", ")
+        text = replacingRegex(#"\s+([,.;:!?…])"#, in: text, with: "$1")
+        text = replacingRegex(#":(?=[^\s\d])"#, in: text, with: ": ")
+        text = replacingRegex(#"[ \t]+"#, in: text, with: " ")
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Strip leading stray punctuation and dangling trailing commas
+        text = replacingRegex(#"^[,;:\-–—]+\s*"#, in: text, with: "")
+        text = replacingRegex(#",+\s*$"#, in: text, with: "")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Normalizes a full multi-paragraph string for TTS playback while preserving
+    /// paragraph boundaries (`\n\n`) for natural breath pauses.
+    public static func normalizeVietnameseForTTS(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+
+        let cleaned = stripInvalidXmlControlChars(raw)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        let paragraphs = cleaned
+            .components(separatedBy: "\n")
+            .map { normalizeParagraph($0) }
+            .filter { !$0.isEmpty }
+
+        if paragraphs.isEmpty { return "" }
+        if paragraphs.count == 1 { return paragraphs[0] }
+
+        let terminalCharacters: Set<Character> = [".", "!", "?", "…", "\"", ":"]
+        return paragraphs
+            .map { paragraph in
+                if let last = paragraph.last, terminalCharacters.contains(last) {
+                    return paragraph
+                }
+                return "\(paragraph)."
+            }
+            .joined(separator: "\n\n")
+    }
+
+    /// Escapes ONLY `&`, `<`, `>` for XML 1.0 text nodes inside Edge SSML `<prosody>`.
+    /// Raw double quotes (`"`) are intentionally preserved so dialogue inflections
+    /// read cleanly without `&quot;` pre-quote audio glitches.
+    public static func escapeEdgeSsmlText(_ text: String) -> String {
+        stripInvalidXmlControlChars(text)
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    /// Escapes XML attribute values including quotes and apostrophes.
+    public static func escapeXmlAttribute(_ value: String) -> String {
+        stripInvalidXmlControlChars(value)
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
+    /// Builds clean Microsoft Edge SSML with `volume="+0%"`, proper XML escaping of `&`, `<`, `>`,
+    /// preserved raw dialogue quotes, and NO `<lang>` tag (which Edge rejects with close 1007).
+    public static func buildEdgeSsml(
+        text: String,
+        voice: String,
+        rateProsody: String,
+        pitchProsody: String
+    ) -> String {
+        let voiceLocale = extractLocale(from: voice) ?? "en-US"
+        let escapedVoice = escapeXmlAttribute(voice)
+        let escapedPitch = escapeXmlAttribute(pitchProsody)
+        let escapedRate = escapeXmlAttribute(rateProsody)
+        let escapedBody = escapeEdgeSsmlText(text)
+        return "<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xmlns:mstts=\"https://www.w3.org/2001/mstts\" xml:lang=\"\(voiceLocale)\"><voice name=\"\(escapedVoice)\"><prosody pitch=\"\(escapedPitch)\" rate=\"\(escapedRate)\" volume=\"+0%\">\(escapedBody)</prosody></voice></speak>"
+    }
+
+    /// Formats playback speed (`0.75...2.5`) into Edge SSML prosody percentage string.
+    public static func formatRateProsody(_ rate: Double) -> String {
+        let clamped = rate.isFinite ? min(2.5, max(0.75, rate)) : 1.0
+        let deltaPct = Int(((clamped - 1.0) * 100.0).rounded())
+        return deltaPct >= 0 ? "+\(deltaPct)%" : "\(deltaPct)%"
+    }
+
+    /// Formats pitch offset (`-20...20` Hz) into Edge SSML prosody Hz string.
+    public static func formatPitchProsody(_ pitch: Double) -> String {
+        let clamped = pitch.isFinite ? Int(min(20.0, max(-20.0, pitch)).rounded()) : 0
+        return clamped >= 0 ? "+\(clamped)Hz" : "\(clamped)Hz"
+    }
+
+    /// Splits Vietnamese text strictly by UTF-8 byte length (e.g. `<= 270` bytes for TikTok's
+    /// 300-byte upstream limit) at natural sentence/clause/whitespace boundaries.
+    public static func splitChunksByUtf8Bytes(_ text: String, maxBytes: Int) -> [String] {
+        guard maxBytes > 0 else { return [] }
+        let collapsed = replacingRegex(#"[ \t]+"#, in: text.replacingOccurrences(of: "\n", with: " "), with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty else { return [] }
+        if collapsed.utf8.count <= maxBytes {
+            return [collapsed]
+        }
+
+        var chunks: [String] = []
+        var remaining = collapsed
+
+        while !remaining.isEmpty {
+            if remaining.utf8.count <= maxBytes {
+                chunks.append(remaining)
+                break
+            }
+
+            let prefixEnd = maxUtf8PrefixEndIndex(in: remaining, maxBytes: maxBytes)
+            let window = String(remaining[..<prefixEnd])
+            let windowLen = window.count
+            let minBreak = Int(floor(Double(windowLen) * 0.35))
+            var splitIndex: String.Index?
+
+            // 1. Prefer sentence boundary (. ! ? …) followed by space
+            if let sentenceEnd = lastRegexMatchEnd(#".*[.!?…][”\"»)'’\]]*\s+"#, in: window) {
+                let candidateTrimmed = window[..<sentenceEnd].trimmingCharacters(in: .whitespacesAndNewlines)
+                if candidateTrimmed.count >= minBreak {
+                    splitIndex = remaining.index(remaining.startIndex, offsetBy: window[..<sentenceEnd].count)
+                }
+            }
+
+            // 2. Next prefer clause punctuation (; : , — – -) followed by space
+            if splitIndex == nil,
+               let clauseEnd = lastRegexMatchEnd(#".*[;:,—–-]\s+"#, in: window) {
+                let candidateTrimmed = window[..<clauseEnd].trimmingCharacters(in: .whitespacesAndNewlines)
+                if candidateTrimmed.count >= minBreak {
+                    splitIndex = remaining.index(remaining.startIndex, offsetBy: window[..<clauseEnd].count)
+                }
+            }
+
+            // 3. Next prefer whitespace boundary (including right after prefixEnd if next char is space)
+            if splitIndex == nil {
+                if prefixEnd < remaining.endIndex, remaining[prefixEnd] == " " {
+                    splitIndex = prefixEnd
+                } else if let lastSpace = window.lastIndex(of: " ") {
+                    let afterSpace = window.index(after: lastSpace)
+                    let offset = window.distance(from: window.startIndex, to: afterSpace)
+                    splitIndex = offset > 0 ? remaining.index(remaining.startIndex, offsetBy: offset) : prefixEnd
+                } else {
+                    splitIndex = prefixEnd
+                }
+            }
+
+            let resolvedSplit = splitIndex ?? prefixEnd
+            let head = String(remaining[..<resolvedSplit]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !head.isEmpty {
+                chunks.append(head)
+            }
+            remaining = String(remaining[resolvedSplit...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        return chunks
+    }
+
+    /// Splits text into chunks <= `maxChars` characters at natural punctuation or word boundaries.
+    public static func splitShortChunks(_ text: String, maxChars: Int) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, maxChars > 0 else { return [] }
+        if trimmed.count <= maxChars { return [trimmed] }
+
+        var chunks: [String] = []
+        var remaining = trimmed
+
+        while remaining.count > maxChars {
+            let windowEnd = remaining.index(remaining.startIndex, offsetBy: min(remaining.count, maxChars + 1))
+            let window = String(remaining[..<windowEnd])
+            var splitOffset: Int?
+
+            if let punctEnd = lastRegexMatchEnd(#".*[.!?…;:,—–-]\s+"#, in: window) {
+                let trimmedCount = window[..<punctEnd].trimmingCharacters(in: .whitespacesAndNewlines).count
+                if trimmedCount >= Int(floor(Double(maxChars) * 0.35)) {
+                    splitOffset = window.distance(from: window.startIndex, to: punctEnd)
+                }
+            }
+
+            if splitOffset == nil {
+                if let lastSpace = window.lastIndex(of: " ") {
+                    let afterSpace = window.index(after: lastSpace)
+                    let offset = window.distance(from: window.startIndex, to: afterSpace)
+                    splitOffset = offset > 0 ? offset : maxChars
+                } else {
+                    splitOffset = maxChars
+                }
+            }
+
+            let splitIdx = remaining.index(remaining.startIndex, offsetBy: min(remaining.count, splitOffset ?? maxChars))
+            let head = String(remaining[..<splitIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !head.isEmpty {
+                chunks.append(head)
+            }
+            remaining = String(remaining[splitIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if !remaining.isEmpty {
+            chunks.append(remaining)
+        }
+        return chunks
+    }
+
+    // MARK: - Private Helpers
+
+    private static func stripInvalidXmlControlChars(_ input: String) -> String {
+        String(input.unicodeScalars.filter { scalar in
+            let v = scalar.value
+            if v == 0x7F { return false }
+            if v < 0x20 {
+                return v == 0x09 || v == 0x0A || v == 0x0D
+            }
+            return true
+        })
+    }
+
+    private static func extractLocale(from voice: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"\b[a-z]{2,}-[A-Z]{2}\b"#) else {
+            return nil
+        }
+        let range = NSRange(voice.startIndex..<voice.endIndex, in: voice)
+        guard let match = regex.firstMatch(in: voice, range: range),
+              let swiftRange = Range(match.range, in: voice) else {
+            return nil
+        }
+        return String(voice[swiftRange])
+    }
+
+    private static func maxUtf8PrefixEndIndex(in text: String, maxBytes: Int) -> String.Index {
+        var byteCount = 0
+        var lastValid = text.startIndex
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            let nextIdx = text.index(after: idx)
+            let charBytes = text[idx..<nextIdx].utf8.count
+            if byteCount + charBytes > maxBytes {
+                break
+            }
+            byteCount += charBytes
+            lastValid = nextIdx
+            idx = nextIdx
+        }
+        if lastValid == text.startIndex && text.startIndex < text.endIndex {
+            return text.index(after: text.startIndex)
+        }
+        return lastValid
+    }
+
+    private static func lastRegexMatchEnd(_ pattern: String, in text: String) -> String.Index? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, range: range),
+              let swiftRange = Range(match.range, in: text) else {
+            return nil
+        }
+        return swiftRange.upperBound
+    }
+
+    private static func replacingRegex(
+        _ pattern: String,
+        in text: String,
+        options: NSRegularExpression.Options = [],
+        with template: String
+    ) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
+            return text
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: template)
+    }
+
+    private static func replacingRegex(
+        _ pattern: String,
+        in text: String,
+        options: NSRegularExpression.Options = [],
+        transform: (String, [String]) -> String
+    ) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
+            return text
+        }
+        let nsString = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsString.length))
+        guard !matches.isEmpty else { return text }
+
+        let mutable = NSMutableString(string: text)
+        for match in matches.reversed() {
+            let fullMatch = nsString.substring(with: match.range)
+            var groups: [String] = []
+            for idx in 1..<match.numberOfRanges {
+                let groupRange = match.range(at: idx)
+                if groupRange.location != NSNotFound {
+                    groups.append(nsString.substring(with: groupRange))
+                } else {
+                    groups.append("")
+                }
+            }
+            let replacement = transform(fullMatch, groups)
+            mutable.replaceCharacters(in: match.range, with: replacement)
+        }
+        return mutable as String
+    }
+}

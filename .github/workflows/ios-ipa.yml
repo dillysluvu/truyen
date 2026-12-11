@@ -1,0 +1,133 @@
+name: Build Mặc Thanh iOS (.ipa)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios/MacThanh/**"
+      - ".github/workflows/ios-ipa.yml"
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Test & Build Unsigned IPA
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Fetch Vietnamese UIAppFonts
+        run: bash ios/MacThanh/scripts/fetch_fonts.sh
+
+      - name: Verify all UIAppFonts from project.yml exist
+        run: |
+          ruby -ryaml -e '
+            spec = YAML.safe_load(File.read("ios/MacThanh/project.yml"))
+            fonts = spec.dig("targets", "MacThanh", "info", "properties", "UIAppFonts") || []
+            abort("UIAppFonts is empty in project.yml") if fonts.empty?
+            fonts.each do |font|
+              path = File.join("ios/MacThanh/Resources/Fonts", font)
+              unless File.exist?(path) && File.size(path) > 0
+                abort("Missing or empty UIAppFont: #{path}")
+              end
+            end
+            puts "Verified #{fonts.size} UIAppFonts."
+          '
+
+      - name: Generate Xcode project
+        run: |
+          cd ios/MacThanh
+          xcodegen generate --spec project.yml
+
+      - name: Discover available iPhone Simulator
+        id: simulator
+        run: |
+          SIM_ID="$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              nums = [int(x) for x in re.findall(r"\d+", runtime)]
+              version_key = tuple(nums) if nums else (0,)
+              for dev in devices:
+                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
+                      candidates.append((version_key, dev["name"], dev["udid"]))
+          if not candidates:
+              sys.exit(1)
+          candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+          print(candidates[0][2])
+          ')"
+          if [[ -z "${SIM_ID}" ]]; then
+            echo "ERROR: No available iPhone Simulator found." >&2
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "Selected Simulator UDID: ${SIM_ID}"
+          echo "sim_id=${SIM_ID}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run MacThanhTests on iOS Simulator
+        run: |
+          xcodebuild test \
+            -project ios/MacThanh/MacThanh.xcodeproj \
+            -scheme MacThanh \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.sim_id }}" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build unsigned Release iOS app
+        run: |
+          xcodebuild \
+            -project ios/MacThanh/MacThanh.xcodeproj \
+            -scheme MacThanh \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            CODE_SIGNING_ENTITLEMENTS="" \
+            build
+
+      - name: Package MacThanh-unsigned.ipa
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/MacThanh.app"
+          if [[ ! -d "${APP_PATH}" ]]; then
+            echo "ERROR: Built .app not found at ${APP_PATH}" >&2
+            exit 1
+          fi
+
+          rm -rf ipa_staging MacThanh-unsigned.ipa
+          mkdir -p ipa_staging/Payload
+          ditto "${APP_PATH}" "ipa_staging/Payload/MacThanh.app"
+          (
+            cd ipa_staging
+            zip -qry ../MacThanh-unsigned.ipa Payload
+          )
+
+          unzip -l MacThanh-unsigned.ipa | grep "Payload/MacThanh.app/Info.plist"
+          ls -lh MacThanh-unsigned.ipa
+
+      - name: Upload MacThanh-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacThanh-unsigned.ipa
+          path: MacThanh-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Attach MacThanh-unsigned.ipa to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: MacThanh-unsigned.ipa

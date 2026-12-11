@@ -1,0 +1,750 @@
+import SwiftUI
+import UIKit
+
+public struct ReaderView: View {
+    public let novelId: String
+    public let initialChapterIndex: Int?
+    public let initialParagraphIndex: Int?
+
+    @Environment(AppEnvironment.self) private var environment
+    @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlaybackController.self) private var ttsController
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var novel: NovelDTO?
+    @State private var chapters: [ChapterDTO] = []
+    @State private var currentChapter: ChapterDTO?
+    @State private var visibleParagraphIndex: Int = 0
+    @State private var isLoading: Bool = true
+    @State private var isChromeVisible: Bool = true
+
+    @State private var showTocSheet: Bool = false
+    @State private var showBookmarkSheet: Bool = false
+    @State private var showSettingsSheet: Bool = false
+    @State private var showAISheet: Bool = false
+    @State private var aiPrefilledTerm: String?
+
+    @State private var touchToListenEnabled: Bool = false
+    @State private var volumePageTurnEnabled: Bool = false
+    @State private var brightnessHUDValue: CGFloat?
+    @State private var dragStartBrightness: CGFloat?
+
+    @State private var volumeObserver = VolumeButtonObserver()
+    @State private var scrollProxyRef: ScrollViewProxy?
+
+    public init(
+        novelId: String,
+        initialChapterIndex: Int? = nil,
+        initialParagraphIndex: Int? = nil
+    ) {
+        self.novelId = novelId
+        self.initialChapterIndex = initialChapterIndex
+        self.initialParagraphIndex = initialParagraphIndex
+    }
+
+    private var palette: ReaderThemePalette {
+        themeManager.activePalette
+    }
+
+    private var settings: ReaderSettings {
+        themeManager.settings
+    }
+
+    private var activeTTSParagraphIndex: Int? {
+        guard ttsController.currentNovelId == novelId,
+              let chapter = currentChapter,
+              ttsController.currentChapterIndex == chapter.index else {
+            return nil
+        }
+        return ttsController.currentSentence?.paragraphIndex
+    }
+
+    private var activeTTSSpannedParagraphs: Set<Int> {
+        guard ttsController.currentNovelId == novelId,
+              let chapter = currentChapter,
+              ttsController.currentChapterIndex == chapter.index,
+              let sentence = ttsController.currentSentence else {
+            return []
+        }
+        var set: Set<Int> = [sentence.paragraphIndex]
+        if let end = sentence.endParagraphIndex, end >= sentence.paragraphIndex {
+            for idx in sentence.paragraphIndex...end {
+                set.insert(idx)
+            }
+        }
+        if let spans = sentence.paragraphSpans {
+            for span in spans {
+                set.insert(span.paragraphIndex)
+            }
+        }
+        return set
+    }
+
+    public var body: some View {
+        ZStack {
+            palette.bg.ignoresSafeArea()
+
+            if isLoading {
+                ProgressView("Đang mở chương...")
+                    .foregroundStyle(palette.muted)
+            } else if let chapter = currentChapter {
+                readingSurface(chapter: chapter)
+            } else {
+                emptyChapterState
+            }
+
+            leftEdgeBrightnessGestureStrip
+
+            if let brightnessHUDValue {
+                brightnessHUD(brightnessHUDValue)
+                    .transition(.opacity)
+            }
+
+            if isChromeVisible {
+                chromeOverlay
+                    .transition(.opacity)
+            }
+        }
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .statusBarHidden(!isChromeVisible)
+        .task(id: novelId) {
+            await loadInitialContent()
+        }
+        .onAppear {
+            environment.isReaderFocused = true
+            syncKeepAwake()
+            syncVolumeObserver()
+        }
+        .onDisappear {
+            environment.isReaderFocused = false
+            UIApplication.shared.isIdleTimerDisabled = false
+            volumeObserver.stop()
+            Task {
+                await persistProgress()
+                await environment.syncWidgetSnapshot()
+            }
+        }
+        .onChange(of: settings.tts.keepAwake) { _, _ in
+            syncKeepAwake()
+        }
+        .onChange(of: volumePageTurnEnabled) { _, _ in
+            syncVolumeObserver()
+        }
+        .onChange(of: ttsController.playbackState) { _, _ in
+            syncVolumeObserver()
+        }
+        .onChange(of: ttsController.currentChapterIndex) { _, newChapterIndex in
+            guard ttsController.currentNovelId == novelId,
+                  let newChapterIndex,
+                  currentChapter?.index != newChapterIndex else {
+                return
+            }
+            Task {
+                await openChapter(index: newChapterIndex, scrollToParagraph: 0)
+            }
+        }
+        .sheet(isPresented: $showTocSheet) {
+            TocDrawerSheet(
+                novelTitle: novel?.title ?? "Mục lục",
+                chapters: chapters,
+                currentChapterIndex: currentChapter?.index ?? 1,
+                palette: palette
+            ) { selectedIndex in
+                Task { await openChapter(index: selectedIndex, scrollToParagraph: 0) }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showBookmarkSheet) {
+            BookmarkSheet(
+                novelId: novelId,
+                currentChapter: currentChapter,
+                currentParagraphIndex: activeTTSParagraphIndex ?? visibleParagraphIndex,
+                palette: palette,
+                libraryStore: environment.libraryStore
+            ) { bookmark in
+                Task {
+                    await openChapter(
+                        index: bookmark.chapterIndex,
+                        scrollToParagraph: bookmark.paragraphIndex
+                    )
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            ReaderSettingsSheet(
+                touchToListenEnabled: $touchToListenEnabled,
+                volumePageTurnEnabled: $volumePageTurnEnabled
+            )
+            .environment(environment)
+            .environment(themeManager)
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showAISheet) {
+            if let novel, let chapter = currentChapter {
+                let previous = chapters.first(where: { $0.index == chapter.index - 1 })
+                AIAssistSheet(
+                    novel: novel,
+                    currentChapter: chapter,
+                    previousChapter: previous,
+                    initialMode: aiPrefilledTerm == nil ? .summary : .explainTerm,
+                    initialTerm: aiPrefilledTerm ?? "",
+                    palette: palette,
+                    aiService: environment.aiClient,
+                    store: environment.libraryStore,
+                    keychain: environment.keychain,
+                    onChapterSaved: { updatedChapter in
+                        currentChapter = updatedChapter
+                        if let idx = chapters.firstIndex(where: { $0.index == updatedChapter.index }) {
+                            chapters[idx] = updatedChapter
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private func readingSurface(chapter: ChapterDTO) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: paragraphSpacingPoints) {
+                    chapterHeader(chapter)
+
+                    ForEach(Array(chapter.paragraphs.enumerated()), id: \.offset) { index, paragraph in
+                        let isHighlighted = activeTTSSpannedParagraphs.contains(index)
+
+                        paragraphRow(
+                            index: index,
+                            text: paragraph,
+                            isHighlighted: isHighlighted,
+                            chapter: chapter
+                        )
+                        .id(index)
+                        .onAppear {
+                            visibleParagraphIndex = index
+                        }
+                    }
+
+                    chapterFooterNavigation(chapter)
+                }
+                .padding(.horizontal, CGFloat(settings.pageMargin))
+                .padding(.top, 74)
+                .padding(.bottom, 110)
+                .frame(maxWidth: CGFloat(settings.contentWidth), alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if !touchToListenEnabled {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isChromeVisible.toggle()
+                    }
+                }
+            }
+            .onAppear {
+                scrollProxyRef = proxy
+                if let target = initialParagraphIndex, target > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        proxy.scrollTo(target, anchor: .top)
+                    }
+                }
+            }
+            .onChange(of: activeTTSParagraphIndex) { _, newParagraphIndex in
+                guard settings.tts.autoScroll,
+                      let newParagraphIndex else {
+                    return
+                }
+                withAnimation(.easeInOut(duration: 0.32)) {
+                    proxy.scrollTo(newParagraphIndex, anchor: .center)
+                }
+            }
+        }
+    }
+
+    private func chapterHeader(_ chapter: ChapterDTO) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(novel?.title ?? "")
+                .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
+                .foregroundStyle(palette.accent)
+                .textCase(.uppercase)
+
+            Text(chapter.title)
+                .font(FontRegistrar.font(
+                    for: settings.fontFamily,
+                    size: CGFloat(settings.fontSize + 5),
+                    weight: .bold
+                ))
+                .foregroundStyle(palette.text)
+
+            Text("Chương \(chapter.index) · \(chapter.wordCount) chữ")
+                .font(FontRegistrar.font(for: .beVietnamPro, size: 12))
+                .foregroundStyle(palette.muted)
+
+            Divider()
+                .overlay(palette.border)
+                .padding(.top, 4)
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func paragraphRow(
+        index: Int,
+        text: String,
+        isHighlighted: Bool,
+        chapter: ChapterDTO
+    ) -> some View {
+        Text(text)
+            .font(FontRegistrar.font(for: settings.fontFamily, size: CGFloat(settings.fontSize)))
+            .foregroundStyle(palette.text)
+            .lineSpacing(lineSpacingPoints)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, isHighlighted ? 8 : 2)
+            .padding(.horizontal, isHighlighted ? 12 : 0)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isHighlighted ? palette.highlightBg : Color.clear)
+            )
+            .overlay(alignment: .leading) {
+                if isHighlighted {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(palette.accent)
+                        .frame(width: 3)
+                        .padding(.vertical, 6)
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(isHighlighted ? palette.highlightBorder : Color.clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if touchToListenEnabled {
+                    Task { await playFromParagraph(index, in: chapter) }
+                } else {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isChromeVisible.toggle()
+                    }
+                }
+            }
+            .contextMenu {
+                Button {
+                    Task { await playFromParagraph(index, in: chapter) }
+                } label: {
+                    Label("Nghe từ đoạn này", systemImage: "headphones")
+                }
+
+                Button {
+                    Task { await addQuickBookmark(chapter: chapter, paragraphIndex: index) }
+                } label: {
+                    Label("Đánh dấu đoạn này", systemImage: "bookmark")
+                }
+
+                Button {
+                    aiPrefilledTerm = String(text.prefix(120))
+                    showAISheet = true
+                } label: {
+                    Label("Hỏi Trợ lý AI", systemImage: "sparkles")
+                }
+
+                Button {
+                    UIPasteboard.general.string = text
+                    environment.showToast("Đã sao chép đoạn văn")
+                } label: {
+                    Label("Sao chép đoạn", systemImage: "doc.on.doc")
+                }
+            }
+    }
+
+    private func chapterFooterNavigation(_ chapter: ChapterDTO) -> some View {
+        let hasPrev = chapter.index > 1
+        let hasNext = chapter.index < max(chapters.count, novel?.chapterCount ?? 0)
+
+        return VStack(spacing: 12) {
+            Divider().overlay(palette.border)
+
+            HStack(spacing: 12) {
+                Button {
+                    Task { await openChapter(index: chapter.index - 1, scrollToParagraph: 0) }
+                } label: {
+                    Label("Chương trước", systemImage: "chevron.left")
+                        .font(FontRegistrar.font(for: .beVietnamPro, size: 14, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(hasPrev ? palette.text : palette.muted.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasPrev)
+
+                Button {
+                    Task { await openChapter(index: chapter.index + 1, scrollToParagraph: 0) }
+                } label: {
+                    HStack {
+                        Text("Chương tiếp")
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(FontRegistrar.font(for: .beVietnamPro, size: 14, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        hasNext ? palette.accent : palette.surface,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .foregroundStyle(
+                        hasNext
+                            ? (palette.isDark ? Color.black : Color.white)
+                            : palette.muted.opacity(0.45)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!hasNext)
+            }
+        }
+        .padding(.top, 20)
+    }
+
+    private var chromeOverlay: some View {
+        VStack(spacing: 0) {
+            // Top bar
+            HStack(spacing: 12) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 36, height: 36)
+                        .background(palette.surfaceElevated.opacity(0.92), in: Circle())
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(novel?.title ?? "")
+                        .font(FontRegistrar.font(for: .beVietnamPro, size: 13, weight: .semibold))
+                        .foregroundStyle(palette.text)
+                        .lineLimit(1)
+                    if let chapter = currentChapter {
+                        Text(chapter.title)
+                            .font(FontRegistrar.font(for: .beVietnamPro, size: 11))
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer()
+
+                Button {
+                    touchToListenEnabled.toggle()
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    environment.showToast(
+                        touchToListenEnabled
+                            ? "Đã bật Chạm đoạn để nghe"
+                            : "Đã tắt Chạm đoạn để nghe"
+                    )
+                } label: {
+                    Image(systemName: touchToListenEnabled ? "hand.tap.fill" : "hand.tap")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(touchToListenEnabled ? palette.accent : palette.text)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            (touchToListenEnabled ? palette.accentSoft : palette.surfaceElevated.opacity(0.92)),
+                            in: Circle()
+                        )
+                }
+                .accessibilityLabel("Chạm đoạn để nghe")
+
+                Button {
+                    aiPrefilledTerm = nil
+                    showAISheet = true
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 36, height: 36)
+                        .background(palette.surfaceElevated.opacity(0.92), in: Circle())
+                }
+                .accessibilityLabel("Trợ lý AI")
+            }
+            .foregroundStyle(palette.text)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(palette.surface.opacity(0.94))
+            .overlay(alignment: .bottom) {
+                Divider().overlay(palette.border)
+            }
+
+            Spacer()
+
+            // Bottom bar
+            HStack(spacing: 0) {
+                chromeActionButton(icon: "list.bullet", label: "Mục lục") {
+                    showTocSheet = true
+                }
+
+                chromeActionButton(icon: "bookmark", label: "Dấu trang") {
+                    showBookmarkSheet = true
+                }
+
+                chromeActionButton(
+                    icon: isPlayingCurrentNovel ? "pause.circle.fill" : "play.circle.fill",
+                    label: isPlayingCurrentNovel ? "Tạm dừng" : "Nghe",
+                    highlighted: true
+                ) {
+                    Task { await toggleReaderPlayback() }
+                }
+
+                if ttsController.currentNovelId != nil {
+                    chromeActionButton(icon: "waveform", label: "Trình phát") {
+                        environment.showFullPlayer = true
+                    }
+                }
+
+                chromeActionButton(icon: "textformat.size", label: "Hiển thị") {
+                    showSettingsSheet = true
+                }
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 6)
+            .background(palette.surface.opacity(0.96))
+            .overlay(alignment: .top) {
+                Divider().overlay(palette.border)
+            }
+        }
+    }
+
+    private func chromeActionButton(
+        icon: String,
+        label: String,
+        highlighted: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: highlighted ? 22 : 17, weight: .semibold))
+                Text(label)
+                    .font(FontRegistrar.font(for: .beVietnamPro, size: 10, weight: .medium))
+            }
+            .foregroundStyle(highlighted ? palette.accent : palette.text)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var leftEdgeBrightnessGestureStrip: some View {
+        HStack {
+            Color.clear
+                .frame(width: 24)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 8)
+                        .onChanged { value in
+                            guard let screen = currentWindowSceneScreen else { return }
+                            if dragStartBrightness == nil {
+                                dragStartBrightness = screen.brightness
+                            }
+                            let baseline = dragStartBrightness ?? screen.brightness
+                            let delta = -value.translation.height / 280.0
+                            let updated = min(max(baseline + delta, 0.05), 1.0)
+                            screen.brightness = updated
+                            brightnessHUDValue = updated
+                        }
+                        .onEnded { _ in
+                            dragStartBrightness = nil
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                                withAnimation(.easeOut(duration: 0.25)) {
+                                    brightnessHUDValue = nil
+                                }
+                            }
+                        }
+                )
+            Spacer()
+        }
+        .ignoresSafeArea()
+    }
+
+    private func brightnessHUD(_ value: CGFloat) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: value > 0.5 ? "sun.max.fill" : "sun.min.fill")
+                .font(.title2)
+                .foregroundStyle(palette.accent)
+            Text("Độ sáng \(Int((value * 100).rounded()))%")
+                .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
+                .foregroundStyle(palette.text)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .background(palette.surfaceElevated.opacity(0.94), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(palette.border, lineWidth: 1)
+        )
+    }
+
+    private var emptyChapterState: some View {
+        VStack(spacing: 12) {
+            Text("Không tìm thấy nội dung chương")
+                .font(FontRegistrar.font(for: .literata, size: 17, weight: .semibold))
+                .foregroundStyle(palette.text)
+            Button("Quay lại Tủ Sách") { dismiss() }
+                .buttonStyle(.borderedProminent)
+                .tint(palette.accent)
+        }
+    }
+
+    private var currentWindowSceneScreen: UIScreen? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })?
+            .screen
+    }
+
+    private var isPlayingCurrentNovel: Bool {
+        ttsController.currentNovelId == novelId &&
+            (ttsController.playbackState == .playing || ttsController.playbackState == .loading)
+    }
+
+    private var paragraphSpacingPoints: CGFloat {
+        CGFloat(settings.fontSize * settings.paragraphSpacing * 0.85)
+    }
+
+    private var lineSpacingPoints: CGFloat {
+        CGFloat(max(settings.fontSize * (settings.lineHeight - 1.2), 4))
+    }
+
+    // MARK: - Actions & Data
+
+    private func loadInitialContent() async {
+        isLoading = true
+        defer { isLoading = false }
+
+        novel = try? await environment.libraryStore.fetchNovel(id: novelId)
+        chapters = (try? await environment.libraryStore.fetchChapters(novelId: novelId)) ?? []
+
+        let progress = try? await environment.libraryStore.fetchProgress(novelId: novelId)
+        let targetIndex = initialChapterIndex ?? progress?.chapterIndex ?? chapters.first?.index ?? 1
+        visibleParagraphIndex = initialParagraphIndex ?? progress?.paragraphIndex ?? 0
+
+        await openChapter(index: targetIndex, scrollToParagraph: visibleParagraphIndex, persistCurrent: false)
+    }
+
+    private func openChapter(
+        index: Int,
+        scrollToParagraph: Int? = nil,
+        persistCurrent: Bool = true
+    ) async {
+        if persistCurrent {
+            await persistProgress()
+        }
+
+        let target = chapters.first(where: { $0.index == index })
+            ?? (try? await environment.libraryStore.fetchChapter(novelId: novelId, index: index))
+            ?? chapters.first
+
+        guard let target else { return }
+        currentChapter = target
+        visibleParagraphIndex = scrollToParagraph ?? 0
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+        if let scrollTarget = scrollToParagraph {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                scrollProxyRef?.scrollTo(scrollTarget, anchor: .top)
+            }
+        }
+
+        await persistProgress()
+        await environment.refreshLibrary()
+        await environment.syncWidgetSnapshot()
+    }
+
+    private func persistProgress() async {
+        guard let chapter = currentChapter else { return }
+        let totalParagraphs = max(chapter.paragraphs.count, 1)
+        let activeIdx = activeTTSParagraphIndex ?? visibleParagraphIndex
+        let clampedIdx = min(max(activeIdx, 0), totalParagraphs - 1)
+        let percent = Double(clampedIdx + 1) / Double(totalParagraphs) * 100.0
+
+        let progress = ReadingProgressDTO(
+            novelId: novelId,
+            chapterIndex: chapter.index,
+            paragraphIndex: clampedIdx,
+            scrollPercent: min(max(percent, 0), 100),
+            lastReadAt: EpochMillis.now()
+        )
+        try? await environment.libraryStore.saveProgress(progress)
+    }
+
+    private func playFromParagraph(_ paragraphIndex: Int, in chapter: ChapterDTO) async {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        await environment.resumeOrStartPlayback(
+            novelId: novelId,
+            chapterIndex: chapter.index,
+            paragraphIndex: paragraphIndex
+        )
+    }
+
+    private func toggleReaderPlayback() async {
+        guard let chapter = currentChapter else { return }
+        if ttsController.currentNovelId == novelId && ttsController.currentChapterIndex == chapter.index {
+            await environment.toggleGlobalPlayback()
+        } else {
+            await playFromParagraph(visibleParagraphIndex, in: chapter)
+        }
+    }
+
+    private func addQuickBookmark(chapter: ChapterDTO, paragraphIndex: Int) async {
+        let excerpt = chapter.paragraphs.indices.contains(paragraphIndex)
+            ? String(chapter.paragraphs[paragraphIndex].prefix(120))
+            : ""
+        let bookmark = BookmarkDTO(
+            novelId: novelId,
+            chapterIndex: chapter.index,
+            chapterTitle: chapter.title,
+            paragraphIndex: paragraphIndex,
+            excerpt: excerpt
+        )
+        try? await environment.libraryStore.addBookmark(bookmark)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        environment.showToast("Đã lưu dấu trang tại Đoạn \(paragraphIndex + 1)")
+    }
+
+    private func syncKeepAwake() {
+        UIApplication.shared.isIdleTimerDisabled = settings.tts.keepAwake
+    }
+
+    private func syncVolumeObserver() {
+        let shouldObserve = volumePageTurnEnabled
+            && ttsController.playbackState != .playing
+            && ttsController.playbackState != .loading
+        if shouldObserve {
+            volumeObserver.onVolumeDown = { [self] in
+                guard let chapter = currentChapter else { return }
+                let nextParagraph = min(visibleParagraphIndex + 3, max(chapter.paragraphs.count - 1, 0))
+                if nextParagraph == visibleParagraphIndex, chapter.index < chapters.count {
+                    Task { await openChapter(index: chapter.index + 1, scrollToParagraph: 0) }
+                } else {
+                    visibleParagraphIndex = nextParagraph
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        scrollProxyRef?.scrollTo(nextParagraph, anchor: .top)
+                    }
+                }
+            }
+            volumeObserver.onVolumeUp = { [self] in
+                guard let chapter = currentChapter else { return }
+                let prevParagraph = max(visibleParagraphIndex - 3, 0)
+                if visibleParagraphIndex == 0, chapter.index > 1 {
+                    Task { await openChapter(index: chapter.index - 1, scrollToParagraph: 0) }
+                } else {
+                    visibleParagraphIndex = prevParagraph
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        scrollProxyRef?.scrollTo(prevParagraph, anchor: .top)
+                    }
+                }
+            }
+            volumeObserver.start()
+        } else {
+            volumeObserver.stop()
+        }
+    }
+}
