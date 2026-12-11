@@ -931,6 +931,9 @@ final class DataSyncTests: XCTestCase {
             }
 
             if url.host == "api.github.com" {
+                if method == "GET" && url.path == "/gists" {
+                    return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data("[]".utf8))
+                }
                 if method == "POST" && url.path == "/gists" {
                     if let bodyData,
                        let obj = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
@@ -942,13 +945,17 @@ final class DataSyncTests: XCTestCase {
                     return (HTTPURLResponse(url: url, statusCode: 201, httpVersion: nil, headerFields: nil)!, Data(respJSON.utf8))
                 }
                 if method == "GET" && url.path == "/gists/gist-created-123" {
-                    let escaped = (state.gistContent ?? "")
-                        .replacingOccurrences(of: "\\", with: "\\\\")
-                        .replacingOccurrences(of: "\"", with: "\\\"")
-                    let respJSON = """
-                    {"id":"gist-created-123","files":{"macthanh-sync.json":{"content":"\(escaped)","truncated":false}}}
-                    """
-                    return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(respJSON.utf8))
+                    let respObj: [String: Any] = [
+                        "id": "gist-created-123",
+                        "files": [
+                            "macthanh-sync.json": [
+                                "content": state.gistContent ?? "",
+                                "truncated": false,
+                            ]
+                        ],
+                    ]
+                    let respData = (try? JSONSerialization.data(withJSONObject: respObj)) ?? Data()
+                    return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, respData)
                 }
             }
 
