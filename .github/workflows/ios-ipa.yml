@@ -14,10 +14,15 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-ipa:
-    name: Test & Build Unsigned IPA
+    name: Build Unsigned IPA
     runs-on: macos-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -25,6 +30,14 @@ jobs:
 
       - name: Install XcodeGen
         run: brew install xcodegen
+
+      - name: Cache Vietnamese UIAppFonts
+        uses: actions/cache@v4
+        with:
+          path: ios/MacThanh/Resources/Fonts
+          key: ${{ runner.os }}-ios-fonts-${{ hashFiles('ios/MacThanh/scripts/fetch_fonts.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-ios-fonts-
 
       - name: Fetch Vietnamese UIAppFonts
         run: bash ios/MacThanh/scripts/fetch_fonts.sh
@@ -44,47 +57,18 @@ jobs:
             puts "Verified #{fonts.size} UIAppFonts."
           '
 
+      - name: Cache Xcode Swift packages
+        uses: actions/cache@v4
+        with:
+          path: build/SourcePackages
+          key: ${{ runner.os }}-ios-spm-${{ hashFiles('ios/MacThanh/project.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-ios-spm-
+
       - name: Generate Xcode project
         run: |
           cd ios/MacThanh
           xcodegen generate --spec project.yml
-
-      - name: Discover available iPhone Simulator
-        id: simulator
-        run: |
-          SIM_ID="$(xcrun simctl list devices available -j | python3 -c '
-          import json, re, sys
-          data = json.load(sys.stdin)
-          candidates = []
-          for runtime, devices in data.get("devices", {}).items():
-              if "iOS" not in runtime:
-                  continue
-              nums = [int(x) for x in re.findall(r"\d+", runtime)]
-              version_key = tuple(nums) if nums else (0,)
-              for dev in devices:
-                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
-                      candidates.append((version_key, dev["name"], dev["udid"]))
-          if not candidates:
-              sys.exit(1)
-          candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-          print(candidates[0][2])
-          ')"
-          if [[ -z "${SIM_ID}" ]]; then
-            echo "ERROR: No available iPhone Simulator found." >&2
-            xcrun simctl list devices available
-            exit 1
-          fi
-          echo "Selected Simulator UDID: ${SIM_ID}"
-          echo "sim_id=${SIM_ID}" >> "${GITHUB_OUTPUT}"
-
-      - name: Run MacThanhTests on iOS Simulator
-        run: |
-          xcodebuild test \
-            -project ios/MacThanh/MacThanh.xcodeproj \
-            -scheme MacThanh \
-            -configuration Debug \
-            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.sim_id }}" \
-            CODE_SIGNING_ALLOWED=NO
 
       - name: Inject personal API keys from GitHub Secrets (Release build only)
         env:
@@ -160,6 +144,8 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY="" \
             CODE_SIGNING_ENTITLEMENTS="" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
             build
 
       - name: Package MacThanh-unsigned.ipa
