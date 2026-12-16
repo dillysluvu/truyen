@@ -65,7 +65,9 @@ public final class AVSpeechFallbackProvider: NSObject, AVSpeechSynthesizerDelega
 
     /// Speaks normalized Vietnamese text offline and awaits natural completion or cancellation.
     public func speak(text: String, settings: TTSSettings) async -> ScheduledSpeechOutcome {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = VietnameseTextNormalizer.normalizeVietnameseForTTS(text)
+        let trimmed = (normalized.isEmpty ? text : normalized)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .completed }
 
         stop()

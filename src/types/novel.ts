@@ -114,6 +114,8 @@ export interface ReaderSettings {
   contentWidth: number; // 680..1280 px (desktop reading column max-width)
   blueLightFilter: number; // 0..40 (% opacity of warm amber overlay)
   sidebarPinned: boolean; // Desktop TOC sidebar pin state
+  readingMode?: "scroll" | "paged";
+  autoScrollSpeed?: number;
   geminiApiKey?: string; // Optional user-supplied Gemini API key (stored locally)
   azureSpeechKey?: string; // Optional user-supplied Azure Speech F0 key (stored locally)
   azureSpeechRegion?: string; // Optional Azure Speech region (default "southeastasia")
@@ -149,6 +151,8 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   contentWidth: 960,
   blueLightFilter: 0,
   sidebarPinned: false,
+  readingMode: "scroll",
+  autoScrollSpeed: 1.0,
   geminiApiKey: "",
   azureSpeechKey: "",
   azureSpeechRegion: "southeastasia",
@@ -170,6 +174,7 @@ export interface Novel {
   coverAccent: string; // Hex accent for cards & fallback cover
   status: "ongoing" | "completed";
   chapterCount: number;
+  sourceUrl?: string;
   isSeeded?: boolean;
   createdAt: number;
   updatedAt: number;

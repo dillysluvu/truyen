@@ -94,6 +94,7 @@ export function AudioSettingsPanel() {
     settings,
     sleepTimer,
     offlineDownload,
+    offlineDownloadProgress,
     activeNovel,
     activeChapter,
     isActive,
@@ -102,6 +103,7 @@ export function AudioSettingsPanel() {
     updateSettings,
     prewarmVoiceForCurrentChunk,
     downloadUpcomingChapters,
+    downloadChaptersOffline,
     cancelOfflineDownload,
     setSleepTimerDuration,
     setSleepTimerEndOfChapter,
@@ -657,6 +659,51 @@ export function AudioSettingsPanel() {
           </div>
         ) : (
           <div className="space-y-2">
+            <button
+              type="button"
+              disabled={!activeNovel || !activeChapter || Boolean(offlineDownloadProgress)}
+              onClick={() => {
+                if (activeNovel && activeChapter) {
+                  void downloadChaptersOffline(
+                    activeNovel.id,
+                    activeChapter.index,
+                    10
+                  );
+                }
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              style={{
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                borderColor: "var(--reader-border, #2A2F3A)",
+                color: "var(--reader-text, #D4D7DF)",
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>
+                {offlineDownloadProgress
+                  ? `Đang lưu Offline (${offlineDownloadProgress.current}/${offlineDownloadProgress.total})`
+                  : "Tải nghe Offline (10 chương)"}
+              </span>
+            </button>
+            {offlineDownloadProgress && (
+              <div
+                className="h-1.5 w-full overflow-hidden rounded-full"
+                style={{ backgroundColor: "var(--reader-border, #2A2F3A)" }}
+              >
+                <div
+                  className="h-full rounded-full transition-all duration-200"
+                  style={{
+                    width: `${Math.round(
+                      (offlineDownloadProgress.current /
+                        Math.max(1, offlineDownloadProgress.total)) *
+                        100
+                    )}%`,
+                    backgroundColor: "var(--reader-accent, #CFA25F)",
+                  }}
+                />
+              </div>
+            )}
             <button
               type="button"
               disabled={!activeNovel || !activeChapter}

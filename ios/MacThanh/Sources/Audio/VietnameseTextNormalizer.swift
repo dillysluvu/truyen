@@ -11,6 +11,23 @@ public enum VietnameseTextNormalizer: Sendable {
         "C": 100
     ]
 
+    private static let preservedAcronyms: Set<String> = [
+        "AI", "API", "APP", "ATM", "AV", "CEO", "CPU", "DJ", "DNA", "DVD",
+        "EQ", "EXP", "FAQ", "FBI", "FPS", "GDP", "GM", "GMT", "GPS", "GPU",
+        "HCM", "HD", "HDMI", "HP", "ID", "IQ", "IT", "KB", "KO", "KW", "LED",
+        "LV", "MB", "MC", "MK", "MP", "MVP", "NBA", "NFC", "NGO", "NPC", "OK",
+        "PC", "PDF", "PK", "RAM", "RMB", "RNA", "ROM", "RPG", "SIM", "SMS",
+        "SSD", "TV", "UK", "URL", "USA", "USB", "USD", "VIP", "VN", "VND",
+        "WIFI", "WWW"
+    ]
+
+    private static let vietnameseLowercaseVowels: Set<Character> = Set(
+        "aàáạảãăằắặẳẵâầấậẩẫeèéẹẻẽêềếệểễiìíịỉĩoòóọỏõôồốộổỗơờớợởỡuùúụủũưừứựửữyỳýỵỷỹ"
+    )
+
+    private static let allCapsWordPattern = #"(^|[^\p{L}])(\p{Lu}{2,})(?=$|[^\p{L}])"#
+    private static let romanNumeralWordPattern = #"^[IVXLC]{2,5}$"#
+
     /// Converts a valid Roman numeral (1...399) into an integer.
     public static func romanToInt(_ roman: String) -> Int? {
         let upper = roman.uppercased()
@@ -36,7 +53,23 @@ public enum VietnameseTextNormalizer: Sendable {
     /// Cleans a single paragraph of web-novel artifacts while keeping dialogue quotes
     /// and compound hyphens intact for natural Vietnamese narration.
     public static func normalizeParagraph(_ rawParagraph: String) -> String {
-        var text = rawParagraph
+        // Normalize Unicode (compose Vietnamese diacritics, unify full-width/CJK
+        // compatibility characters) and strip zero-width/invisible formatting chars.
+        var text = normalizeInvisibleCharactersAndSpaces(
+            rawParagraph.precomposedStringWithCompatibilityMapping
+        )
+
+        // Normalize CJK / full-width punctuation that appears in translated web novels
+        text = text.replacingOccurrences(of: "、", with: ", ")
+        text = text.replacingOccurrences(of: "，", with: ", ")
+        text = text.replacingOccurrences(of: "。", with: ". ")
+        text = text.replacingOccurrences(of: "！", with: "! ")
+        text = text.replacingOccurrences(of: "？", with: "? ")
+        text = text.replacingOccurrences(of: "：", with: ": ")
+        text = text.replacingOccurrences(of: "；", with: "; ")
+        text = text.replacingOccurrences(of: "（", with: "(")
+        text = text.replacingOccurrences(of: "）", with: ")")
+        text = text.replacingOccurrences(of: "～", with: " ")
 
         // Strip decorative dividers & markdown wrappers that sound robotic when spoken
         text = replacingRegex(#"[*_`~]{2,}"#, in: text, with: " ")
@@ -49,25 +82,57 @@ public enum VietnameseTextNormalizer: Sendable {
         text = replacingRegex(#"[“”«»「」『』]"#, in: text, with: "\"")
         text = replacingRegex(#"\"\s*([^\"\n]+?)\s*\""#, in: text, with: "\"$1\"")
 
-        // Convert Roman numerals following Vietnamese section words (Chương IV -> Chương 4)
+        // Convert Roman numerals following Vietnamese section/cultivation words (Chương IV -> Chương 4)
         text = replacingRegex(
-            #"\b(Chương|Hồi|Quyển|Tập|Phần|Đệ)\s+([IVXLC]{1,7})\b"#,
+            #"(^|[^\p{L}\p{N}])(Chương|Hồi|Quyển|Tập|Phần|Đệ|Thiên|Mục|Tầng|Cấp|Bậc|Kỳ|Cảnh)\s+([IVXLC]{1,7})(?=$|[^\p{L}\p{N}])"#,
             in: text,
             options: [.caseInsensitive]
         ) { fullMatch, groups in
-            guard groups.count >= 2, let num = romanToInt(groups[1]) else {
+            guard groups.count >= 3, let num = romanToInt(groups[2]) else {
                 return fullMatch
             }
-            return "\(groups[0]) \(num)"
+            return "\(groups[0])\(groups[1]) \(num)"
         }
 
-        // Expand common Vietnamese abbreviations for natural speech
+        // Expand common Vietnamese abbreviations & units for natural speech
         text = replacingRegex(#"\bTP\.?\s*HCM\b"#, in: text, options: [.caseInsensitive], with: "Thành phố Hồ Chí Minh")
-        text = replacingRegex(#"\bTP\.\s*"#, in: text, with: "Thành phố ")
+        text = replacingRegex(#"\bTPHCM\b"#, in: text, options: [.caseInsensitive], with: "Thành phố Hồ Chí Minh")
+        text = replacingRegex(#"\bTP\.\s*"#, in: text, options: [.caseInsensitive], with: "Thành phố ")
         text = replacingRegex(#"\bPGS\.?\s*TS\.?\b"#, in: text, options: [.caseInsensitive], with: "Phó giáo sư Tiến sĩ")
-        text = replacingRegex(#"\bTh\.?S\.?\b"#, in: text, options: [.caseInsensitive], with: "Thạc sĩ")
-        text = replacingRegex(#"\bv\.v\."#, in: text, options: [.caseInsensitive], with: "vân vân")
-        text = replacingRegex(#"\bVD:"#, in: text, options: [.caseInsensitive], with: "Ví dụ:")
+        text = replacingRegex(#"\bGS\.?\s*TS\.?\b"#, in: text, options: [.caseInsensitive], with: "Giáo sư Tiến sĩ")
+        text = replacingRegex(#"\bTh\.?\s*S\.?\b"#, in: text, options: [.caseInsensitive], with: "Thạc sĩ")
+        text = replacingRegex(#"\bTS(?:\.\s*|\s+|(?=$|[^\p{L}\p{N}]))"#, in: text, options: [.caseInsensitive], with: "Tiến sĩ ")
+        text = replacingRegex(#"\bGS(?:\.\s*|\s+|(?=$|[^\p{L}\p{N}]))"#, in: text, options: [.caseInsensitive], with: "Giáo sư ")
+        text = replacingRegex(#"\bBS(?:\.\s*|\s+|(?=$|[^\p{L}\p{N}]))"#, in: text, options: [.caseInsensitive], with: "Bác sĩ ")
+        text = replacingRegex(#"\bKS(?:\.\s*|\s+|(?=$|[^\p{L}\p{N}]))"#, in: text, options: [.caseInsensitive], with: "Kỹ sư ")
+        text = replacingRegex(#"\bNXB\b"#, in: text, options: [.caseInsensitive], with: "Nhà xuất bản")
+        text = replacingRegex(#"\bUBND\b"#, in: text, options: [.caseInsensitive], with: "Ủy ban nhân dân")
+        text = replacingRegex(#"\bSĐT\b"#, in: text, options: [.caseInsensitive], with: "số điện thoại")
+        text = replacingRegex(#"\bv\.\s*v\.?(?=$|[^\p{L}])"#, in: text, options: [.caseInsensitive], with: "vân vân")
+        text = replacingRegex(#"\bVD\s*:\s*"#, in: text, options: [.caseInsensitive], with: "Ví dụ: ")
+        text = replacingRegex(#"\b(?:ngày\s+)?(\d{1,2})/(\d{1,2})/(\d{4})\b"#, in: text, options: [.caseInsensitive], with: "ngày $1 tháng $2 năm $3")
+        text = replacingRegex(#"\b(\d{1,2})[hg](\d{1,2})\b"#, in: text, options: [.caseInsensitive], with: "$1 giờ $2 ")
+        text = replacingRegex(#"\b(\d{1,2})h\b"#, in: text, options: [.caseInsensitive], with: "$1 giờ ")
+        text = replacingRegex(#"(\d+(?:[.,]\d+)?)\s*%\s*"#, in: text, with: "$1 phần trăm ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*°\s*C\s*"#, in: text, options: [.caseInsensitive], with: "$1 độ C ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*km\s*/\s*h\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 ki-lô-mét trên giờ ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*km\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 ki-lô-mét ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*cm\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 xăng-ti-mét ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*mm\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 mi-li-mét ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*kg\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 ki-lô-gam ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*mg\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 mi-li-gam ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*ml\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 mi-li-lít ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*m2\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 mét vuông ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*m\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 mét ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*(?:VNĐ|VND|₫|đ)(?=$|[^\p{L}])\s*"#, in: text, options: [.caseInsensitive], with: "$1 đồng ")
+        text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*USD\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 đô la Mỹ ")
+        text = replacingRegex(#"\s*&\s*"#, in: text, with: " và ")
+        text = replacingRegex(#"\s*≈\s*"#, in: text, with: " xấp xỉ ")
+        text = replacingRegex(#"\s*±\s*"#, in: text, with: " cộng trừ ")
+        text = replacingRegex(#"\s*≥\s*"#, in: text, with: " lớn hơn hoặc bằng ")
+        text = replacingRegex(#"\s*≤\s*"#, in: text, with: " nhỏ hơn hoặc bằng ")
+        text = replacingRegex(#"\s*×\s*"#, in: text, with: " nhân ")
+        text = replacingRegex(#"\s*÷\s*"#, in: text, with: " chia ")
 
         // Strip leading dialogue dashes cleanly before converting mid-sentence dashes
         text = replacingRegex(#"^\s*[-–—]+\s+"#, in: text, with: "")
@@ -92,7 +157,11 @@ public enum VietnameseTextNormalizer: Sendable {
         // Strip leading stray punctuation and dangling trailing commas
         text = replacingRegex(#"^[,;:\-–—]+\s*"#, in: text, with: "")
         text = replacingRegex(#",+\s*$"#, in: text, with: "")
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Lowercase ALL-CAPS Vietnamese words so TTS doesn't spell them letter-by-letter
+        text = normalizeAllCapsVietnamese(text)
+        return text
     }
 
     /// Normalizes a full multi-paragraph string for TTS playback while preserving
@@ -285,6 +354,55 @@ public enum VietnameseTextNormalizer: Sendable {
     }
 
     // MARK: - Private Helpers
+
+    /// Removes zero-width/bidi/soft-hyphen formatting characters and normalizes
+    /// exotic Unicode spaces to plain ASCII spaces before TTS synthesis.
+    private static func normalizeInvisibleCharactersAndSpaces(_ input: String) -> String {
+        var output = String.UnicodeScalarView()
+        output.reserveCapacity(input.unicodeScalars.count)
+        for scalar in input.unicodeScalars {
+            let value = scalar.value
+            let isInvisible =
+                value == 0x00AD || value == 0x034F || value == 0x061C || value == 0x180E ||
+                (0x200B...0x200F).contains(value) ||
+                (0x202A...0x202E).contains(value) ||
+                (0x2060...0x2064).contains(value) ||
+                (0x2066...0x206F).contains(value) ||
+                (0xFE00...0xFE0F).contains(value) ||
+                value == 0xFEFF
+            if isInvisible { continue }
+
+            let isUnicodeSpace =
+                value == 0x00A0 ||
+                (0x2000...0x200A).contains(value) ||
+                value == 0x202F || value == 0x205F || value == 0x3000
+            if isUnicodeSpace {
+                output.append(" ")
+            } else {
+                output.append(scalar)
+            }
+        }
+        return String(output)
+    }
+
+    /// Lowers ALL-CAPS Vietnamese words so neural TTS pronounces them as words
+    /// instead of spelling out each letter (e.g. "LONG" -> "long", not "lờ o nờ gi").
+    private static func normalizeAllCapsVietnamese(_ text: String) -> String {
+        replacingRegex(allCapsWordPattern, in: text) { fullMatch, groups in
+            guard groups.count >= 2 else { return fullMatch }
+            let prefix = groups[0]
+            let word = groups[1]
+            if preservedAcronyms.contains(word) { return fullMatch }
+            if word.range(of: romanNumeralWordPattern, options: .regularExpression) != nil {
+                return fullMatch
+            }
+            let lowered = word.lowercased(with: Locale(identifier: "vi_VN"))
+            guard lowered.contains(where: { vietnameseLowercaseVowels.contains($0) }) else {
+                return fullMatch
+            }
+            return prefix + lowered
+        }
+    }
 
     private static func stripInvalidXmlControlChars(_ input: String) -> String {
         String(input.unicodeScalars.filter { scalar in

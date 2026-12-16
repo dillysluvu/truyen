@@ -537,6 +537,69 @@ export function ReaderSettingsSheet({
                   aria-label="Lọc ánh sáng xanh"
                 />
               </div>
+
+              <div
+                className="space-y-3 border-t pt-3.5"
+                style={{ borderColor: "var(--reader-border)" }}
+              >
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium">Chế độ đọc</span>
+                  <div
+                    className="inline-flex rounded-xl border p-0.5"
+                    style={{ borderColor: "var(--reader-border)" }}
+                  >
+                    {(
+                      [
+                        { id: "scroll", label: "Cuộn dọc" },
+                        { id: "paged", label: "Lật trang ngang" },
+                      ] as const
+                    ).map((mode) => {
+                      const active = (settings.readingMode ?? "scroll") === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => onUpdate({ readingMode: mode.id })}
+                          className="rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--reader-accent)"
+                              : "transparent",
+                            color: active ? "#FFFFFF" : "inherit",
+                          }}
+                        >
+                          {mode.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-medium">Tốc độ tự cuộn</span>
+                    <span
+                      className="font-mono text-xs font-semibold tabular-nums"
+                      style={{ color: "var(--reader-accent)" }}
+                    >
+                      {(settings.autoScrollSpeed ?? 1.0).toFixed(1)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={3.0}
+                    step={0.1}
+                    value={settings.autoScrollSpeed ?? 1.0}
+                    onChange={(e) =>
+                      onUpdate({ autoScrollSpeed: Number(e.target.value) })
+                    }
+                    className="h-2 w-full cursor-pointer"
+                    style={{ accentColor: "var(--reader-accent)" }}
+                    aria-label="Tốc độ tự cuộn"
+                  />
+                </div>
+              </div>
             </section>
           </div>
         )}

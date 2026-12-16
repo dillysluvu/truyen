@@ -31,8 +31,131 @@ function romanToInt(roman: string): number | null {
   return total > 0 && total <= 399 ? total : null;
 }
 
+const PRESERVED_ACRONYMS = new Set([
+  "AI",
+  "API",
+  "APP",
+  "ATM",
+  "AV",
+  "CEO",
+  "CPU",
+  "DJ",
+  "DNA",
+  "DVD",
+  "EQ",
+  "EXP",
+  "FAQ",
+  "FBI",
+  "FPS",
+  "GDP",
+  "GM",
+  "GMT",
+  "GPS",
+  "GPU",
+  "HCM",
+  "HD",
+  "HDMI",
+  "HP",
+  "ID",
+  "IQ",
+  "IT",
+  "KB",
+  "KO",
+  "KW",
+  "LED",
+  "LV",
+  "MB",
+  "MC",
+  "MK",
+  "MP",
+  "MVP",
+  "NBA",
+  "NFC",
+  "NGO",
+  "NPC",
+  "OK",
+  "PC",
+  "PDF",
+  "PK",
+  "RAM",
+  "RMB",
+  "RNA",
+  "ROM",
+  "RPG",
+  "SIM",
+  "SMS",
+  "SSD",
+  "TV",
+  "UK",
+  "URL",
+  "USA",
+  "USB",
+  "USD",
+  "VIP",
+  "VN",
+  "VND",
+  "WIFI",
+  "WWW",
+]);
+
+const VIETNAMESE_LOWERCASE_VOWELS = new Set(
+  Array.from(
+    "aàáạảãăằắặẳẵâầấậẩẫeèéẹẻẽêềếệểễiìíịỉĩoòóọỏõôồốộổỗơờớợởỡuùúụủũưừứựửữyỳýỵỷỹ"
+  )
+);
+
+const ALL_CAPS_WORD_RE = /(^|[^\p{L}])(\p{Lu}{2,})(?=$|[^\p{L}])/gu;
+const ROMAN_NUMERAL_WORD_RE = /^[IVXLC]{2,5}$/;
+
+/**
+ * Converts ALL-CAPS Vietnamese words ("LONG", "KHÔNG", "THANH LONG") to lowercase
+ * so TTS engines pronounce them as words instead of spelling out each letter
+ * (e.g. "lờ o nờ gi"). Preserves common acronyms, initialisms (no vowel) and
+ * standalone Roman numerals.
+ */
+function normalizeAllCapsVietnamese(text: string): string {
+  return text.replace(
+    ALL_CAPS_WORD_RE,
+    (full, prefix: string, word: string) => {
+      if (PRESERVED_ACRONYMS.has(word)) return full;
+      if (ROMAN_NUMERAL_WORD_RE.test(word)) return full;
+
+      const lowered = word.toLocaleLowerCase("vi-VN");
+      const hasVietnameseVowel = Array.from(lowered).some((ch) =>
+        VIETNAMESE_LOWERCASE_VOWELS.has(ch)
+      );
+      if (!hasVietnameseVowel) return full;
+
+      return `${prefix}${lowered}`;
+    }
+  );
+}
+
 function normalizeParagraph(rawParagraph: string): string {
-  let text = rawParagraph;
+  // Normalize Unicode (compose Vietnamese diacritics, unify full-width/CJK
+  // compatibility characters) before applying pronunciation cleanup.
+  let text = rawParagraph.normalize("NFKC");
+
+  // Strip zero-width / invisible formatting characters (a common cause of TTS
+  // splitting a word into separate letters) and normalize Unicode spaces.
+  text = text
+    .replace(
+      /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFE00-\uFE0F\uFEFF]/g,
+      ""
+    )
+    .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
+
+  // Normalize CJK / full-width punctuation that appears in translated web novels
+  text = text
+    .replace(/[、，]/g, ", ")
+    .replace(/。/g, ". ")
+    .replace(/！/g, "! ")
+    .replace(/？/g, "? ")
+    .replace(/：/g, ": ")
+    .replace(/；/g, "; ")
+    .replace(/（/g, "(")
+    .replace(/）/g, ")")
+    .replace(/～/g, " ");
 
   // Strip decorative dividers & markdown wrappers that sound robotic when spoken
   text = text
@@ -47,23 +170,88 @@ function normalizeParagraph(rawParagraph: string): string {
     .replace(/[“”«»「」『』]/g, '"')
     .replace(/"\s*([^"\n]+?)\s*"/g, '"$1"');
 
-  // Convert Roman numerals following Vietnamese section words (Chương IV -> Chương 4)
+  // Convert Roman numerals following Vietnamese section/cultivation words (Chương IV -> Chương 4)
   text = text.replace(
-    /\b(Chương|Hồi|Quyển|Tập|Phần|Đệ)\s+([IVXLC]{1,7})\b/gi,
-    (match, label: string, roman: string) => {
+    /(^|[^\p{L}\p{N}])(Chương|Hồi|Quyển|Tập|Phần|Đệ|Thiên|Mục|Tầng|Cấp|Bậc|Kỳ|Cảnh)\s+([IVXLC]{1,7})(?=$|[^\p{L}\p{N}])/giu,
+    (match, prefix: string, label: string, roman: string) => {
       const num = romanToInt(roman);
-      return num !== null ? `${label} ${num}` : match;
+      return num !== null ? `${prefix}${label} ${num}` : match;
     }
   );
 
-  // Expand common Vietnamese abbreviations for natural speech
+  // Expand common Vietnamese abbreviations & units for natural speech
   text = text
-    .replace(/\bTP\.?\s*HCM\b/gi, "Thành phố Hồ Chí Minh")
-    .replace(/\bTP\.\s*/g, "Thành phố ")
-    .replace(/\bPGS\.?\s*TS\.?\b/gi, "Phó giáo sư Tiến sĩ")
-    .replace(/\bTh\.?S\.?\b/gi, "Thạc sĩ")
-    .replace(/\bv\.v\./gi, "vân vân")
-    .replace(/\bVD:/gi, "Ví dụ:");
+    .replace(/\bTP\.?\s*HCM\b/giu, "Thành phố Hồ Chí Minh")
+    .replace(/\bTPHCM\b/giu, "Thành phố Hồ Chí Minh")
+    .replace(/\bTP\.\s*/giu, "Thành phố ")
+    .replace(/\bPGS\.?\s*TS\.?\b/giu, "Phó giáo sư Tiến sĩ")
+    .replace(/\bGS\.?\s*TS\.?\b/giu, "Giáo sư Tiến sĩ")
+    .replace(/\bTh\.?\s*S\.?\b/giu, "Thạc sĩ")
+    .replace(/\bTS(?:\.\s*|\s+|(?=$|[^\p{L}\p{N}]))/giu, "Tiến sĩ ")
+    .replace(/\bGS(?:\.\s*|\s+|(?=$|[^\p{L}\p{N}]))/giu, "Giáo sư ")
+    .replace(/\bBS(?:\.\s*|\s+|(?=$|[^\p{L}\p{N}]))/giu, "Bác sĩ ")
+    .replace(/\bKS(?:\.\s*|\s+|(?=$|[^\p{L}\p{N}]))/giu, "Kỹ sư ")
+    .replace(/\bNXB\b/giu, "Nhà xuất bản")
+    .replace(/\bUBND\b/giu, "Ủy ban nhân dân")
+    .replace(/\bSĐT\b/giu, "số điện thoại")
+    .replace(/\bv\.\s*v\.?(?=$|[^\p{L}])/giu, "vân vân")
+    .replace(/\bVD\s*:\s*/giu, "Ví dụ: ")
+    .replace(
+      /\b(?:ngày\s+)?(\d{1,2})\/(\d{1,2})\/(\d{4})\b/giu,
+      "ngày $1 tháng $2 năm $3"
+    )
+    .replace(/\b(\d{1,2})[hg](\d{1,2})\b/giu, "$1 giờ $2 ")
+    .replace(/\b(\d{1,2})h\b/giu, "$1 giờ ")
+    .replace(/(\d+(?:[.,]\d+)?)\s*%\s*/g, "$1 phần trăm ")
+    .replace(/\b(\d+(?:[.,]\d+)?)\s*°\s*C\s*/giu, "$1 độ C ")
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*km\s*\/\s*h\b\s*/giu,
+      "$1 ki-lô-mét trên giờ "
+    )
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*km\b\s*/giu,
+      "$1 ki-lô-mét "
+    )
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*cm\b\s*/giu,
+      "$1 xăng-ti-mét "
+    )
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*mm\b\s*/giu,
+      "$1 mi-li-mét "
+    )
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*kg\b\s*/giu,
+      "$1 ki-lô-gam "
+    )
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*mg\b\s*/giu,
+      "$1 mi-li-gam "
+    )
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*ml\b\s*/giu,
+      "$1 mi-li-lít "
+    )
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*m2\b\s*/giu,
+      "$1 mét vuông "
+    )
+    .replace(/\b(\d+(?:[.,]\d+)?)\s*m\b\s*/giu, "$1 mét ")
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*(?:VNĐ|VND|₫|đ)(?=$|[^\p{L}])\s*/giu,
+      "$1 đồng "
+    )
+    .replace(
+      /\b(\d+(?:[.,]\d+)?)\s*USD\b\s*/giu,
+      "$1 đô la Mỹ "
+    )
+    .replace(/\s*&\s*/g, " và ")
+    .replace(/\s*≈\s*/g, " xấp xỉ ")
+    .replace(/\s*±\s*/g, " cộng trừ ")
+    .replace(/\s*≥\s*/g, " lớn hơn hoặc bằng ")
+    .replace(/\s*≤\s*/g, " nhỏ hơn hoặc bằng ")
+    .replace(/\s*×\s*/g, " nhân ")
+    .replace(/\s*÷\s*/g, " chia ");
 
   // Strip leading dialogue dashes cleanly before converting mid-sentence dashes
   text = text.replace(/^\s*[-–—]+\s+/, "");
@@ -90,6 +278,9 @@ function normalizeParagraph(rawParagraph: string): string {
     .replace(/^[,;:\-–—]+\s*/, "")
     .replace(/,+\s*$/, "")
     .trim();
+
+  // Lowercase ALL-CAPS Vietnamese words so TTS doesn't spell them out letter-by-letter
+  text = normalizeAllCapsVietnamese(text);
 
   return text;
 }

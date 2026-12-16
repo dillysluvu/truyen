@@ -27,6 +27,7 @@ import {
   saveSettings,
 } from "@/lib/db/database";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
+import { getOfflineAudio, saveOfflineAudio } from "./offlineVault";
 import {
   groupSentencesForProTTS,
   groupSentencesForTTS,
@@ -77,6 +78,7 @@ export interface TTSContextValue {
   settings: TTSSettings;
   sleepTimer: SleepTimerState;
   offlineDownload: OfflineDownloadState;
+  offlineDownloadProgress: { current: number; total: number } | null;
   isExpanded: boolean;
 
   // Actions
@@ -100,6 +102,11 @@ export interface TTSContextValue {
   prewarmChapter: (chapter: Chapter) => void;
   prewarmVoiceForCurrentChunk: (voiceId: string) => void;
   downloadUpcomingChapters: (chapterCount?: number) => Promise<void>;
+  downloadChaptersOffline: (
+    novelId: string,
+    startChapterIndex: number,
+    count: number
+  ) => Promise<void>;
   cancelOfflineDownload: () => void;
   playFromParagraph: (paragraphIndex?: number) => Promise<void>;
   togglePlay: () => Promise<void>;
@@ -239,6 +246,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     total: 0,
     label: "",
   });
+  const [offlineDownloadProgress, setOfflineDownloadProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
   const [isExpanded, setExpanded] = useState(false);
 
   // Refs for synchronous access inside audio callbacks without stale closures
@@ -1503,7 +1514,71 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       offlineDownloadAbortRef.current = null;
     }
     setOfflineDownload({ active: false, done: 0, total: 0, label: "" });
+    setOfflineDownloadProgress(null);
   }, []);
+
+  const downloadChaptersOffline = useCallback(
+    async (novelId: string, startChapterIndex: number, count: number) => {
+      const currentSettings = settingsRef.current;
+      const voiceId = currentSettings.voiceId;
+      const total = Math.max(1, count);
+      setOfflineDownloadProgress({ current: 0, total });
+
+      try {
+        for (let i = 0; i < total; i++) {
+          const chapIdx = startChapterIndex + i;
+          const existing = await getOfflineAudio(novelId, chapIdx, voiceId);
+          if (existing) {
+            setOfflineDownloadProgress({ current: i + 1, total });
+            continue;
+          }
+
+          const chapter = await getChapter(novelId, chapIdx);
+          if (!chapter) {
+            setOfflineDownloadProgress({ current: i + 1, total });
+            continue;
+          }
+
+          const fullText = [
+            chapter.title,
+            ...stripDuplicateChapterTitle(chapter.title, chapter.paragraphs),
+          ]
+            .join("\n\n")
+            .slice(0, 12000);
+
+          const res = await fetch("/api/tts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: fullText,
+              voiceId,
+              rate: currentSettings.rate,
+              pitch: currentSettings.pitch,
+              narrationStyle: currentSettings.narrationStyle,
+            }),
+          });
+
+          if (res.ok) {
+            const blob = await res.blob();
+            if (blob.size > 0) {
+              await saveOfflineAudio({
+                novelId,
+                chapterIndex: chapIdx,
+                voiceId,
+                blob,
+              });
+            }
+          }
+          setOfflineDownloadProgress({ current: i + 1, total });
+        }
+      } finally {
+        setTimeout(() => {
+          setOfflineDownloadProgress(null);
+        }, 1200);
+      }
+    },
+    []
+  );
 
   const downloadUpcomingChapters = useCallback(async (chapterCount = 3) => {
     const novel = activeNovelRef.current;
@@ -1712,6 +1787,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       currentParagraphIndex,
       settings,
       offlineDownload,
+      offlineDownloadProgress,
       isExpanded,
       loadChapterForTTS,
       registerChapterChangeRequester,
@@ -1720,6 +1796,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       prewarmChapter,
       prewarmVoiceForCurrentChunk,
       downloadUpcomingChapters,
+      downloadChaptersOffline,
       cancelOfflineDownload,
       playFromParagraph,
       togglePlay,
@@ -1754,6 +1831,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       currentParagraphIndex,
       settings,
       offlineDownload,
+      offlineDownloadProgress,
       isExpanded,
       loadChapterForTTS,
       registerChapterChangeRequester,
@@ -1762,6 +1840,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       prewarmChapter,
       prewarmVoiceForCurrentChunk,
       downloadUpcomingChapters,
+      downloadChaptersOffline,
       cancelOfflineDownload,
       playFromParagraph,
       togglePlay,

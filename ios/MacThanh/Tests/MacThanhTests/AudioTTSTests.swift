@@ -18,6 +18,37 @@ final class AudioTTSTests: XCTestCase {
         XCTAssertTrue(normalized.contains("Đệ 12"), "Expected Đệ XII -> Đệ 12, got: \(normalized)")
     }
 
+    func testAllCapsVietnameseWordsAreLowercasedWithoutSpellingLetters() {
+        XCTAssertEqual(
+            VietnameseTextNormalizer.normalizeVietnameseForTTS("LONG"),
+            "long"
+        )
+
+        let input = "THANH LONG XUẤT THẾ! Khách VIP và NPC đều kinh ngạc, KHÔNG thể tin! Chương IV: Hán-Việt."
+        let normalized = VietnameseTextNormalizer.normalizeVietnameseForTTS(input)
+
+        XCTAssertTrue(normalized.contains("thanh long xuất thế!"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("không thể tin!"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("Chương 4: Hán-Việt"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("VIP"), "Acronyms must be preserved")
+        XCTAssertTrue(normalized.contains("NPC"), "Acronyms must be preserved")
+    }
+
+    func testZeroWidthCharactersDatesTimesAndUnitsAreNormalized() {
+        let input = "L\u{200B}ONG, ＴＨＡＮＨ LONG lúc 14h30 ngày 12/05/2026: tăng 25%, chạy 10km & nặng 60kg."
+        let normalized = VietnameseTextNormalizer.normalizeVietnameseForTTS(input)
+
+        XCTAssertTrue(normalized.contains("long"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("thanh long"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("14 giờ 30"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("ngày 12 tháng 05 năm 2026"), "Got: \(normalized)")
+        XCTAssertFalse(normalized.contains("ngày ngày"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("25 phần trăm"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("10 ki-lô-mét"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("60 ki-lô-gam"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("và"), "Got: \(normalized)")
+    }
+
     func testDialogueQuoteNormalizationAndCompoundHyphens() {
         let input = "— “Ngươi là người Hán-Việt?” 「Đúng vậy」"
         let normalized = VietnameseTextNormalizer.normalizeVietnameseForTTS(input)

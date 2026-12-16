@@ -36,6 +36,51 @@ describe("normalizeVietnameseForTTS", () => {
     const out = normalizeVietnameseForTTS(raw);
     expect(out).toBe('"Kiếm khí của ngươi chưa đủ sắc."\n\nHắn mỉm cười đáp: "Ta biết."');
   });
+
+  it("lowercases ALL-CAPS Vietnamese words so TTS does not spell them letter-by-letter (LONG -> long)", () => {
+    expect(normalizeVietnameseForTTS("LONG")).toBe("long");
+
+    const raw =
+      "THANH LONG XUẤT THẾ! Khách VIP và NPC đều kinh ngạc, KHÔNG thể tin! Chương IV: Hán-Việt.";
+    const out = normalizeVietnameseForTTS(raw);
+    expect(out).toContain("thanh long xuất thế!");
+    expect(out).toContain("không thể tin!");
+    expect(out).toContain("Chương 4: Hán-Việt");
+    expect(out).toContain("VIP");
+    expect(out).toContain("NPC");
+  });
+
+  it("strips zero-width/invisible chars and normalizes compatibility forms before spelling words", () => {
+    const raw = "L\u200BONG và ＴＨＡＮＨ\u00AD\uFEFF LONG, Không\u00A0thể tin!";
+    const out = normalizeVietnameseForTTS(raw);
+    expect(out).toContain("long");
+    expect(out).toContain("thanh long");
+    expect(out).toContain("Không thể tin!");
+    expect(out).not.toContain("\u200B");
+    expect(out).not.toContain("\u00AD");
+  });
+
+  it("expands dates, times, percentages, units, and cultivation Roman numerals", () => {
+    const raw =
+      "Tầng IV lúc 14h30 ngày 12/05/2026: nội lực tăng 25%, chạy 10km & nặng 60kg.";
+    const out = normalizeVietnameseForTTS(raw);
+    expect(out).toContain("Tầng 4");
+    expect(out).toContain("14 giờ 30");
+    expect(out).toContain("ngày 12 tháng 05 năm 2026");
+    expect(out).not.toContain("ngày ngày");
+    expect(out).toContain("25 phần trăm");
+    expect(out).toContain("10 ki-lô-mét");
+    expect(out).toContain("60 ki-lô-gam");
+    expect(out).toContain("và");
+  });
+
+  it("normalizes CJK/full-width punctuation and strips zero-width characters", () => {
+    const raw = "Cảnh\u200B giới（Sơ kỳ），công lực：100%！";
+    const out = normalizeVietnameseForTTS(raw);
+    expect(out).not.toContain("\u200B");
+    expect(out).toContain("Cảnh giới");
+    expect(out).toContain("100 phần trăm");
+  });
 });
 
 describe("Edge SSML XML escaping & builder", () => {

@@ -11,6 +11,7 @@ import {
   List,
   Maximize2,
   Minimize2,
+  Pause,
   Play,
   SlidersHorizontal,
   Sparkles,
@@ -823,6 +824,8 @@ export function ReaderShell({
   const [useSmoothedView, setUseSmoothedView] = useState<boolean>(false);
 
   const articleRef = useRef<HTMLElement | null>(null);
+  const [currentPage, setCurrentPage] = useState(0);
+  const [handsFreeScrolling, setHandsFreeScrolling] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const paragraphRefs = useRef<Map<number, HTMLParagraphElement>>(new Map());
   const currentParagraphIndexRef = useRef<number>(initialParaIndex);
@@ -886,6 +889,66 @@ export function ReaderShell({
         : chapter.paragraphs;
     return stripDuplicateChapterTitle(chapter.title, rawParagraphs);
   }, [chapter.paragraphs, chapter.title, smoothedParagraphs, useSmoothedView]);
+
+  const pagedPages = useMemo(() => {
+    const pages: Array<Array<{ text: string; idx: number }>> = [];
+    let current: Array<{ text: string; idx: number }> = [];
+    let charCount = 0;
+    const maxCharsPerPage = 1400;
+
+    displayedParagraphs.forEach((text, idx) => {
+      const len = text.length;
+      if (current.length > 0 && charCount + len > maxCharsPerPage) {
+        pages.push(current);
+        current = [];
+        charCount = 0;
+      }
+      current.push({ text, idx });
+      charCount += len;
+    });
+    if (current.length > 0) pages.push(current);
+    return pages.length > 0 ? pages : [[]];
+  }, [displayedParagraphs]);
+
+  useEffect(() => {
+    setCurrentPage(0);
+  }, [chapter.id]);
+
+  useEffect(() => {
+    if (settings.readingMode === "paged") {
+      setHandsFreeScrolling(false);
+    }
+  }, [settings.readingMode]);
+
+  useEffect(() => {
+    if (!handsFreeScrolling || settings.readingMode === "paged") return;
+
+    let rafId = 0;
+    const speed = settings.autoScrollSpeed ?? 1.0;
+    const pxPerFrame = Math.max(0.25, speed * 0.65);
+
+    const step = () => {
+      const maxScroll =
+        document.documentElement.scrollHeight - window.innerHeight;
+      if (window.scrollY >= maxScroll - 2) {
+        setHandsFreeScrolling(false);
+        return;
+      }
+      window.scrollBy(0, pxPerFrame);
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    const pauseOnUser = () => setHandsFreeScrolling(false);
+    window.addEventListener("wheel", pauseOnUser, { passive: true });
+    window.addEventListener("touchstart", pauseOnUser, { passive: true });
+    rafId = window.requestAnimationFrame(step);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("wheel", pauseOnUser);
+      window.removeEventListener("touchstart", pauseOnUser);
+    };
+  }, [handsFreeScrolling, settings.autoScrollSpeed, settings.readingMode]);
 
   const bookmarkedParagraphSet = useMemo(() => {
     const set = new Set<number>();
@@ -1791,19 +1854,151 @@ export function ReaderShell({
           </div>
 
           {/* Memoized Paragraphs (Zero re-renders on scroll / TTS / sleepTimer) */}
-          <ChapterParagraphList
-            chapterId={chapter.id}
-            paragraphs={displayedParagraphs}
-            bookmarkedParagraphSet={bookmarkedParagraphSet}
-            fontClassName={FONT_CLASS_MAP[settings.fontFamily]}
-            fontSize={settings.fontSize}
-            lineHeight={settings.lineHeight}
-            paragraphSpacing={settings.paragraphSpacing}
-            articleRef={articleRef}
-            registerParagraphRef={registerParagraphRef}
-            onStartTTSFromParagraph={handleStartTTS}
-            onDoubleTapParagraph={handleDoubleTapParagraph}
-          />
+          {settings.readingMode === "paged" ? (
+            <div className="relative">
+              <div
+                className="min-h-[62vh] select-text"
+                style={{
+                  fontSize: `${settings.fontSize}px`,
+                  lineHeight: settings.lineHeight,
+                }}
+              >
+                {(pagedPages[currentPage] ?? []).map(({ text, idx }) => (
+                  <p
+                    key={`${chapter.id}-paged-${idx}`}
+                    ref={(el) => registerParagraphRef(idx, el)}
+                    data-paragraph-index={idx}
+                    className={`${FONT_CLASS_MAP[settings.fontFamily]} rounded-xl px-2 py-0.5`}
+                    style={{
+                      marginBottom: `${settings.paragraphSpacing}em`,
+                      borderLeft: bookmarkedParagraphSet.has(idx)
+                        ? "3px solid var(--reader-accent)"
+                        : "3px solid transparent",
+                    }}
+                  >
+                    {text}
+                  </p>
+                ))}
+              </div>
+
+              {/* Left / Right tap zones */}
+              <button
+                type="button"
+                aria-label="Trang trước"
+                disabled={currentPage <= 0}
+                onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                className="fixed inset-y-24 left-0 z-10 w-1/5 cursor-pointer bg-transparent disabled:pointer-events-none"
+              />
+              <button
+                type="button"
+                aria-label="Trang sau"
+                disabled={currentPage >= pagedPages.length - 1}
+                onClick={() =>
+                  setCurrentPage((p) => Math.min(pagedPages.length - 1, p + 1))
+                }
+                className="fixed inset-y-24 right-0 z-10 w-1/5 cursor-pointer bg-transparent disabled:pointer-events-none"
+              />
+
+              {/* Paged footer */}
+              <div
+                className="mt-8 flex items-center justify-between border-t pt-4 text-xs"
+                style={{
+                  borderColor: "var(--reader-border)",
+                  color: "var(--reader-muted)",
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={currentPage <= 0}
+                  onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold disabled:opacity-40"
+                  style={{ borderColor: "var(--reader-border)" }}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span>Trang trước</span>
+                </button>
+                <span className="font-mono font-semibold tabular-nums">
+                  Trang {currentPage + 1} / {pagedPages.length}
+                </span>
+                <button
+                  type="button"
+                  disabled={currentPage >= pagedPages.length - 1}
+                  onClick={() =>
+                    setCurrentPage((p) => Math.min(pagedPages.length - 1, p + 1))
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold disabled:opacity-40"
+                  style={{ borderColor: "var(--reader-border)" }}
+                >
+                  <span>Trang sau</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <ChapterParagraphList
+                chapterId={chapter.id}
+                paragraphs={displayedParagraphs}
+                bookmarkedParagraphSet={bookmarkedParagraphSet}
+                fontClassName={FONT_CLASS_MAP[settings.fontFamily]}
+                fontSize={settings.fontSize}
+                lineHeight={settings.lineHeight}
+                paragraphSpacing={settings.paragraphSpacing}
+                articleRef={articleRef}
+                registerParagraphRef={registerParagraphRef}
+                onStartTTSFromParagraph={handleStartTTS}
+                onDoubleTapParagraph={handleDoubleTapParagraph}
+              />
+
+              {/* Floating Hands-Free Auto-Scroll Pill */}
+              <div
+                className="fixed bottom-24 right-4 z-30 flex items-center gap-1.5 rounded-full border px-3 py-1.5 shadow-lg backdrop-blur-md"
+                style={{
+                  backgroundColor:
+                    "var(--reader-surface-elevated, var(--reader-surface))",
+                  borderColor: "var(--reader-border)",
+                  color: "var(--reader-text)",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setHandsFreeScrolling((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold"
+                  style={{
+                    color: handsFreeScrolling
+                      ? "var(--reader-accent)"
+                      : "inherit",
+                  }}
+                >
+                  {handsFreeScrolling ? (
+                    <Pause className="h-3.5 w-3.5" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" />
+                  )}
+                  <span>Tự cuộn</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const current = settings.autoScrollSpeed ?? 1.0;
+                    const next =
+                      current >= 3.0
+                        ? 0.5
+                        : Number((current + 0.5).toFixed(1));
+                    void handleUpdateSettings({ autoScrollSpeed: next });
+                  }}
+                  className="rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
+                  style={{
+                    borderColor: "var(--reader-border)",
+                    color: "var(--reader-accent)",
+                  }}
+                  title="Đổi tốc độ tự cuộn"
+                >
+                  {(settings.autoScrollSpeed ?? 1.0).toFixed(1)}x
+                </button>
+              </div>
+            </>
+          )}
 
           {/* End-of-chapter Prev / Next navigation */}
           <nav

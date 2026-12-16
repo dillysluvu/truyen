@@ -7,6 +7,7 @@ import {
   BookPlus,
   ClipboardPaste,
   FileText,
+  Globe,
   ImagePlus,
   Loader2,
   Upload,
@@ -77,7 +78,7 @@ export default function AddNovelModal({
   onSuccess,
 }: AddNovelModalProps) {
   const router = useRouter();
-  const [sourceTab, setSourceTab] = useState<"file" | "paste">("file");
+  const [sourceTab, setSourceTab] = useState<"file" | "paste" | "web">("file");
   const [saveMode, setSaveMode] = useState<"new" | "append">(initialMode);
   const [targetNovelId, setTargetNovelId] = useState<string>(
     initialTargetNovelId || novels[0]?.id || ""
@@ -92,6 +93,22 @@ export default function AddNovelModal({
   // Paste text state
   const [pasteChapterTitle, setPasteChapterTitle] = useState("");
   const [pasteRawText, setPasteRawText] = useState("");
+
+  // Web scraper state
+  const [webUrl, setWebUrl] = useState("");
+  const [webLoadingPreview, setWebLoadingPreview] = useState(false);
+  const [webFetchingChapters, setWebFetchingChapters] = useState(false);
+  const [webProgress, setWebProgress] = useState<{ current: number; total: number } | null>(null);
+  const [webRange, setWebRange] = useState<"1-50" | "1-100" | "all">("1-50");
+  const [webPreview, setWebPreview] = useState<{
+    title: string;
+    author: string;
+    description: string;
+    sourceUrl: string;
+    chapters: Array<{ index: number; title: string; url: string }>;
+    isSingleChapter: boolean;
+  } | null>(null);
+  const [webParsed, setWebParsed] = useState<ParsedImportResult | null>(null);
 
   // Metadata state (when saveMode === "new")
   const [title, setTitle] = useState("");
@@ -128,7 +145,12 @@ export default function AddNovelModal({
     return res;
   }, [pasteRawText, pasteChapterTitle, title]);
 
-  const activeParsed = sourceTab === "file" ? fileParsed : pasteParsed;
+  const activeParsed =
+    sourceTab === "file"
+      ? fileParsed
+      : sourceTab === "paste"
+        ? pasteParsed
+        : webParsed;
   const effectiveTargetId = targetNovelId || novels[0]?.id || "";
 
   const generatedPreview = useMemo(
@@ -140,6 +162,121 @@ export default function AddNovelModal({
       ),
     [title, author, paletteId]
   );
+
+  const handleWebPreview = async () => {
+    const trimmed = webUrl.trim();
+    if (!trimmed) {
+      setErrorMsg("Vui lòng nhập liên kết truyện.");
+      return;
+    }
+    setWebLoadingPreview(true);
+    setErrorMsg(null);
+    setWebPreview(null);
+    setWebParsed(null);
+    setWebProgress(null);
+
+    try {
+      const res = await fetch("/api/scrape", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "preview", url: trimmed }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        preview?: {
+          title: string;
+          author: string;
+          description: string;
+          sourceUrl: string;
+          chapters: Array<{ index: number; title: string; url: string }>;
+          isSingleChapter: boolean;
+        };
+      };
+      if (!res.ok || !data.ok || !data.preview) {
+        throw new Error(data.error || "Không thể phân tích liên kết này.");
+      }
+      setWebPreview(data.preview);
+      if (!title.trim() && data.preview.title) setTitle(data.preview.title);
+      if (!author.trim() && data.preview.author) setAuthor(data.preview.author);
+      if (!description.trim() && data.preview.description) {
+        setDescription(data.preview.description);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Lỗi khi tải thông tin truyện."
+      );
+    } finally {
+      setWebLoadingPreview(false);
+    }
+  };
+
+  const handleWebFetchChapters = async () => {
+    if (!webPreview) return;
+    const totalAvailable = webPreview.chapters.length;
+    if (totalAvailable === 0) {
+      setErrorMsg("Không tìm thấy chương nào từ liên kết này.");
+      return;
+    }
+
+    const targetEnd =
+      webRange === "1-50"
+        ? Math.min(50, totalAvailable)
+        : webRange === "1-100"
+          ? Math.min(100, totalAvailable)
+          : totalAvailable;
+
+    setWebFetchingChapters(true);
+    setErrorMsg(null);
+    setWebProgress({ current: 0, total: targetEnd });
+
+    try {
+      const collected: ParsedChapterInput[] = [];
+      const batchSize = 20;
+      for (let start = 1; start <= targetEnd; start += batchSize) {
+        const end = Math.min(start + batchSize - 1, targetEnd);
+        const res = await fetch("/api/scrape", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "chapters",
+            url: webPreview.sourceUrl || webUrl.trim(),
+            start,
+            end,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          chapters?: ParsedChapterInput[];
+        };
+        if (!res.ok || !data.ok || !data.chapters) {
+          throw new Error(data.error || `Lỗi tải chương ${start}–${end}.`);
+        }
+        collected.push(...data.chapters);
+        setWebProgress({ current: Math.min(end, targetEnd), total: targetEnd });
+      }
+
+      if (collected.length === 0) {
+        throw new Error("Không tải được nội dung chương nào.");
+      }
+
+      setWebParsed({
+        suggestedTitle: webPreview.title || "Truyện mới",
+        suggestedAuthor: webPreview.author || undefined,
+        suggestedDescription: webPreview.description || undefined,
+        chapters: collected,
+        removedSpamLines: 0,
+        sourceType: "txt",
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Lỗi khi tải nội dung chương."
+      );
+    } finally {
+      setWebFetchingChapters(false);
+    }
+  };
 
   if (!open) return null;
 
@@ -365,6 +502,9 @@ export default function AddNovelModal({
             coverAccent: cover.coverAccent,
             status: "ongoing",
             isSeeded: false,
+            ...(sourceTab === "web" && (webPreview?.sourceUrl || webUrl.trim())
+              ? { sourceUrl: webPreview?.sourceUrl || webUrl.trim() }
+              : {}),
           },
           activeParsed.chapters
         );
@@ -515,7 +655,7 @@ export default function AddNovelModal({
             <>
               {/* Source Tabs: File vs Paste */}
               <div
-                className="grid grid-cols-2 gap-1.5 rounded-2xl border p-1"
+                className="grid grid-cols-3 gap-1.5 rounded-2xl border p-1"
                 style={{
                   backgroundColor: "var(--reader-bg, #16171A)",
                   borderColor: "var(--reader-border, #2E313B)",
@@ -550,6 +690,21 @@ export default function AddNovelModal({
                 >
                   <ClipboardPaste className="h-4 w-4" />
                   <span>Dán văn bản</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSourceTab("web")}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors sm:text-sm"
+                  style={{
+                    backgroundColor:
+                      sourceTab === "web"
+                        ? "var(--reader-accent, #D99B52)"
+                        : "transparent",
+                    color: sourceTab === "web" ? "#FFFFFF" : "inherit",
+                  }}
+                >
+                  <Globe className="h-4 w-4" />
+                  <span>Từ liên kết Web</span>
                 </button>
               </div>
 
@@ -609,7 +764,7 @@ export default function AddNovelModal({
                     }}
                   />
                 </label>
-              ) : (
+              ) : sourceTab === "paste" ? (
                 /* Tab 2: Paste / Write text directly */
                 <div className="space-y-3.5">
                   <div>
@@ -649,6 +804,144 @@ export default function AddNovelModal({
                       }}
                     />
                   </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium">
+                      Liên kết trang truyện (Mục lục hoặc Chương)
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={webUrl}
+                        onChange={(e) => setWebUrl(e.target.value)}
+                        placeholder="https://truyenfull.vn/..."
+                        className="flex-1 rounded-xl border px-3.5 py-2.5 text-sm outline-none transition-colors focus:border-[var(--reader-accent)]"
+                        style={{
+                          backgroundColor: "var(--reader-bg, #16171A)",
+                          borderColor: "var(--reader-border, #2E313B)",
+                          color: "var(--reader-text, #C4C8D0)",
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleWebPreview()}
+                        disabled={webLoadingPreview || webFetchingChapters || !webUrl.trim()}
+                        className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold text-white transition-opacity disabled:opacity-50"
+                        style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                      >
+                        {webLoadingPreview ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Globe className="h-4 w-4" />
+                        )}
+                        <span>Phân tích</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {webPreview && (
+                    <div
+                      className="space-y-3 rounded-2xl border p-4"
+                      style={{
+                        backgroundColor: "var(--reader-bg, #16171A)",
+                        borderColor: "var(--reader-border, #2E313B)",
+                      }}
+                    >
+                      <div>
+                        <p className="text-sm font-semibold">{webPreview.title}</p>
+                        <p
+                          className="mt-0.5 text-xs"
+                          style={{ color: "var(--reader-muted, #848B98)" }}
+                        >
+                          {webPreview.author || "Chưa rõ tác giả"} ·{" "}
+                          {webPreview.chapters.length} chương khả dụng
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className="text-xs font-medium"
+                          style={{ color: "var(--reader-muted, #848B98)" }}
+                        >
+                          Phạm vi tải:
+                        </span>
+                        {(
+                          [
+                            { id: "1-50", label: "1–50 chương" },
+                            { id: "1-100", label: "1–100 chương" },
+                            { id: "all", label: `Tất cả (${webPreview.chapters.length})` },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setWebRange(opt.id)}
+                            disabled={webFetchingChapters}
+                            className="rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors"
+                            style={{
+                              borderColor:
+                                webRange === opt.id
+                                  ? "var(--reader-accent, #D99B52)"
+                                  : "var(--reader-border, #2E313B)",
+                              backgroundColor:
+                                webRange === opt.id
+                                  ? "var(--reader-accent, #D99B52)"
+                                  : "transparent",
+                              color: webRange === opt.id ? "#FFFFFF" : "inherit",
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {webProgress && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <span>Đang tải nội dung chương...</span>
+                            <span>
+                              {webProgress.current} / {webProgress.total}
+                            </span>
+                          </div>
+                          <div
+                            className="h-2 w-full overflow-hidden rounded-full"
+                            style={{ backgroundColor: "var(--reader-surface, #1A1D24)" }}
+                          >
+                            <div
+                              className="h-full rounded-full transition-all"
+                              style={{
+                                width: `${Math.round(
+                                  (webProgress.current / Math.max(1, webProgress.total)) * 100
+                                )}%`,
+                                backgroundColor: "var(--reader-accent, #D99B52)",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleWebFetchChapters()}
+                        disabled={webFetchingChapters}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white transition-opacity disabled:opacity-60"
+                        style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                      >
+                        {webFetchingChapters ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span>Đang tải chương...</span>
+                          </>
+                        ) : (
+                          <span>
+                            {webParsed ? "Tải lại chương đã chọn" : "Tải chương về máy"}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

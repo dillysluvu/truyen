@@ -1,4 +1,5 @@
 import type { TTSProviderId, TTSSettings } from "@/types/novel";
+import { normalizeVietnameseForTTS } from "./textNormalizer";
 
 export interface TTSAdapter {
   readonly id: TTSProviderId;
@@ -131,7 +132,13 @@ export class WebSpeechFallbackAdapter implements TTSAdapter {
 
     window.speechSynthesis.cancel();
 
-    const utterance = new SpeechSynthesisUtterance(text);
+    const normalizedText = normalizeVietnameseForTTS(text) || text.trim();
+    if (!normalizedText) {
+      callbacks.onError?.(new Error("Văn bản đọc bị rỗng."));
+      return () => {};
+    }
+
+    const utterance = new SpeechSynthesisUtterance(normalizedText);
     utterance.lang = "vi-VN";
     utterance.rate = Math.min(2.0, Math.max(0.5, settings.rate));
     // Map -20..+20 Hz roughly to 0.8..1.2 pitch scale

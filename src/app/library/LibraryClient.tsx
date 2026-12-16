@@ -17,11 +17,13 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
+  Cloud,
   Download,
   Library,
   MoreHorizontal,
   Palette,
   Play,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -31,9 +33,11 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "@/components/common/BrandLogo";
 import AddNovelModal from "@/components/library/AddNovelModal";
+import CloudSyncModal from "@/components/library/CloudSyncModal";
 import ManageNovelModal from "@/components/library/ManageNovelModal";
 import { SEED_NOVELS } from "@/data/seedNovels";
 import {
+  appendChaptersToNovel,
   deleteNovels,
   ensureSeeded,
   exportBackup,
@@ -48,6 +52,7 @@ import {
   READER_THEMES,
   type BackupPayload,
   type Novel,
+  type ParsedChapterInput,
   type ReaderSettings,
   type ReaderThemeId,
   type ReadingProgress,
@@ -91,12 +96,14 @@ export default function LibraryClient() {
   );
   const [addModalKey, setAddModalKey] = useState(0);
   const [managingNovel, setManagingNovel] = useState<Novel | null>(null);
+  const [cloudSyncOpen, setCloudSyncOpen] = useState(false);
 
   // Multi-select batch delete mode
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
   const [deletingBatch, setDeletingBatch] = useState(false);
+  const [checkingNovelId, setCheckingNovelId] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -126,6 +133,74 @@ export default function LibraryClient() {
       setLoading(false);
     }
   }, []);
+
+  const handleCheckNewChapters = useCallback(
+    async (novel: Novel) => {
+      if (!novel.sourceUrl || checkingNovelId) return;
+      setCheckingNovelId(novel.id);
+      try {
+        const previewRes = await fetch("/api/scrape", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "preview", url: novel.sourceUrl }),
+        });
+        const previewData = (await previewRes.json()) as {
+          ok?: boolean;
+          error?: string;
+          preview?: { chapters: Array<{ index: number; title: string; url: string }> };
+        };
+        if (!previewRes.ok || !previewData.ok || !previewData.preview) {
+          throw new Error(previewData.error || "Không thể kiểm tra chương mới.");
+        }
+
+        const totalAvailable = previewData.preview.chapters.length;
+        if (totalAvailable <= novel.chapterCount) {
+          showToast(`"${novel.title}" chưa có chương mới.`);
+          return;
+        }
+
+        const collected: ParsedChapterInput[] = [];
+        const batchSize = 20;
+        for (let start = novel.chapterCount + 1; start <= totalAvailable; start += batchSize) {
+          const end = Math.min(start + batchSize - 1, totalAvailable);
+          const chapRes = await fetch("/api/scrape", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "chapters",
+              url: novel.sourceUrl,
+              start,
+              end,
+            }),
+          });
+          const chapData = (await chapRes.json()) as {
+            ok?: boolean;
+            error?: string;
+            chapters?: ParsedChapterInput[];
+          };
+          if (!chapRes.ok || !chapData.ok || !chapData.chapters) {
+            throw new Error(chapData.error || "Lỗi khi tải chương mới.");
+          }
+          collected.push(...chapData.chapters);
+        }
+
+        if (collected.length > 0) {
+          await appendChaptersToNovel(novel.id, collected);
+          await loadLibrary();
+          showToast(`Đã thêm ${collected.length} chương mới cho "${novel.title}".`);
+        } else {
+          showToast(`"${novel.title}" chưa có chương mới.`);
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : "Lỗi kiểm tra chương mới."
+        );
+      } finally {
+        setCheckingNovelId(null);
+      }
+    },
+    [checkingNovelId, loadLibrary, showToast]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -504,7 +579,20 @@ export default function LibraryClient() {
               )}
             </div>
 
-            {/* Desktop Backup / Restore */}
+            {/* Desktop Backup / Restore / Cloud Sync */}
+            <button
+              type="button"
+              onClick={() => setCloudSyncOpen(true)}
+              title="Đồng bộ Đám mây / LAN"
+              className="inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85"
+              style={{
+                backgroundColor: "var(--reader-surface, #1F2127)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <Cloud className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Đồng bộ</span>
+            </button>
             <button
               type="button"
               onClick={handleExportBackup}
@@ -1066,19 +1154,41 @@ export default function LibraryClient() {
                       )}
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setManagingNovel(novel);
-                      }}
-                      aria-label={`Quản lý ${novel.title}`}
-                      title="Quản lý chương, sửa bìa hoặc xóa truyện"
-                      className="absolute top-2 right-2 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white/95 transition-all hover:bg-black/85 active:scale-95"
-                    >
-                      <MoreHorizontal className="h-4 w-4" />
-                    </button>
+                    <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                      {novel.sourceUrl && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void handleCheckNewChapters(novel);
+                          }}
+                          disabled={checkingNovelId === novel.id}
+                          aria-label={`Kiểm tra chương mới cho ${novel.title}`}
+                          title="Kiểm tra chương mới"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white/95 transition-all hover:bg-black/85 active:scale-95 disabled:opacity-60"
+                        >
+                          <RefreshCw
+                            className={`h-4 w-4 ${
+                              checkingNovelId === novel.id ? "animate-spin" : ""
+                            }`}
+                          />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setManagingNovel(novel);
+                        }}
+                        aria-label={`Quản lý ${novel.title}`}
+                        title="Quản lý chương, sửa bìa hoặc xóa truyện"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-white/95 transition-all hover:bg-black/85 active:scale-95"
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </button>
+                    </div>
                   )}
                 </article>
               );
@@ -1290,6 +1400,17 @@ export default function LibraryClient() {
       />
 
       {/* Manage Single Novel Modal */}
+      <CloudSyncModal
+        open={cloudSyncOpen}
+        onClose={() => setCloudSyncOpen(false)}
+        onSynced={async (res) => {
+          await loadLibrary();
+          showToast(
+            `Đã đồng bộ (${res.merge.progressMerged} tiến độ, ${res.merge.bookmarksAdded} dấu trang).`
+          );
+        }}
+      />
+
       <ManageNovelModal
         novel={managingNovel}
         onClose={() => setManagingNovel(null)}
