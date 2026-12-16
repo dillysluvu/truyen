@@ -385,13 +385,15 @@ final class AudioTTSTests: XCTestCase {
             let bodyData = AudioMockURLProtocol.readBody(from: request)
             let json = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
             let chunkText = (json["text"] as? String) ?? ""
+            let loweredChunkText = chunkText.lowercased()
 
             // Simulate chunk 1 returning faster than chunk 0 to prove index-ordered reassembly
+            // (compare case-insensitively because TTS normalization lowercases ALL-CAPS words)
             let payloadBytes: Data
-            if chunkText.contains("DOAN_MOT") {
+            if loweredChunkText.contains("doan_mot") {
                 Thread.sleep(forTimeInterval: 0.04)
                 payloadBytes = Data([0x11, 0x11])
-            } else if chunkText.contains("DOAN_HAI") {
+            } else if loweredChunkText.contains("doan_hai") {
                 payloadBytes = Data([0x22, 0x22])
             } else {
                 payloadBytes = Data([0x33, 0x33])
