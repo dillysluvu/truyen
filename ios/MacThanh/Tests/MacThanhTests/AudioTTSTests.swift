@@ -665,6 +665,104 @@ final class AudioTTSTests: XCTestCase {
         XCTAssertEqual(bv074.id, "tiktok-bv074")
         XCTAssertEqual(bv074.tiktokVoice, "BV074_streaming")
         XCTAssertEqual(VietnameseNeuralVoices.resolveSupportedVoiceId("BV074_streaming"), "tiktok-bv074")
+
+        let mappedIds = ThemeTokens.allPalettes.compactMap { ReaderThemeId(rawValue: $0.id) }
+        XCTAssertEqual(mappedIds.count, 11)
+        XCTAssertEqual(Set(mappedIds).count, ReaderThemeId.allCases.count)
+    }
+
+    func testVoicePickerSearchFavoritesAndFilters() {
+        let voices = VietnameseNeuralVoices.all
+        let favs: Set<String> = ["tiktok-bv074", "edge-brian"]
+
+        // Diacritic-insensitive Vietnamese search
+        let nuBac = VoicePickerCatalogLogic.filterAndSort(
+            voices: voices,
+            query: "nu bac",
+            filter: .all,
+            favoriteIds: []
+        )
+        XCTAssertTrue(nuBac.contains(where: { $0.id == "tiktok-huong" }))
+        XCTAssertTrue(nuBac.contains(where: { $0.id == "tiktok-bv074" }))
+
+        let sangRo = VoicePickerCatalogLogic.filterAndSort(
+            voices: voices,
+            query: "sang ro",
+            filter: .all,
+            favoriteIds: []
+        )
+        XCTAssertEqual(sangRo.map(\.id), ["tiktok-bv074"])
+
+        // Favorites-first ordering preserving catalog relative order
+        let sorted = VoicePickerCatalogLogic.filterAndSort(
+            voices: voices,
+            query: "",
+            filter: .all,
+            favoriteIds: favs
+        )
+        XCTAssertEqual(sorted.count, voices.count)
+        XCTAssertEqual(Array(sorted.prefix(2)).map(\.id), ["tiktok-bv074", "edge-brian"])
+
+        // Quick filters
+        let onlyFavs = VoicePickerCatalogLogic.filterAndSort(
+            voices: voices,
+            query: "",
+            filter: .favorites,
+            favoriteIds: favs
+        )
+        XCTAssertEqual(onlyFavs.map(\.id), ["tiktok-bv074", "edge-brian"])
+
+        let onlyNative = VoicePickerCatalogLogic.filterAndSort(
+            voices: voices,
+            query: "",
+            filter: .nativeVN,
+            favoriteIds: []
+        )
+        XCTAssertTrue(onlyNative.allSatisfy(\.nativeVietnamese))
+        XCTAssertFalse(onlyNative.isEmpty)
+
+        let onlyMale = VoicePickerCatalogLogic.filterAndSort(
+            voices: voices,
+            query: "",
+            filter: .male,
+            favoriteIds: []
+        )
+        XCTAssertTrue(onlyMale.allSatisfy { $0.gender == .male })
+        XCTAssertFalse(onlyMale.isEmpty)
+
+        let onlyFemale = VoicePickerCatalogLogic.filterAndSort(
+            voices: voices,
+            query: "",
+            filter: .female,
+            favoriteIds: []
+        )
+        XCTAssertTrue(onlyFemale.allSatisfy { $0.gender == .female })
+        XCTAssertFalse(onlyFemale.isEmpty)
+
+        let onlyAI = VoicePickerCatalogLogic.filterAndSort(
+            voices: voices,
+            query: "",
+            filter: .ai,
+            favoriteIds: []
+        )
+        XCTAssertTrue(onlyAI.allSatisfy { $0.engine == .gemini })
+        XCTAssertEqual(onlyAI.count, 2)
+
+        // UserDefaults persistence & toggle
+        let suiteName = "macthanh.tests.voicepicker.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var current = VoicePickerCatalogLogic.loadFavoriteIds(from: defaults)
+        XCTAssertTrue(current.isEmpty)
+        current = VoicePickerCatalogLogic.toggleFavorite("tiktok-bv074", in: current)
+        current = VoicePickerCatalogLogic.toggleFavorite("edge-brian", in: current)
+        VoicePickerCatalogLogic.saveFavoriteIds(current, to: defaults)
+        XCTAssertEqual(VoicePickerCatalogLogic.loadFavoriteIds(from: defaults), ["tiktok-bv074", "edge-brian"])
+
+        current = VoicePickerCatalogLogic.toggleFavorite("edge-brian", in: current)
+        VoicePickerCatalogLogic.saveFavoriteIds(current, to: defaults)
+        XCTAssertEqual(VoicePickerCatalogLogic.loadFavoriteIds(from: defaults), ["tiktok-bv074"])
     }
 }
 

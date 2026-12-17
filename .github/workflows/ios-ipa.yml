@@ -20,13 +20,33 @@ concurrency:
 
 jobs:
   build-ipa:
-    name: Build Unsigned IPA
+    name: Build Unsigned IPAs & Publish Release
     runs-on: macos-latest
     timeout-minutes: 20
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Read version metadata
+        run: |
+          ruby -ryaml -e '
+            spec = YAML.safe_load(File.read("ios/MacThanh/project.yml"))
+            base = spec.dig("settings", "base") || {}
+            ver = base["MARKETING_VERSION"].to_s.strip
+            bld = base["CURRENT_PROJECT_VERSION"].to_s.strip
+            abort("Missing MARKETING_VERSION or CURRENT_PROJECT_VERSION in project.yml") if ver.empty? || bld.empty?
+            short_sha = `git rev-parse --short HEAD`.strip
+            File.open(ENV.fetch("GITHUB_ENV"), "a") do |f|
+              f.puts "APP_VERSION=#{ver}"
+              f.puts "APP_BUILD=#{bld}"
+              f.puts "SHORT_SHA=#{short_sha}"
+              f.puts "IPA_FULL=MacThanh-v#{ver}-b#{bld}-full.ipa"
+              f.puts "IPA_SIDELOAD=MacThanh-v#{ver}-b#{bld}-sideload.ipa"
+              f.puts "RELEASE_TAG=ios-v#{ver}-b#{bld}"
+            end
+            puts "Version: v#{ver} (Build #{bld}, #{short_sha})"
+          '
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -69,6 +89,8 @@ jobs:
         run: |
           cd ios/MacThanh
           xcodegen generate --spec project.yml
+          /usr/libexec/PlistBuddy -c "Delete :MacThanhBuildCommit" Info.plist 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :MacThanhBuildCommit string ${SHORT_SHA}" Info.plist
 
       - name: Inject personal API keys from GitHub Secrets (Release build only)
         env:
@@ -123,7 +145,6 @@ jobs:
           """
 
           target = Path("ios/MacThanh/Sources/Core/Storage/BundledPersonalSecrets.swift")
-          # Strip 10-space indentation from triple-quoted template cleanly
           lines = [line[10:] if line.startswith("          ") else line for line in swift.splitlines()]
           target.write_text("\n".join(lines) + "\n", encoding="utf-8")
           print(
@@ -148,7 +169,7 @@ jobs:
             DEBUG_INFORMATION_FORMAT=dwarf \
             build
 
-      - name: Package MacThanh-unsigned.ipa
+      - name: Package versioned Full & Sideload IPAs
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/MacThanh.app"
           if [[ ! -d "${APP_PATH}" ]]; then
@@ -156,26 +177,203 @@ jobs:
             exit 1
           fi
 
-          rm -rf ipa_staging MacThanh-unsigned.ipa
-          mkdir -p ipa_staging/Payload
-          ditto "${APP_PATH}" "ipa_staging/Payload/MacThanh.app"
+          rm -rf ipa_staging_full ipa_staging_sideload "${IPA_FULL}" "${IPA_SIDELOAD}"
+
+          mkdir -p ipa_staging_full/Payload
+          ditto "${APP_PATH}" "ipa_staging_full/Payload/MacThanh.app"
           (
-            cd ipa_staging
-            zip -qry ../MacThanh-unsigned.ipa Payload
+            cd ipa_staging_full
+            zip -qry "../${IPA_FULL}" Payload
           )
 
-          unzip -l MacThanh-unsigned.ipa | grep "Payload/MacThanh.app/Info.plist"
-          ls -lh MacThanh-unsigned.ipa
+          mkdir -p ipa_staging_sideload/Payload
+          ditto "${APP_PATH}" "ipa_staging_sideload/Payload/MacThanh.app"
+          rm -rf "ipa_staging_sideload/Payload/MacThanh.app/PlugIns"
+          (
+            cd ipa_staging_sideload
+            zip -qry "../${IPA_SIDELOAD}" Payload
+          )
 
-      - name: Upload MacThanh-unsigned.ipa artifact
+          python3 - <<'PY'
+          import os, plistlib, zipfile
+
+          expected_ver = os.environ["APP_VERSION"]
+          expected_bld = os.environ["APP_BUILD"]
+          expected_sha = os.environ["SHORT_SHA"]
+          ipa_full = os.environ["IPA_FULL"]
+          ipa_sideload = os.environ["IPA_SIDELOAD"]
+
+          for path, allow_appex in [(ipa_full, True), (ipa_sideload, False)]:
+              with zipfile.ZipFile(path) as z:
+                  plist = plistlib.loads(z.read("Payload/MacThanh.app/Info.plist"))
+                  ver = str(plist.get("CFBundleShortVersionString", ""))
+                  bld = str(plist.get("CFBundleVersion", ""))
+                  commit = str(plist.get("MacThanhBuildCommit", ""))
+                  assert ver == expected_ver, f"{path}: version {ver} != {expected_ver}"
+                  assert bld == expected_bld, f"{path}: build {bld} != {expected_bld}"
+                  assert commit == expected_sha, f"{path}: commit {commit} != {expected_sha}"
+                  appex = [n for n in z.namelist() if ".appex/" in n]
+                  if allow_appex:
+                      assert len(appex) > 0, f"{path}: expected extensions in full IPA"
+                  else:
+                      assert len(appex) == 0, f"{path}: unexpected extensions in sideload IPA: {appex}"
+                  print(f"Verified {path}: v{ver} (Build {bld}, {commit}), appex_entries={len(appex)}")
+          PY
+
+          ls -lh "${IPA_SIDELOAD}" "${IPA_FULL}"
+
+      - name: Upload Sideload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MacThanh-unsigned.ipa
-          path: MacThanh-unsigned.ipa
+          name: ${{ env.IPA_SIDELOAD }}
+          path: ${{ env.IPA_SIDELOAD }}
           if-no-files-found: error
 
-      - name: Attach MacThanh-unsigned.ipa to GitHub Release
+      - name: Upload Full IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.IPA_FULL }}
+          path: ${{ env.IPA_FULL }}
+          if-no-files-found: error
+
+      - name: Generate altstore-source.json
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import subprocess
+          import urllib.request
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          ver = os.environ["APP_VERSION"]
+          bld = os.environ["APP_BUILD"]
+          short_sha = os.environ["SHORT_SHA"]
+          ipa_sideload = os.environ["IPA_SIDELOAD"]
+          release_tag = os.environ["RELEASE_TAG"]
+
+          ipa_size = Path(ipa_sideload).stat().st_size
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          commit_subject = subprocess.check_output(
+              ["git", "log", "-1", "--pretty=%s"], text=True
+          ).strip()
+
+          new_entry = {
+              "version": ver,
+              "buildVersion": bld,
+              "date": now_iso,
+              "localizedDescription": f"Build {bld} ({short_sha}): {commit_subject}",
+              "downloadURL": f"https://github.com/{repo}/releases/download/{release_tag}/{ipa_sideload}",
+              "size": ipa_size,
+              "minOSVersion": "17.0",
+          }
+
+          previous_versions = []
+          prev_url = f"https://github.com/{repo}/releases/download/ios-latest/altstore-source.json"
+          try:
+              req = urllib.request.Request(prev_url, headers={"User-Agent": "MacThanh-CI"})
+              with urllib.request.urlopen(req, timeout=10) as resp:
+                  prev_data = json.loads(resp.read().decode("utf-8"))
+                  for app in prev_data.get("apps", []):
+                      if app.get("bundleIdentifier") == "com.macthanh.app":
+                          previous_versions = app.get("versions", [])
+                          break
+          except Exception as exc:
+              print(f"No previous altstore-source.json fetched ({exc}); starting fresh.")
+
+          deduped = [new_entry]
+          seen = {(ver, bld)}
+          for item in previous_versions:
+              key = (str(item.get("version", "")), str(item.get("buildVersion", "")))
+              if key not in seen and key[0]:
+                  seen.add(key)
+                  deduped.append(item)
+              if len(deduped) >= 10:
+                  break
+
+          icon_url = f"https://raw.githubusercontent.com/{repo}/main/public/icons/icon-512.png"
+          source = {
+              "name": "Mặc Thanh — Thư Các Hiện Đại",
+              "subtitle": "Đọc truyện & Sách nói AI tiếng Việt",
+              "description": "Nguồn cập nhật chính thức cho ứng dụng Mặc Thanh iOS (bản Sideload nhẹ 1 App ID cho SideStore, AltStore, Feather, LiveContainer).",
+              "identifier": "com.macthanh.source",
+              "iconURL": icon_url,
+              "headerURL": icon_url,
+              "website": f"https://github.com/{repo}",
+              "tintColor": "#2AA198",
+              "featuredApps": ["com.macthanh.app"],
+              "apps": [
+                  {
+                      "name": "Mặc Thanh",
+                      "bundleIdentifier": "com.macthanh.app",
+                      "developerName": "dillysluvu",
+                      "subtitle": "Đọc truyện & Sách nói AI tiếng Việt",
+                      "localizedDescription": "Ứng dụng đọc truyện chữ & nghe sách nói AI tiếng Việt với 11 bảng màu Thư Các Hiện Đại (Solarized Osaka, Everforest, Nord, Catppuccin...), 9 giọng đọc tiếng Việt, nghe thử trực tiếp, yêu thích và đồng bộ Đám mây/LAN.",
+                      "iconURL": icon_url,
+                      "tintColor": "#2AA198",
+                      "category": "books",
+                      "versions": deduped,
+                      "appPermissions": {
+                          "entitlements": [],
+                          "privacy": {
+                              "NSCameraUsageDescription": "Mặc Thanh sử dụng camera để quét mã QR đồng bộ tiến độ đọc và dấu trang giữa các thiết bị.",
+                              "NSLocalNetworkUsageDescription": "Mặc Thanh sử dụng mạng cục bộ để đồng bộ tiến độ đọc và dấu trang giữa các thiết bị.",
+                          },
+                      },
+                  }
+              ],
+          }
+
+          out_path = Path("altstore-source.json")
+          out_path.write_text(json.dumps(source, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          parsed = json.loads(out_path.read_text(encoding="utf-8"))
+          assert parsed["apps"][0]["versions"][0]["version"] == ver
+          print(f"Generated altstore-source.json with {len(deduped)} version(s).")
+          PY
+
+      - name: Publish GitHub Releases (versioned + ios-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          NOTES=$(cat <<EOF
+          Mặc Thanh iOS **v${APP_VERSION} (Build ${APP_BUILD})** · commit \`${SHORT_SHA}\`
+
+          - **${IPA_SIDELOAD}**: Khuyên dùng cho **SideStore / AltStore / LiveContainer / ESign / Feather** (đã gỡ Widget & Share Extension để chỉ tốn 1 App ID và tránh lỗi cài đặt).
+          - **${IPA_FULL}**: Bản đầy đủ gồm Widget & Share Extension (dành cho tài khoản Developer trả phí hoặc TrollStore).
+          - **Nguồn cập nhật SideStore / AltStore / Feather**: \`https://github.com/${{ github.repository }}/releases/download/ios-latest/altstore-source.json\`
+
+          Thay đổi gần nhất: ${COMMIT_MSG}
+          EOF
+          )
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" "${IPA_SIDELOAD}" "${IPA_FULL}" --clobber
+            gh release edit "${RELEASE_TAG}" --title "Mặc Thanh iOS v${APP_VERSION} (Build ${APP_BUILD})" --notes "${NOTES}"
+          else
+            gh release create "${RELEASE_TAG}" "${IPA_SIDELOAD}" "${IPA_FULL}" \
+              --title "Mặc Thanh iOS v${APP_VERSION} (Build ${APP_BUILD})" \
+              --notes "${NOTES}"
+          fi
+
+          if gh release view ios-latest >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f ios-latest HEAD
+            git push -f origin ios-latest
+            gh release upload ios-latest altstore-source.json "${IPA_SIDELOAD}" "${IPA_FULL}" --clobber
+            gh release edit ios-latest --title "Mặc Thanh iOS Latest — v${APP_VERSION} (Build ${APP_BUILD})" --notes "${NOTES}"
+          else
+            gh release create ios-latest altstore-source.json "${IPA_SIDELOAD}" "${IPA_FULL}" \
+              --title "Mặc Thanh iOS Latest — v${APP_VERSION} (Build ${APP_BUILD})" \
+              --notes "${NOTES}"
+          fi
+
+      - name: Attach IPAs to v* tag Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: MacThanh-unsigned.ipa
+          files: |
+            ${{ env.IPA_SIDELOAD }}
+            ${{ env.IPA_FULL }}

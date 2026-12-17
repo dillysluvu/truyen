@@ -35,6 +35,7 @@ ios/MacThanh/Resources/Fonts/*.ttf
 ios/MacThanh/MacThanh.xcodeproj/
 ios/MacThanh/build/
 /MacThanh-unsigned.ipa
+/MacThanh-*.ipa
 /MacThanh-Android.apk
 .mac-thanh-sync.json
 

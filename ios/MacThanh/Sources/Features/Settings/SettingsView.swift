@@ -4,6 +4,7 @@ import UIKit
 public struct SettingsView: View {
     @Environment(AppEnvironment.self) private var environment
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(TTSPlaybackController.self) private var ttsController
 
     @AppStorage("macthanh.reader.brightnessGestureEnabled") private var brightnessGestureEnabled: Bool = true
     @AppStorage("macthanh.reader.volumePageTurnEnabled") private var volumePageTurnEnabled: Bool = false
@@ -40,6 +41,7 @@ public struct SettingsView: View {
         Form {
             brandHeaderSection
             themeSelectorSection
+            voiceSelectorSection
             readingErgonomicsSection
             keychainSecretsSection
             syncAndBackupSection
@@ -76,23 +78,89 @@ public struct SettingsView: View {
 
     // MARK: - Brand Header & Theme Swatches
 
+    private var appVersionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let shortVersion = (info?["CFBundleShortVersionString"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let buildNumber = (info?["CFBundleVersion"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let commit = (info?["MacThanhBuildCommit"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let versionStr = (shortVersion?.isEmpty == false) ? shortVersion! : "1.3.1"
+        let buildStr = (buildNumber?.isEmpty == false) ? buildNumber! : "7"
+
+        var variant = "Sideload"
+        if let plugInsPath = Bundle.main.builtInPlugInsPath,
+           let items = try? FileManager.default.contentsOfDirectory(atPath: plugInsPath),
+           items.contains(where: { $0.hasSuffix(".appex") }) {
+            variant = "Full"
+        }
+
+        if let commit, !commit.isEmpty {
+            return "v\(versionStr) (Build \(buildStr) · \(variant) · \(commit))"
+        }
+        return "v\(versionStr) (Build \(buildStr) · \(variant))"
+    }
+
     private var brandHeaderSection: some View {
         Section {
             HStack(spacing: 14) {
                 MacThanhLogoView(size: 52)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Mặc Thanh iOS")
                         .font(FontRegistrar.font(for: .literata, size: 18, weight: .bold))
                         .foregroundStyle(palette.text)
                     Text("Thư Các Hiện Đại · Đọc truyện & Sách nói AI tiếng Việt")
                         .font(.caption)
                         .foregroundStyle(palette.muted)
+                    Text(appVersionLabel)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(palette.accentSoft, in: Capsule())
                 }
                 Spacer()
             }
             .padding(.vertical, 4)
         }
         .listRowBackground(palette.surfaceElevated)
+    }
+
+    private var voiceSelectorSection: some View {
+        let activeVoice = VietnameseNeuralVoices.voice(for: themeManager.settings.tts.voiceId)
+        return Section("Giọng đọc AI tiếng Việt") {
+            NavigationLink {
+                VoicePickerScreen()
+                    .environment(environment)
+                    .environment(themeManager)
+                    .environment(ttsController)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "waveform.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(palette.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(activeVoice.name)
+                                .font(FontRegistrar.font(for: .beVietnamPro, size: 15, weight: .semibold))
+                                .foregroundStyle(palette.text)
+                            if let badge = activeVoice.badge {
+                                Text(badge)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(palette.accentSoft, in: Capsule())
+                            }
+                        }
+                        Text("Tìm kiếm, lọc nhanh, yêu thích ★ và nghe thử trực tiếp")
+                            .font(.caption)
+                            .foregroundStyle(palette.muted)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .listRowBackground(palette.surface)
     }
 
     private var themeSelectorSection: some View {

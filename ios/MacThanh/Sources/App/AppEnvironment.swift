@@ -352,7 +352,8 @@ public final class AppEnvironment {
     }
 
     public func cycleTheme() async {
-        let order: [ReaderThemeId] = [.warmLight, .sepia, .matcha, .softDark, .oledBlack]
+        let order: [ReaderThemeId] = ThemeTokens.allPalettes.compactMap { ReaderThemeId(rawValue: $0.id) }
+        guard !order.isEmpty else { return }
         let currentIndex = order.firstIndex(of: themeManager.settings.theme) ?? 0
         let nextTheme = order[(currentIndex + 1) % order.count]
         themeManager.update(persistTo: libraryStore, debounceMilliseconds: 0) {

@@ -1,3 +1,4 @@
+import AVFoundation
 import BackgroundTasks
 import Foundation
 import Observation
@@ -42,6 +43,9 @@ public final class TTSPlaybackController: AudioEngineControlling {
     public private(set) var sentences: [TTSSentence] = []
     public private(set) var activeParagraphIndex: Int = 0
     public private(set) var currentReadingPosition: ReadingPosition?
+    public private(set) var previewingVoiceId: String? = nil
+    public private(set) var isPreviewLoading: Bool = false
+    public private(set) var previewErrorMessage: String? = nil
 
     public var onRequestChapterChange: ((Int) async -> Void)?
     public var onRequestLiveActivityUpdate: ((MacThanhLiveActivityAttributes.ContentState) -> Void)?
@@ -74,6 +78,10 @@ public final class TTSPlaybackController: AudioEngineControlling {
     private let progressTaskBox = ControllerTaskBox()
     private let batchTaskBox = ControllerTaskBox()
     private let offlineTaskBox = ControllerTaskBox()
+    private let previewTaskBox = ControllerTaskBox()
+    private var previewPlayer: AVAudioPlayer?
+    private var previewDelegate: VoicePreviewAudioDelegate?
+    private var previewTempFileURL: URL?
     private var playbackRunGeneration: UInt64 = 0
     private var loadGeneration: UInt64 = 0
     private var isPausedForInterruption = false
@@ -136,6 +144,7 @@ public final class TTSPlaybackController: AudioEngineControlling {
         progressTaskBox.cancel()
         batchTaskBox.cancel()
         offlineTaskBox.cancel()
+        previewTaskBox.cancel()
     }
 
     // MARK: - AudioEngineControlling
@@ -190,6 +199,7 @@ public final class TTSPlaybackController: AudioEngineControlling {
     }
 
     public func play() async {
+        stopVoicePreview()
         guard activeChapter != nil, !sentences.isEmpty else { return }
 
         switch playbackState {
@@ -416,6 +426,171 @@ public final class TTSPlaybackController: AudioEngineControlling {
 
     public func clearAudioCache() async throws {
         try await cache.clearAll()
+    }
+
+    // MARK: - Live Voice Preview
+
+    public func stopVoicePreview() {
+        previewTaskBox.cancel()
+        previewPlayer?.stop()
+        previewPlayer = nil
+        previewDelegate = nil
+        if let tempURL = previewTempFileURL {
+            previewTempFileURL = nil
+            try? FileManager.default.removeItem(at: tempURL)
+        }
+        previewingVoiceId = nil
+        isPreviewLoading = false
+    }
+
+    public func previewVoice(_ voice: TTSVoiceOption) {
+        if previewingVoiceId == voice.id {
+            stopVoicePreview()
+            return
+        }
+
+        stopVoicePreview()
+        if playbackState == .playing || playbackState == .loading {
+            pause()
+        }
+
+        previewingVoiceId = voice.id
+        isPreviewLoading = true
+        previewErrorMessage = nil
+
+        var previewSettings = settings
+        previewSettings.voiceId = voice.id
+        previewSettings.pitch = voice.engine == .edge ? settings.pitch : 0
+
+        let sampleText = "Xin chào, tôi là giọng \(voice.name) của Mặc Thanh. Chúc bạn đọc và nghe truyện thật thư giãn."
+        let cacheKey = TTSDiskCache.cacheKey(
+            text: sampleText,
+            voiceId: voice.id,
+            rate: previewSettings.rate,
+            pitch: previewSettings.pitch,
+            style: previewSettings.narrationStyle,
+            engine: voice.engine
+        )
+
+        let cacheRef = cache
+        let edge = edgeProvider
+        let tiktok = tiktokProvider
+        let gemini = geminiProvider
+        let gtx = googleTranslateFallback
+        let localNeural = localNeuralProvider
+        let keychainRef = keychain
+
+        let task = Task { [weak self] in
+            do {
+                let fileURL: URL
+                let isTempFile: Bool
+                let applyClientSideRate: Bool
+
+                if let cachedURL = await cacheRef.cachedFileURL(forKey: cacheKey) {
+                    fileURL = cachedURL
+                    isTempFile = false
+                    applyClientSideRate = voice.engine != .edge
+                } else {
+                    let envelope = try await Self.synthesizeEnvelopeWithFallbackChain(
+                        text: sampleText,
+                        voice: voice,
+                        settings: previewSettings,
+                        edge: edge,
+                        tiktok: tiktok,
+                        gemini: gemini,
+                        googleTranslate: gtx,
+                        localNeural: localNeural,
+                        keychain: keychainRef
+                    )
+                    try Task.checkCancellation()
+
+                    if envelope.shouldPersistCache,
+                       let storedURL = try? await cacheRef.store(
+                           data: envelope.result.audioData,
+                           forKey: cacheKey,
+                           format: envelope.result.format
+                       ) {
+                        fileURL = storedURL
+                        isTempFile = false
+                    } else {
+                        let ext: String
+                        switch envelope.result.format {
+                        case .mp3: ext = "mp3"
+                        case .wav, .pcm: ext = "wav"
+                        case .m4a: ext = "m4a"
+                        }
+                        let tempURL = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("macthanh-preview-\(UUID().uuidString)")
+                            .appendingPathExtension(ext)
+                        try envelope.result.audioData.write(to: tempURL, options: .atomic)
+                        fileURL = tempURL
+                        isTempFile = true
+                    }
+                    applyClientSideRate = envelope.result.appliedClientSideRate
+                }
+
+                guard let self else {
+                    if isTempFile { try? FileManager.default.removeItem(at: fileURL) }
+                    return
+                }
+                guard !Task.isCancelled && self.previewingVoiceId == voice.id else {
+                    if isTempFile { try? FileManager.default.removeItem(at: fileURL) }
+                    return
+                }
+
+                let session = AVAudioSession.sharedInstance()
+                do {
+                    try session.setCategory(.playback, mode: .spokenAudio, options: [])
+                } catch {
+                    try? session.setCategory(.playback)
+                }
+                try? session.setActive(true)
+
+                let player = try AVAudioPlayer(contentsOf: fileURL)
+                player.enableRate = true
+                if applyClientSideRate {
+                    player.rate = Float(min(max(previewSettings.rate, 0.5), 2.0))
+                }
+
+                let delegate = VoicePreviewAudioDelegate(
+                    onDidFinish: { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            self?.stopVoicePreview()
+                        }
+                    },
+                    onDecodeError: { [weak self] error in
+                        Task { @MainActor [weak self] in
+                            self?.stopVoicePreview()
+                            if let error {
+                                self?.previewErrorMessage = "Không thể nghe thử giọng này: \(error.localizedDescription)"
+                            }
+                        }
+                    }
+                )
+                player.delegate = delegate
+                player.prepareToPlay()
+
+                if isTempFile {
+                    self.previewTempFileURL = fileURL
+                }
+                self.previewPlayer = player
+                self.previewDelegate = delegate
+                self.isPreviewLoading = false
+                if !player.play() {
+                    self.stopVoicePreview()
+                    self.previewErrorMessage = "Không thể phát âm thanh nghe thử."
+                }
+            } catch is CancellationError {
+                // Expected when user cancels or switches preview
+            } catch {
+                guard let self else { return }
+                if self.previewingVoiceId == voice.id {
+                    self.stopVoicePreview()
+                    self.previewErrorMessage = "Không thể nghe thử giọng này: \(error.localizedDescription)"
+                }
+            }
+        }
+        previewTaskBox.set(task)
     }
 
     // MARK: - Permanent Offline Audio Vault Downloads
@@ -820,6 +995,7 @@ public final class TTSPlaybackController: AudioEngineControlling {
     }
 
     private func stopPlaybackInternal(clearChapter: Bool) {
+        stopVoicePreview()
         playbackRunGeneration &+= 1
         playbackTaskBox.cancel()
         stopProgressTicker()
@@ -1317,5 +1493,26 @@ private final class ControllerTaskBox: @unchecked Sendable {
         task = nil
         lock.unlock()
         current?.cancel()
+    }
+}
+
+private final class VoicePreviewAudioDelegate: NSObject, AVAudioPlayerDelegate, @unchecked Sendable {
+    private let onDidFinish: @Sendable (Bool) -> Void
+    private let onDecodeError: @Sendable (Error?) -> Void
+
+    init(
+        onDidFinish: @escaping @Sendable (Bool) -> Void,
+        onDecodeError: @escaping @Sendable (Error?) -> Void
+    ) {
+        self.onDidFinish = onDidFinish
+        self.onDecodeError = onDecodeError
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        onDidFinish(flag)
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        onDecodeError(error)
     }
 }
