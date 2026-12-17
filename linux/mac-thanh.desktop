@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Mặc Thanh
+GenericName=Trình Đọc & Nghe Truyện Chữ
+Comment=Đọc và nghe truyện chữ tiếng Việt bảo vệ mắt (Thư Các Hiện Đại, TTS Neural, MPRIS2)
+Exec=mac-thanh
+Icon=io.macthanh.Reader
+Terminal=false
+Categories=Education;Literature;AudioVideo;
+StartupWMClass=mac-thanh
+Keywords=novel;ebook;epub;tts;truyen;doc truyen;

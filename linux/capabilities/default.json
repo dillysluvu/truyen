@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Quyền truy cập IPC cho giao diện Mặc Thanh trên localhost",
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:41937/*",
+      "http://localhost:41937/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-title"
+  ]
+}
