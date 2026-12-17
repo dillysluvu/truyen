@@ -21,12 +21,55 @@ public enum VietnameseTextNormalizer: Sendable {
         "WIFI", "WWW"
     ]
 
-    private static let vietnameseLowercaseVowels: Set<Character> = Set(
+    private static let preservedBrandWords: Set<String> = [
+        "iPhone", "iPad", "MacBook", "YouTube", "TikTok",
+        "WiFi", "ChatGPT", "JavaScript", "TypeScript", "GitHub"
+    ]
+
+    private static let homoglyphMap: [Character: Character] = [
+        "\u{0430}": "a", "\u{0435}": "e", "\u{043E}": "o", "\u{0440}": "p",
+        "\u{0441}": "c", "\u{0445}": "x", "\u{0456}": "i", "\u{0443}": "y",
+        "\u{0458}": "j", "\u{0455}": "s", "\u{0501}": "d", "\u{0261}": "g",
+        "\u{0410}": "A", "\u{0412}": "B", "\u{0415}": "E", "\u{041A}": "K",
+        "\u{041C}": "M", "\u{041D}": "H", "\u{041E}": "O", "\u{0420}": "P",
+        "\u{0421}": "C", "\u{0422}": "T", "\u{0425}": "X", "\u{0406}": "I",
+        "\u{0408}": "J", "\u{0405}": "S"
+    ]
+
+    private static let vietnameseVowelString =
         "aàáạảãăằắặẳẵâầấậẩẫeèéẹẻẽêềếệểễiìíịỉĩoòóọỏõôồốộổỗơờớợởỡuùúụủũưừứựửữyỳýỵỷỹ"
-    )
+
+    private static let vietnameseLowercaseVowels: Set<Character> = Set(vietnameseVowelString)
+
+    private static let vietnameseSyllablePattern =
+        "^(?:ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdđghklmnpqrstvx])?[\(vietnameseVowelString)]{1,3}(?:ch|ng|nh|[cmnpt])?$"
 
     private static let allCapsWordPattern = #"(^|[^\p{L}])(\p{Lu}{2,})(?=$|[^\p{L}])"#
+    private static let mixedCaseWordPattern = #"(^|[^\p{L}\p{N}])(\p{L}{2,})(?=$|[^\p{L}\p{N}])"#
     private static let romanNumeralWordPattern = #"^[IVXLC]{2,5}$"#
+
+    /// Replaces Cyrillic/IPA lookalike homoglyphs with standard Latin equivalents
+    /// so TTS engines do not split syllables or spell out words letter-by-letter.
+    public static func sanitizeHomoglyphs(_ text: String) -> String {
+        guard !text.isEmpty else { return text }
+        var changed = false
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(text.unicodeScalars.count)
+        for ch in text {
+            if let mapped = homoglyphMap[ch] {
+                changed = true
+                for s in mapped.unicodeScalars { out.append(s) }
+            } else {
+                for s in ch.unicodeScalars { out.append(s) }
+            }
+        }
+        return changed ? String(out) : text
+    }
+
+    public static func isValidVietnameseSyllable(_ rawLowered: String) -> Bool {
+        let nfc = rawLowered.precomposedStringWithCanonicalMapping
+        return nfc.range(of: vietnameseSyllablePattern, options: .regularExpression) != nil
+    }
 
     /// Converts a valid Roman numeral (1...399) into an integer.
     public static func romanToInt(_ roman: String) -> Int? {
@@ -55,8 +98,10 @@ public enum VietnameseTextNormalizer: Sendable {
     public static func normalizeParagraph(_ rawParagraph: String) -> String {
         // Normalize Unicode (compose Vietnamese diacritics, unify full-width/CJK
         // compatibility characters) and strip zero-width/invisible formatting chars.
-        var text = normalizeInvisibleCharactersAndSpaces(
-            rawParagraph.precomposedStringWithCompatibilityMapping
+        var text = sanitizeHomoglyphs(
+            normalizeInvisibleCharactersAndSpaces(
+                rawParagraph.precomposedStringWithCompatibilityMapping
+            )
         )
 
         // Normalize CJK / full-width punctuation that appears in translated web novels
@@ -126,6 +171,8 @@ public enum VietnameseTextNormalizer: Sendable {
         text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*m\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 mét ")
         text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*(?:VNĐ|VND|₫|đ)(?=$|[^\p{L}])\s*"#, in: text, options: [.caseInsensitive], with: "$1 đồng ")
         text = replacingRegex(#"\b(\d+(?:[.,]\d+)?)\s*USD\b\s*"#, in: text, options: [.caseInsensitive], with: "$1 đô la Mỹ ")
+        text = replacingRegex(#"(?<![\p{L}\d-])(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)(?!\s*[-–—]\s*\d|[\p{L}\d])"#, in: text, with: "$1 đến $2")
+        text = replacingRegex(#"(?<=\p{L})\s*/\s*(?=\p{L})"#, in: text, with: ", ")
         text = replacingRegex(#"\s*&\s*"#, in: text, with: " và ")
         text = replacingRegex(#"\s*≈\s*"#, in: text, with: " xấp xỉ ")
         text = replacingRegex(#"\s*±\s*"#, in: text, with: " cộng trừ ")
@@ -159,9 +206,10 @@ public enum VietnameseTextNormalizer: Sendable {
         text = replacingRegex(#",+\s*$"#, in: text, with: "")
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Lowercase ALL-CAPS Vietnamese words so TTS doesn't spell them letter-by-letter
+        // Lowercase ALL-CAPS & sticky-Shift mixed-case Vietnamese words so TTS doesn't spell them letter-by-letter
         text = normalizeAllCapsVietnamese(text)
-        return text
+        text = normalizeMixedCaseVietnamese(text)
+        return text.precomposedStringWithCanonicalMapping
     }
 
     /// Normalizes a full multi-paragraph string for TTS playback while preserving
@@ -182,6 +230,8 @@ public enum VietnameseTextNormalizer: Sendable {
         if paragraphs.count == 1 { return paragraphs[0] }
 
         let terminalCharacters: Set<Character> = [".", "!", "?", "…", "\"", ":"]
+        let separator = paragraphs.joined(separator: "\n\n")
+        _ = separator
         return paragraphs
             .map { paragraph in
                 if let last = paragraph.last, terminalCharacters.contains(last) {
@@ -190,6 +240,29 @@ public enum VietnameseTextNormalizer: Sendable {
                 return "\(paragraph)."
             }
             .joined(separator: "\n\n")
+    }
+
+    /// Prepares already-normalized Vietnamese prose specifically for TikTok Neural TTS
+    /// (`vi_female_huong`, `BV074_streaming`, `BV560_streaming`, `BV075_streaming`).
+    /// Eliminates sporadic letter-by-letter spelling of capitalized words ("Trong" -> "tờ rờ o nờ gi")
+    /// without altering on-screen reader text or Gemini AI Studio voices.
+    public static func prepareTextForTikTok(_ normalizedText: String) -> String {
+        guard !normalizedText.isEmpty else { return "" }
+        var text = replacingRegex(#"\"+"#, in: normalizedText, with: " ")
+        text = replacingRegex(#"…+"#, in: text, with: ", ")
+        text = replacingRegex(#"\s+-\s+"#, in: text, with: ", ")
+        text = replacingRegex(#"(^|[^\p{L}])(\p{L}+)(?=$|[^\p{L}])"#, in: text) { fullMatch, groups in
+            guard groups.count >= 2 else { return fullMatch }
+            let prefix = groups[0]
+            let word = groups[1]
+            if preservedAcronyms.contains(word) { return fullMatch }
+            return prefix + word.lowercased(with: Locale(identifier: "vi_VN"))
+        }
+        text = replacingRegex(#"\s+([,.;:!?])"#, in: text, with: "$1")
+        text = replacingRegex(#",\s*,+"#, in: text, with: ", ")
+        text = replacingRegex(#"([.!?])\s*,+"#, in: text, with: "$1")
+        text = replacingRegex(#"[ \t]+"#, in: text, with: " ")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Escapes ONLY `&`, `<`, `>` for XML 1.0 text nodes inside Edge SSML `<prosody>`.
@@ -386,20 +459,91 @@ public enum VietnameseTextNormalizer: Sendable {
     }
 
     /// Lowers ALL-CAPS Vietnamese words so neural TTS pronounces them as words
-    /// instead of spelling out each letter (e.g. "LONG" -> "long", not "lờ o nờ gi").
+    /// instead of spelling out each letter (e.g. "LONG" -> "long", "PHẠM VI" -> "phạm vi").
     private static func normalizeAllCapsVietnamese(_ text: String) -> String {
-        replacingRegex(allCapsWordPattern, in: text) { fullMatch, groups in
+        guard let regex = try? NSRegularExpression(pattern: allCapsWordPattern) else {
+            return text
+        }
+        let nsText = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+        guard !matches.isEmpty else { return text }
+
+        let viLocale = Locale(identifier: "vi_VN")
+        var shouldLower = matches.map { match -> Bool in
+            let word = nsText.substring(with: match.range(at: 2))
+            if preservedAcronyms.contains(word) { return false }
+            if word.range(of: romanNumeralWordPattern, options: .regularExpression) != nil {
+                return false
+            }
+            let lowered = word.lowercased(with: viLocale)
+            return lowered.contains(where: { vietnameseLowercaseVowels.contains($0) })
+        }
+
+        // Also lowercase Roman-looking Vietnamese syllables (VI, LI, XI) next to ALL-CAPS VN words
+        for i in 0..<matches.count {
+            if shouldLower[i] { continue }
+            let word = nsText.substring(with: matches[i].range(at: 2))
+            if preservedAcronyms.contains(word) { continue }
+            guard word.range(of: romanNumeralWordPattern, options: .regularExpression) != nil else {
+                continue
+            }
+            let lowered = word.lowercased(with: viLocale)
+            guard isValidVietnameseSyllable(lowered) else { continue }
+
+            let wordRange = matches[i].range(at: 2)
+            var adjacent = false
+            if i > 0 && shouldLower[i - 1] {
+                let prevEnd = matches[i - 1].range(at: 2).location + matches[i - 1].range(at: 2).length
+                if wordRange.location >= prevEnd {
+                    let gap = nsText.substring(with: NSRange(location: prevEnd, length: wordRange.location - prevEnd))
+                    if gap.range(of: #"^[\s-]+$"#, options: .regularExpression) != nil {
+                        adjacent = true
+                    }
+                }
+            }
+            if !adjacent && i + 1 < matches.count && shouldLower[i + 1] {
+                let curEnd = wordRange.location + wordRange.length
+                let nextStart = matches[i + 1].range(at: 2).location
+                if nextStart >= curEnd {
+                    let gap = nsText.substring(with: NSRange(location: curEnd, length: nextStart - curEnd))
+                    if gap.range(of: #"^[\s-]+$"#, options: .regularExpression) != nil {
+                        adjacent = true
+                    }
+                }
+            }
+            if adjacent { shouldLower[i] = true }
+        }
+
+        let mutable = NSMutableString(string: text)
+        for i in (0..<matches.count).reversed() where shouldLower[i] {
+            let wordRange = matches[i].range(at: 2)
+            let lowered = nsText.substring(with: wordRange).lowercased(with: viLocale)
+            mutable.replaceCharacters(in: wordRange, with: lowered)
+        }
+        return mutable as String
+    }
+
+    /// Lowers sticky-Shift erratic mixed-case Vietnamese words ("TRong" -> "trong")
+    /// while preserving Title Case, ALL-CAPS acronyms, and known brand casing.
+    private static func normalizeMixedCaseVietnamese(_ text: String) -> String {
+        let viLocale = Locale(identifier: "vi_VN")
+        return replacingRegex(mixedCaseWordPattern, in: text) { fullMatch, groups in
             guard groups.count >= 2 else { return fullMatch }
             let prefix = groups[0]
             let word = groups[1]
-            if preservedAcronyms.contains(word) { return fullMatch }
-            if word.range(of: romanNumeralWordPattern, options: .regularExpression) != nil {
-                return fullMatch
+            if preservedBrandWords.contains(word) { return fullMatch }
+            if preservedAcronyms.contains(word.uppercased()) { return fullMatch }
+
+            let lowered = word.lowercased(with: viLocale)
+            if word == lowered { return fullMatch }
+            if word == word.uppercased(with: viLocale) { return fullMatch }
+
+            if let first = lowered.first {
+                let titleCased = String(first).uppercased(with: viLocale) + String(lowered.dropFirst())
+                if word == titleCased { return fullMatch }
             }
-            let lowered = word.lowercased(with: Locale(identifier: "vi_VN"))
-            guard lowered.contains(where: { vietnameseLowercaseVowels.contains($0) }) else {
-                return fullMatch
-            }
+
+            guard isValidVietnameseSyllable(lowered) else { return fullMatch }
             return prefix + lowered
         }
     }

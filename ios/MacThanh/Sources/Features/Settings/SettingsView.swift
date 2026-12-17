@@ -96,10 +96,25 @@ public struct SettingsView: View {
     }
 
     private var themeSelectorSection: some View {
-        Section("Bảng màu đọc Thư Các Hiện Đại") {
+        Section("Bảng màu đọc Thư Các Hiện Đại (\(ThemeTokens.allPalettes.count) màu)") {
+            VStack(alignment: .leading, spacing: 10) {
+                settingsThemeRow(title: "Tối dịu mắt", items: ThemeTokens.darkPalettes)
+                settingsThemeRow(title: "Sáng dịu mắt", items: ThemeTokens.lightPalettes)
+            }
+            .padding(.vertical, 4)
+        }
+        .listRowBackground(palette.surface)
+    }
+
+    @ViewBuilder
+    private func settingsThemeRow(title: String, items: [ReaderThemePalette]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.muted)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
-                    ForEach(themeManager.allPalettes) { item in
+                    ForEach(items) { item in
                         let isSelected = item.id == themeManager.settings.theme.rawValue
                         Button {
                             guard let themeId = ReaderThemeId(rawValue: item.id) else { return }
@@ -133,10 +148,8 @@ public struct SettingsView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.vertical, 4)
             }
         }
-        .listRowBackground(palette.surface)
     }
 
     private var readingErgonomicsSection: some View {

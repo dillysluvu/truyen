@@ -1,8 +1,10 @@
 package com.macthanh.android.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -604,49 +606,49 @@ private fun ReaderSettingsDialog(
             ) {
                 Text("Tùy chỉnh đọc", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-                Text("Màu nền đọc", style = MaterialTheme.typography.labelLarge)
+                Text("Màu nền đọc (${READER_THEMES.size} màu)", style = MaterialTheme.typography.labelLarge)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     READER_THEMES.forEach { t ->
                         val selected = t.id == settings.readerTheme
                         Column(
                             modifier = Modifier
-                                .weight(1f)
+                                .width(74.dp)
                                 .clickable { onUpdate { it.copy(readerTheme = t.id) } },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Box(
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = t.bg,
+                                border = BorderStroke(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) t.accent else t.border
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(42.dp)
-                                    .background(
-                                        color = t.bg,
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
-                                    .then(
-                                        if (selected) Modifier.background(
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                                            shape = RoundedCornerShape(10.dp)
-                                        ) else Modifier
-                                    ),
-                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = if (selected) "✓" else "Aa",
-                                    color = t.text,
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = if (selected) "✓" else "Aa",
+                                        color = t.text,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
                             }
                             Text(
                                 text = t.label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (selected) t.accent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

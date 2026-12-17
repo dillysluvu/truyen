@@ -368,6 +368,7 @@ fun NeuralVoicePicker(
                             ) {
                                 PickerChip(text = voice.genderLabel)
                                 PickerChip(text = voice.regionLabel)
+                                PickerChip(text = if (voice.nativeVietnamese) "Thuần Việt" else "Đa ngôn ngữ")
                                 PickerChip(text = voice.engineLabel)
                                 PickerChip(
                                     text = "%.2fx".format(

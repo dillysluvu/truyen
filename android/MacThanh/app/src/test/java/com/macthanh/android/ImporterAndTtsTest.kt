@@ -10,6 +10,8 @@ import com.macthanh.android.audio.VoiceGenderFilter
 import com.macthanh.android.data.EpubImporter
 import com.macthanh.android.data.TxtImporter
 import com.macthanh.android.data.parseBookBytes
+import com.macthanh.android.ui.theme.READER_THEMES
+import com.macthanh.android.ui.theme.readerThemeById
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -116,10 +118,10 @@ class ImporterAndTtsTest {
     }
 
     @Test
-    fun neuralVoiceCatalogSyncsEightCuratedVoicesAndLegacyIds() {
-        assertEquals(8, NeuralVoiceCatalog.voices.size)
+    fun neuralVoiceCatalogSyncsNineCuratedVoicesAndLegacyIds() {
+        assertEquals(9, NeuralVoiceCatalog.voices.size)
         assertEquals(
-            4,
+            5,
             NeuralVoiceCatalog.voices.count { it.gender == NeuralVoiceGender.FEMALE }
         )
         assertEquals(
@@ -128,6 +130,7 @@ class ImporterAndTtsTest {
         )
         assertEquals("tiktok-huong", NeuralVoiceCatalog.DEFAULT_VOICE_ID)
         assertEquals("tiktok-huong", NeuralVoiceCatalog.voices.first().id)
+        assertEquals("tiktok-bv074", NeuralVoiceCatalog.resolveVoiceId("BV074_streaming"))
         assertEquals(
             2,
             NeuralVoiceCatalog.voices.count { it.engine == NeuralVoiceEngine.GEMINI }
@@ -142,10 +145,14 @@ class ImporterAndTtsTest {
 
     @Test
     fun neuralVoicePickerFilterSupportsSearchGenderAndEngine() {
-        assertEquals(4, NeuralVoiceCatalog.filter(gender = VoiceGenderFilter.FEMALE).size)
+        assertEquals(5, NeuralVoiceCatalog.filter(gender = VoiceGenderFilter.FEMALE).size)
         assertEquals(4, NeuralVoiceCatalog.filter(gender = VoiceGenderFilter.MALE).size)
         assertEquals(
             6,
+            NeuralVoiceCatalog.filter(engineFilter = VoiceEngineFilter.NATIVE_VI).size
+        )
+        assertEquals(
+            7,
             NeuralVoiceCatalog.filter(engineFilter = VoiceEngineFilter.FREE).size
         )
         val aiVoices = NeuralVoiceCatalog.filter(engineFilter = VoiceEngineFilter.AI_STUDIO)
@@ -157,10 +164,23 @@ class ImporterAndTtsTest {
             gender = VoiceGenderFilter.FEMALE
         )
         assertTrue(femaleNorth.any { it.id == "tiktok-huong" })
+        assertTrue(femaleNorth.any { it.id == "tiktok-bv074" })
         assertTrue(femaleNorth.any { it.id == "pro-nu-bac-sang" })
         assertTrue(NeuralVoiceCatalog.filter(query = "trầm ấm").any { it.id == "tiktok-huong" })
         assertTrue(NeuralVoiceCatalog.filter(query = "miền nam").any { it.id == "tiktok-bv560" })
         assertTrue(NeuralVoiceCatalog.filter(query = "không khớp gì").isEmpty())
+    }
+
+    @Test
+    fun elevenReaderThemesAndSpeechNormalizationWork() {
+        assertEquals(11, READER_THEMES.size)
+        assertEquals("Osaka Đêm", readerThemeById("solarized-osaka-dark").label)
+        assertEquals("Osaka Sáng", readerThemeById("solarized-osaka-light").label)
+
+        val cleaned = SentenceSplitter.normalizeForSpeech("tr\u043Eng ph\u00F2ng TRong KHông AI VIP")
+        assertTrue(cleaned.contains("trong phòng trong không"))
+        assertTrue(cleaned.contains("AI"))
+        assertTrue(cleaned.contains("VIP"))
     }
 
     @Test

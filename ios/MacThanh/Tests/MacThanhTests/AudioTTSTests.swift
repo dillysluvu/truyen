@@ -636,6 +636,36 @@ final class AudioTTSTests: XCTestCase {
         XCTAssertEqual(timing.elapsed, 0.0, accuracy: 0.0001)
         XCTAssertEqual(timing.duration, 0.0, accuracy: 0.0001)
     }
+
+    func testHomoglyphsStickyShiftAndTikTokPreparation() {
+        let homoglyphInput = "tr\u{043E}ng ph\u{00F2}ng v\u{00E0} \u{0441}\u{00E1}\u{0441} TRong KHông PHẠM VI."
+        let normalized = VietnameseTextNormalizer.normalizeVietnameseForTTS(homoglyphInput)
+        XCTAssertTrue(normalized.contains("trong phòng và các"), "Got: \(normalized)")
+        XCTAssertTrue(normalized.contains("trong không phạm vi"), "Got: \(normalized)")
+
+        let tikTokReady = VietnameseTextNormalizer.prepareTextForTikTok(
+            "Trong phòng nói: \"Chào AI… Đừng đi!\" — Sau đó."
+        )
+        XCTAssertFalse(tikTokReady.contains("Trong"), "Capitalized word should be lowercased for TikTok G2P: \(tikTokReady)")
+        XCTAssertTrue(tikTokReady.contains("trong phòng nói"))
+        XCTAssertTrue(tikTokReady.contains("AI"))
+        XCTAssertFalse(tikTokReady.contains("\""))
+        XCTAssertFalse(tikTokReady.contains("…"))
+    }
+
+    func testElevenThemesAndNineCuratedVoices() {
+        XCTAssertEqual(ThemeTokens.allPalettes.count, 11)
+        XCTAssertEqual(ThemeTokens.darkPalettes.count, 6)
+        XCTAssertEqual(ThemeTokens.lightPalettes.count, 5)
+        XCTAssertEqual(ThemeTokens.palette(forRawId: "solarized-osaka-dark").bgHex, "#001820")
+        XCTAssertEqual(ThemeTokens.palette(forRawId: "solarized-osaka-light").bgHex, "#FDF6E3")
+
+        XCTAssertEqual(VietnameseNeuralVoices.all.count, 9)
+        let bv074 = VietnameseNeuralVoices.voice(for: "tiktok-bv074")
+        XCTAssertEqual(bv074.id, "tiktok-bv074")
+        XCTAssertEqual(bv074.tiktokVoice, "BV074_streaming")
+        XCTAssertEqual(VietnameseNeuralVoices.resolveSupportedVoiceId("BV074_streaming"), "tiktok-bv074")
+    }
 }
 
 private final class AudioMockURLProtocol: URLProtocol {

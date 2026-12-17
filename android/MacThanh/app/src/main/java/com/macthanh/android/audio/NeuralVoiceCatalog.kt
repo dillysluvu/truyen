@@ -22,6 +22,7 @@ enum class NeuralVoiceEngine(val apiValue: String, val label: String) {
 
 enum class VoiceEngineFilter(val label: String) {
     ALL("Tất cả giọng"),
+    NATIVE_VI("Thuần Việt"),
     FREE("Miễn phí nhanh"),
     AI_STUDIO("AI Studio")
 }
@@ -45,7 +46,9 @@ data class NeuralVoice(
     val recommendedPitch: Int,
     val engine: NeuralVoiceEngine,
     /** Voice ID thật của engine (TikTok voice / Edge ShortName / Gemini voice) */
-    val engineVoice: String
+    val engineVoice: String,
+    /** Giọng đọc tiếng Việt bản ngữ vs đa ngôn ngữ */
+    val nativeVietnamese: Boolean = true
 ) {
     val engineLabel: String get() = engine.label
     val genderLabel: String get() = gender.label
@@ -73,7 +76,21 @@ object NeuralVoiceCatalog {
             recommendedRate = 1.05f,
             recommendedPitch = 0,
             engine = NeuralVoiceEngine.TIKTOK,
-            engineVoice = "vi_female_huong"
+            engineVoice = "vi_female_huong",
+            nativeVietnamese = true
+        ),
+        NeuralVoice(
+            id = "tiktok-bv074",
+            name = "Nữ Bắc · Sáng Rõ",
+            gender = NeuralVoiceGender.FEMALE,
+            region = NeuralVoiceRegion.BAC,
+            badge = "Thuần Việt",
+            description = "Giọng nữ miền Bắc sáng rõ, nhịp đọc linh hoạt, phát âm tiếng Việt chuẩn tự nhiên",
+            recommendedRate = 1.05f,
+            recommendedPitch = 0,
+            engine = NeuralVoiceEngine.TIKTOK,
+            engineVoice = "BV074_streaming",
+            nativeVietnamese = true
         ),
         NeuralVoice(
             id = "edge-emma",
@@ -85,7 +102,8 @@ object NeuralVoiceCatalog {
             recommendedRate = 1.1f,
             recommendedPitch = 0,
             engine = NeuralVoiceEngine.EDGE,
-            engineVoice = "en-US-EmmaMultilingualNeural"
+            engineVoice = "en-US-EmmaMultilingualNeural",
+            nativeVietnamese = false
         ),
         NeuralVoice(
             id = "edge-ava",
@@ -97,7 +115,8 @@ object NeuralVoiceCatalog {
             recommendedRate = 1.08f,
             recommendedPitch = 0,
             engine = NeuralVoiceEngine.EDGE,
-            engineVoice = "en-US-AvaMultilingualNeural"
+            engineVoice = "en-US-AvaMultilingualNeural",
+            nativeVietnamese = false
         ),
         NeuralVoice(
             id = "pro-nu-bac-sang",
@@ -145,7 +164,8 @@ object NeuralVoiceCatalog {
             recommendedRate = 1.05f,
             recommendedPitch = 0,
             engine = NeuralVoiceEngine.EDGE,
-            engineVoice = "en-US-BrianMultilingualNeural"
+            engineVoice = "en-US-BrianMultilingualNeural",
+            nativeVietnamese = false
         ),
         NeuralVoice(
             id = "pro-nam-bac-am",
@@ -173,7 +193,7 @@ object NeuralVoiceCatalog {
         "en-US-BrianMultilingualNeural" to "edge-brian",
         "BV560_streaming" to "tiktok-bv560",
         "BV075_streaming" to "tiktok-bv075",
-        "BV074_streaming" to "tiktok-huong",
+        "BV074_streaming" to "tiktok-bv074",
         "pro-nu-bac-am" to "tiktok-huong",
         "pro-nu-bac-em" to "tiktok-huong",
         "pro-nam-bac-diem" to "tiktok-bv560",
@@ -218,6 +238,7 @@ object NeuralVoiceCatalog {
             }
             val engineMatch = when (engineFilter) {
                 VoiceEngineFilter.ALL -> true
+                VoiceEngineFilter.NATIVE_VI -> voice.nativeVietnamese
                 VoiceEngineFilter.FREE -> voice.engine != NeuralVoiceEngine.GEMINI
                 VoiceEngineFilter.AI_STUDIO -> voice.engine == NeuralVoiceEngine.GEMINI
             }

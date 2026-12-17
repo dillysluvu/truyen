@@ -9,6 +9,28 @@ public struct FullPlayerSheet: View {
 
     @State private var customSleepMinutes: Int = 25
     @State private var showCustomSleepSheet: Bool = false
+    @State private var voiceFilter: VoiceQuickFilter = .all
+
+    private enum VoiceQuickFilter: String, CaseIterable, Identifiable {
+        case all = "Tất cả"
+        case nativeVN = "Thuần Việt"
+        case female = "Nữ"
+        case male = "Nam"
+        case ai = "AI Studio"
+        var id: String { rawValue }
+    }
+
+    private var filteredVoices: [TTSVoiceOption] {
+        VietnameseNeuralVoices.all.filter { voice in
+            switch voiceFilter {
+            case .all: return true
+            case .nativeVN: return voice.nativeVietnamese
+            case .female: return voice.gender == .female
+            case .male: return voice.gender == .male
+            case .ai: return voice.engine == .gemini
+            }
+        }
+    }
 
     public init() {}
 
@@ -267,15 +289,40 @@ public struct FullPlayerSheet: View {
                 }
             }
 
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(VoiceQuickFilter.allCases) { f in
+                        let active = voiceFilter == f
+                        Button {
+                            voiceFilter = f
+                        } label: {
+                            Text(f.rawValue)
+                                .font(.caption.weight(active ? .bold : .medium))
+                                .foregroundStyle(active ? palette.onAccent : palette.muted)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    active ? palette.accent : palette.surfaceElevated,
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(active ? palette.accent : palette.border, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
             VStack(spacing: 8) {
-                ForEach(VietnameseNeuralVoices.all) { voice in
+                ForEach(filteredVoices) { voice in
                     let isSelected = ttsSettings.voiceId == voice.id
                     Button {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         updateTTSSettings {
                             $0.voiceId = voice.id
-                            $0.rate = voice.recommendedRate
-                            $0.pitch = voice.recommendedPitch
+                            $0.pitch = voice.engine == .edge ? $0.pitch : 0
                         }
                     } label: {
                         HStack(alignment: .top, spacing: 10) {

@@ -11,10 +11,16 @@ public enum EpochMillis {
 // MARK: - Reader Themes & Typography Enums
 
 public enum ReaderThemeId: String, Codable, Sendable, CaseIterable, Identifiable {
+    case solarizedOsakaDark = "solarized-osaka-dark"
     case softDark = "soft-dark"
     case oledBlack = "oled-black"
+    case everforestDark = "everforest-dark"
+    case nord = "nord"
+    case catppuccinMocha = "catppuccin-mocha"
+    case solarizedOsakaLight = "solarized-osaka-light"
     case sepia = "sepia"
     case matcha = "matcha"
+    case rosePineDawn = "rose-pine-dawn"
     case warmLight = "warm-light"
 
     public var id: String { rawValue }
@@ -201,6 +207,7 @@ public struct TTSVoiceOption: Identifiable, Codable, Sendable, Hashable {
     public let provider: TTSProviderId
     public let badge: String?
     public let description: String
+    public let nativeVietnamese: Bool
     public let recommendedRate: Double
     public let recommendedPitch: Double
     public let engine: TTSVoiceEngine
@@ -217,6 +224,7 @@ public struct TTSVoiceOption: Identifiable, Codable, Sendable, Hashable {
         provider: TTSProviderId,
         badge: String? = nil,
         description: String,
+        nativeVietnamese: Bool = true,
         recommendedRate: Double,
         recommendedPitch: Double,
         engine: TTSVoiceEngine,
@@ -232,6 +240,7 @@ public struct TTSVoiceOption: Identifiable, Codable, Sendable, Hashable {
         self.provider = provider
         self.badge = badge
         self.description = description
+        self.nativeVietnamese = nativeVietnamese
         self.recommendedRate = recommendedRate
         self.recommendedPitch = recommendedPitch
         self.engine = engine
@@ -254,10 +263,25 @@ public enum VietnameseNeuralVoices: Sendable {
             provider: .edgeTTS,
             badge: "Khuyên dùng",
             description: "Giọng nữ Bắc trầm ấm, kể chuyện tự nhiên như sách nói, miễn phí không giới hạn",
+            nativeVietnamese: true,
             recommendedRate: 1.05,
             recommendedPitch: 0,
             engine: .tiktok,
             tiktokVoice: "vi_female_huong"
+        ),
+        TTSVoiceOption(
+            id: "tiktok-bv074",
+            name: "Nữ Bắc · Sáng Rõ",
+            gender: .female,
+            locale: "vi-VN",
+            provider: .edgeTTS,
+            badge: "Thuần Việt",
+            description: "Giọng nữ miền Bắc sáng rõ, nhịp đọc linh hoạt, phát âm tiếng Việt chuẩn tự nhiên",
+            nativeVietnamese: true,
+            recommendedRate: 1.05,
+            recommendedPitch: 0,
+            engine: .tiktok,
+            tiktokVoice: "BV074_streaming"
         ),
         TTSVoiceOption(
             id: "edge-emma",
@@ -267,6 +291,7 @@ public enum VietnameseNeuralVoices: Sendable {
             provider: .edgeTTS,
             badge: "Mượt nhanh",
             description: "Giọng nữ mượt rõ, hỗ trợ chỉnh tốc độ & cao độ trực tiếp, miễn phí",
+            nativeVietnamese: false,
             recommendedRate: 1.1,
             recommendedPitch: 0,
             engine: .edge,
@@ -280,6 +305,7 @@ public enum VietnameseNeuralVoices: Sendable {
             provider: .edgeTTS,
             badge: "Biểu cảm",
             description: "Giọng nữ trong trẻo, sinh động, chỉnh được tốc độ & cao độ trực tiếp",
+            nativeVietnamese: false,
             recommendedRate: 1.08,
             recommendedPitch: 0,
             engine: .edge,
@@ -293,6 +319,7 @@ public enum VietnameseNeuralVoices: Sendable {
             provider: .edgeTTS,
             badge: nil,
             description: "Giọng nữ Hà Nội phòng thu AI, biểu cảm hội thoại liền mạch như người đọc",
+            nativeVietnamese: true,
             recommendedRate: 1.1,
             recommendedPitch: 0,
             engine: .gemini,
@@ -307,6 +334,7 @@ public enum VietnameseNeuralVoices: Sendable {
             provider: .edgeTTS,
             badge: nil,
             description: "Giọng nam miền Nam ấm áp, truyền cảm, hợp nghe chuyện dài tập",
+            nativeVietnamese: true,
             recommendedRate: 1.05,
             recommendedPitch: 0,
             engine: .tiktok,
@@ -320,6 +348,7 @@ public enum VietnameseNeuralVoices: Sendable {
             provider: .edgeTTS,
             badge: nil,
             description: "Giọng nam miền Bắc trầm rõ, dứt khoát cho tiên hiệp và kiếm hiệp",
+            nativeVietnamese: true,
             recommendedRate: 1.05,
             recommendedPitch: 0,
             engine: .tiktok,
@@ -333,6 +362,7 @@ public enum VietnameseNeuralVoices: Sendable {
             provider: .edgeTTS,
             badge: "Biểu cảm",
             description: "Giọng nam ấm áp, kể chuyện tự nhiên, hỗ trợ chỉnh tốc độ & cao độ trực tiếp",
+            nativeVietnamese: false,
             recommendedRate: 1.05,
             recommendedPitch: 0,
             engine: .edge,
@@ -364,7 +394,7 @@ public enum VietnameseNeuralVoices: Sendable {
         "en-US-BrianMultilingualNeural": "edge-brian",
         "BV560_streaming": "tiktok-bv560",
         "BV075_streaming": "tiktok-bv075",
-        "BV074_streaming": "tiktok-huong",
+        "BV074_streaming": "tiktok-bv074",
         // Pruned / redundant voices mapped to closest ear-verified acoustic match
         "pro-nu-bac-am": "tiktok-huong",
         "pro-nu-bac-em": "tiktok-huong",

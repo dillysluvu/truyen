@@ -1084,7 +1084,7 @@ public final class TTSPlaybackController: AudioEngineControlling {
                let bv074 = try? await tiktokConcrete.synthesizeRawTikTokVoice(
                    text: text,
                    tiktokVoiceId: "BV074_streaming",
-                   publicVoiceId: "tiktok-huong"
+                   publicVoiceId: "tiktok-bv074"
                ) {
                 return bv074
             }

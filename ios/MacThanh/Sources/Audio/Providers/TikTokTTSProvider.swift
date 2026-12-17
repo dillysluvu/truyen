@@ -119,8 +119,9 @@ public final class TikTokTTSProvider: TTSProvider, @unchecked Sendable {
         tiktokVoiceId: String,
         publicVoiceId: String
     ) async throws -> TTSAudioSynthesisResult {
+        let tikTokPrepared = VietnameseTextNormalizer.prepareTextForTikTok(text)
         let chunks = VietnameseTextNormalizer.splitChunksByUtf8Bytes(
-            text,
+            tikTokPrepared.isEmpty ? text : tikTokPrepared,
             maxBytes: Self.maxUtf8BytesPerChunk
         )
         guard !chunks.isEmpty else {
