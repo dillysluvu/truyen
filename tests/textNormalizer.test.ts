@@ -3,11 +3,17 @@ import {
   buildEdgeSsml,
   escapeEdgeSsmlText,
   normalizeVietnameseForTTS,
+  prepareTextForTikTok,
   splitChunksByUtf8Bytes,
+  truncateAtWordBoundary,
 } from "@/lib/tts/textNormalizer";
+import { foldVietnameseForSearch } from "@/lib/tts/voicePreferences";
 import {
   DEFAULT_VOICE_ID,
+  READER_THEMES,
+  resolveSupportedThemeId,
   resolveSupportedVoiceId,
+  THEME_ORDER,
   VIETNAMESE_NEURAL_VOICES,
 } from "@/types/novel";
 
@@ -50,6 +56,43 @@ describe("normalizeVietnameseForTTS", () => {
     expect(out).toContain("NPC");
   });
 
+  it("lowercases Roman-looking Vietnamese syllables inside ALL-CAPS phrases (PHẠM VI, CHIA LI)", () => {
+    const out = normalizeVietnameseForTTS("PHẠM VI công kích, CHIA LI sinh tử");
+    expect(out).toContain("phạm vi");
+    expect(out).toContain("chia li");
+  });
+
+  it("fixes sticky-Shift mixed-case Vietnamese words while preserving brand names", () => {
+    const out = normalizeVietnameseForTTS(
+      "TRong phòng, TrOng mắt, tRONG lòng, KHông thể, NGười ấy dùng iPhone và YouTube xem ChatGPT."
+    );
+    expect(out).toContain("trong phòng");
+    expect(out).toContain("trong mắt");
+    expect(out).toContain("trong lòng");
+    expect(out).toContain("không thể");
+    expect(out).toContain("người ấy");
+    expect(out).toContain("iPhone");
+    expect(out).toContain("YouTube");
+    expect(out).toContain("ChatGPT");
+  });
+
+  it("replaces Cyrillic homoglyphs so words are not split or spelled out", () => {
+    // Cyrillic 'о' (\u043E), 'р' (\u0440 -> p), and 'с' (\u0441 -> c) inside Vietnamese words
+    const out = normalizeVietnameseForTTS("tr\u043Eng \u0440hòng và \u0441á\u0441");
+    expect(out).toBe("trong phòng và các");
+  });
+
+  it("cleans single markdown wrappers, double dots, glued punctuation, slashes, and single quotes", () => {
+    const out = normalizeVietnameseForTTS(
+      "*trong* căn phòng _tối_, trong..nhưng có ánh sáng.Hắn nói,mà 'trong/ngoài' đều yên tĩnh."
+    );
+    expect(out).toContain("trong căn phòng tối");
+    expect(out).toContain("trong… nhưng");
+    expect(out).toContain("sáng. Hắn");
+    expect(out).toContain("nói, mà");
+    expect(out).toContain('"trong, ngoài"');
+  });
+
   it("strips zero-width/invisible chars and normalizes compatibility forms before spelling words", () => {
     const raw = "L\u200BONG và ＴＨＡＮＨ\u00AD\uFEFF LONG, Không\u00A0thể tin!";
     const out = normalizeVietnameseForTTS(raw);
@@ -58,6 +101,27 @@ describe("normalizeVietnameseForTTS", () => {
     expect(out).toContain("Không thể tin!");
     expect(out).not.toContain("\u200B");
     expect(out).not.toContain("\u00AD");
+  });
+
+  it("respects Unicode word boundaries so 3mắt or 10hôm are not mangled while 10km/5m expand", () => {
+    const out = normalizeVietnameseForTTS(
+      "Quái vật 3mắt đợi 10hôm rồi đi 10km, nhảy cao 5m cùng TS. Nam và BS. An."
+    );
+    expect(out).toContain("3mắt");
+    expect(out).toContain("10hôm");
+    expect(out).toContain("10 ki-lô-mét");
+    expect(out).toContain("5 mét");
+    expect(out).toContain("Tiến sĩ Nam");
+    expect(out).toContain("Bác sĩ An");
+  });
+
+  it("expands numeric ranges and strips Vietnamese thousands dots while preserving decimals", () => {
+    const out = normalizeVietnameseForTTS(
+      "Khoảng 3-5 ngày cần 100.000 đồng, tỷ lệ 1.5 lần."
+    );
+    expect(out).toContain("3 đến 5 ngày");
+    expect(out).toContain("100000 đồng");
+    expect(out).toContain("1.5 lần");
   });
 
   it("expands dates, times, percentages, units, and cultivation Roman numerals", () => {
@@ -80,6 +144,27 @@ describe("normalizeVietnameseForTTS", () => {
     expect(out).not.toContain("\u200B");
     expect(out).toContain("Cảnh giới");
     expect(out).toContain("100 phần trăm");
+  });
+});
+
+describe("prepareTextForTikTok & truncateAtWordBoundary", () => {
+  it("lowercases Vietnamese prose, removes quotes and ellipses, and preserves acronyms", () => {
+    const normalized = normalizeVietnameseForTTS(
+      '"Trong phòng, khách VIP đang chờ... ngoài hành lang!"'
+    );
+    const out = prepareTextForTikTok(normalized);
+    expect(out).not.toContain('"');
+    expect(out).not.toContain("…");
+    expect(out).toContain("trong phòng");
+    expect(out).toContain("VIP");
+    expect(out).toContain("đang chờ, ngoài hành lang!");
+  });
+
+  it("truncates strictly at sentence or whitespace boundary without cutting words in half", () => {
+    const text = "Trong căn phòng tối tăm, ánh đèn dầu hắt lên bức tường cũ kỹ.";
+    const cut = truncateAtWordBoundary(text, 30);
+    expect(cut.length).toBeLessThanOrEqual(30);
+    expect(cut).toBe("Trong căn phòng tối tăm, ánh");
   });
 });
 
@@ -133,23 +218,24 @@ describe("splitChunksByUtf8Bytes (TikTok 300-byte upstream limit)", () => {
 });
 
 describe("VIETNAMESE_NEURAL_VOICES roster & legacy mapping", () => {
-  it("exposes 8 curated voices (4 female, 4 male) with tiktok-huong as default", () => {
+  it("exposes 9 curated voices (5 female, 4 male) with tiktok-huong as default", () => {
     expect(DEFAULT_VOICE_ID).toBe("tiktok-huong");
-    expect(VIETNAMESE_NEURAL_VOICES).toHaveLength(8);
+    expect(VIETNAMESE_NEURAL_VOICES).toHaveLength(9);
     expect(
       VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "female")
-    ).toHaveLength(4);
+    ).toHaveLength(5);
     expect(
       VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "male")
     ).toHaveLength(4);
     expect(VIETNAMESE_NEURAL_VOICES.map((v) => v.id)).toEqual(
-      expect.arrayContaining(["edge-ava", "edge-brian"])
+      expect.arrayContaining(["tiktok-bv074", "edge-ava", "edge-brian"])
     );
   });
 
   it("maps legacy voice IDs cleanly to gender-matched curated voices", () => {
     expect(resolveSupportedVoiceId("vi-VN-HoaiMyNeural")).toBe("tiktok-huong");
     expect(resolveSupportedVoiceId("vi-VN-NamMinhNeural")).toBe("tiktok-bv075");
+    expect(resolveSupportedVoiceId("BV074_streaming")).toBe("tiktok-bv074");
     expect(resolveSupportedVoiceId("pro-nu-bac-am")).toBe("tiktok-huong");
     expect(resolveSupportedVoiceId("pro-nam-bac-diem")).toBe("tiktok-bv560");
     expect(resolveSupportedVoiceId("en-US-EmmaMultilingualNeural")).toBe(
@@ -161,5 +247,33 @@ describe("VIETNAMESE_NEURAL_VOICES roster & legacy mapping", () => {
     expect(resolveSupportedVoiceId("en-US-BrianMultilingualNeural")).toBe(
       "edge-brian"
     );
+  });
+});
+
+describe("READER_THEMES & voicePreferences helpers", () => {
+  it("exposes 11 curated themes including Solarized Osaka Dark/Light and extra eye-care palettes", () => {
+    expect(THEME_ORDER).toHaveLength(11);
+    expect(Object.keys(READER_THEMES)).toHaveLength(11);
+    expect(THEME_ORDER).toEqual(
+      expect.arrayContaining([
+        "solarized-osaka-dark",
+        "solarized-osaka-light",
+        "everforest-dark",
+        "nord",
+        "catppuccin-mocha",
+        "rose-pine-dawn",
+      ])
+    );
+    expect(READER_THEMES["solarized-osaka-dark"].isDark).toBe(true);
+    expect(READER_THEMES["solarized-osaka-light"].isDark).toBe(false);
+    expect(resolveSupportedThemeId("solarized-osaka-dark")).toBe(
+      "solarized-osaka-dark"
+    );
+    expect(resolveSupportedThemeId("unknown-theme")).toBe("soft-dark");
+  });
+
+  it("folds Vietnamese diacritics accurately for voice search", () => {
+    expect(foldVietnameseForSearch("Nữ Bắc · Trầm Ấm")).toBe("nu bac tram am");
+    expect(foldVietnameseForSearch("Đô thị · Cổ đại")).toBe("do thi co dai");
   });
 });

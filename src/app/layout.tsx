@@ -72,7 +72,7 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${literata.variable} ${lora.variable} ${merriweather.variable} ${beVietnamPro.variable}`}
     >
-      <body className="min-h-dvh-safe font-reader-be-vietnam antialiased selection:bg-amber-500/25">
+      <body className="min-h-dvh-safe font-reader-be-vietnam antialiased">
         <AppProviders>{children}</AppProviders>
       </body>
     </html>

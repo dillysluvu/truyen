@@ -8,6 +8,7 @@ import {
   Flame,
   Loader2,
   Moon,
+  Pin,
   Search,
   Square,
   Star,
@@ -27,10 +28,18 @@ import {
   AMBIENT_MIN_VOLUME,
   DEFAULT_AMBIENT_VOLUME,
 } from "@/lib/tts/ambientAudio";
+import {
+  foldVietnameseForSearch,
+  loadFavoriteVoices,
+  loadNovelVoiceMap,
+  loadRecentVoices,
+  recordRecentVoice,
+  saveFavoriteVoices,
+  setNovelVoiceBinding,
+} from "@/lib/tts/voicePreferences";
 
 const PRESET_SPEEDS = [0.9, 1.0, 1.1, 1.25, 1.5];
 const PRESET_TIMERS = [15, 30, 45, 60];
-const FAVORITE_VOICES_STORAGE_KEY = "mac-thanh-favorite-voices";
 
 const ENGINE_LABELS = {
   edge: "Edge Neural",
@@ -45,7 +54,7 @@ const REGION_LABELS = {
   "quoc-te": "Giọng quốc tế",
 } as const;
 
-type VoiceEngineFilter = "all" | "free" | "ai" | "favorite";
+type VoiceCategoryFilter = "all" | "native" | "bac" | "nam" | "ai" | "favorite";
 
 const AMBIENT_MODES: Array<{
   id: AmbientSoundMode;
@@ -117,6 +126,7 @@ export function AudioSettingsPanel() {
     offlineDownloadProgress,
     activeNovel,
     activeChapter,
+    currentParagraphIndex,
     isActive,
     isSwitchingVoice,
     serverFallback,
@@ -132,6 +142,7 @@ export function AudioSettingsPanel() {
     stopPreview,
     previewingVoiceId,
     previewLoading,
+    previewError,
   } = useTTS();
 
   // Speculatively pre-warm top unlimited voices (Edge/TikTok, max 2) for the short
@@ -142,8 +153,8 @@ export function AudioSettingsPanel() {
       (voice) => voice.engine !== "gemini" && voice.id !== settings.voiceId
     );
     const prioritized = [
+      ...candidates.filter((v) => v.engine === "tiktok"),
       ...candidates.filter((v) => v.engine === "edge"),
-      ...candidates.filter((v) => v.engine !== "edge"),
     ].slice(0, 2);
     for (const voice of prioritized) {
       prewarmVoiceForCurrentChunk(voice.id);
@@ -160,42 +171,44 @@ export function AudioSettingsPanel() {
   const [genderFilter, setGenderFilter] = useState<"all" | "female" | "male">(
     "all"
   );
-  const [engineFilter, setEngineFilter] = useState<VoiceEngineFilter>("all");
+  const [categoryFilter, setCategoryFilter] =
+    useState<VoiceCategoryFilter>("all");
   const [voiceSearch, setVoiceSearch] = useState("");
-  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => {
-    try {
-      const raw = window.localStorage.getItem(FAVORITE_VOICES_STORAGE_KEY);
-      if (!raw) return new Set();
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) return new Set();
-      return new Set(
-        parsed.filter(
-          (id): id is string =>
-            typeof id === "string" &&
-            VIETNAMESE_NEURAL_VOICES.some((v) => v.id === id)
-        )
-      );
-    } catch {
-      return new Set();
-    }
-  });
+  const [previewSource, setPreviewSource] = useState<"sample" | "paragraph">(
+    "sample"
+  );
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(
+    () => new Set(loadFavoriteVoices())
+  );
+  const [recentIds, setRecentIds] = useState<string[]>(() =>
+    loadRecentVoices()
+  );
+  const [novelVoiceMap, setNovelVoiceMap] = useState<Record<string, string>>(
+    () => loadNovelVoiceMap()
+  );
+  const boundNovelVoiceId = activeNovel
+    ? (novelVoiceMap[activeNovel.id] ?? null)
+    : null;
 
   const toggleFavorite = (voiceId: string) => {
     setFavoriteIds((prev) => {
       const next = new Set(prev);
       if (next.has(voiceId)) next.delete(voiceId);
       else next.add(voiceId);
-      try {
-        window.localStorage.setItem(
-          FAVORITE_VOICES_STORAGE_KEY,
-          JSON.stringify([...next])
-        );
-      } catch {
-        // Ignore storage quota/privacy mode errors.
-      }
+      saveFavoriteVoices(next);
       return next;
     });
   };
+
+  const toggleBindToNovel = () => {
+    if (!activeNovel) return;
+    const isCurrentlyBound = boundNovelVoiceId === selectedVoice.id;
+    const nextVoiceId = isCurrentlyBound ? null : selectedVoice.id;
+    setNovelVoiceMap(setNovelVoiceBinding(activeNovel.id, nextVoiceId));
+  };
+
+  const currentParagraphText =
+    activeChapter?.paragraphs[currentParagraphIndex]?.trim() ?? "";
 
   const handlePreview = (voiceId: string) => {
     if (previewingVoiceId === voiceId) {
@@ -203,15 +216,12 @@ export function AudioSettingsPanel() {
       return;
     }
     const targetVoice = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
-    const rate =
-      voiceId === settings.voiceId
-        ? settings.rate
-        : (targetVoice?.recommendedRate ?? settings.rate);
-    const pitch =
-      voiceId === settings.voiceId
-        ? settings.pitch
-        : (targetVoice?.recommendedPitch ?? 0);
-    void previewVoice(voiceId, rate, pitch);
+    const pitch = targetVoice?.engine === "edge" ? settings.pitch : 0;
+    const customText =
+      previewSource === "paragraph" && currentParagraphText
+        ? currentParagraphText
+        : undefined;
+    void previewVoice(voiceId, settings.rate, pitch, customText);
   };
 
   const handleSelectVoice = (voiceId: string) => {
@@ -219,11 +229,11 @@ export function AudioSettingsPanel() {
     const targetVoice = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
     if (!targetVoice) return;
     stopPreview();
+    setRecentIds(recordRecentVoice(targetVoice.id));
     void updateSettings({
       voiceId: targetVoice.id,
       provider: "edge-tts",
-      rate: targetVoice.recommendedRate,
-      pitch: targetVoice.recommendedPitch,
+      pitch: targetVoice.engine === "edge" ? settings.pitch : 0,
     });
   };
 
@@ -235,34 +245,50 @@ export function AudioSettingsPanel() {
     }
   };
 
-  const normalizedSearch = voiceSearch.trim().toLowerCase();
+  const foldedSearch = foldVietnameseForSearch(voiceSearch);
   const filteredVoices = VIETNAMESE_NEURAL_VOICES.filter((v) => {
     if (genderFilter !== "all" && v.gender !== genderFilter) return false;
-    if (engineFilter === "free" && v.engine === "gemini") return false;
-    if (engineFilter === "ai" && v.engine !== "gemini") return false;
-    if (engineFilter === "favorite" && !favoriteIds.has(v.id)) return false;
-    if (!normalizedSearch) return true;
-    const haystack = [
-      v.name,
-      v.description,
-      v.badge ?? "",
-      ENGINE_LABELS[v.engine],
-      v.region ? REGION_LABELS[v.region] : "",
-      v.gender === "female" ? "nữ female" : "nam male",
-    ]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(normalizedSearch);
+    if (categoryFilter === "native" && !v.nativeVietnamese) return false;
+    if (categoryFilter === "bac" && v.region !== "bac") return false;
+    if (categoryFilter === "nam" && v.region !== "nam") return false;
+    if (categoryFilter === "ai" && v.engine !== "gemini") return false;
+    if (categoryFilter === "favorite" && !favoriteIds.has(v.id)) return false;
+    if (!foldedSearch) return true;
+    const haystack = foldVietnameseForSearch(
+      [
+        v.name,
+        v.description,
+        v.badge ?? "",
+        ENGINE_LABELS[v.engine],
+        v.region ? REGION_LABELS[v.region] : "",
+        v.nativeVietnamese ? "thuan viet" : "da ngon ngu quoc te",
+        v.gender === "female" ? "nu female" : "nam male",
+        ...(v.recommendedGenres ?? []),
+      ].join(" ")
+    );
+    return haystack.includes(foldedSearch);
+  }).sort((a, b) => {
+    const aFav = favoriteIds.has(a.id) ? 1 : 0;
+    const bFav = favoriteIds.has(b.id) ? 1 : 0;
+    if (aFav !== bFav) return bFav - aFav;
+    return 0;
   });
+
+  const recentSwitchVoices = recentIds
+    .filter((id) => id !== settings.voiceId)
+    .map((id) => VIETNAMESE_NEURAL_VOICES.find((v) => v.id === id))
+    .filter((v): v is (typeof VIETNAMESE_NEURAL_VOICES)[number] => Boolean(v))
+    .slice(0, 3);
+
   const resetVoiceFilters = () => {
     setGenderFilter("all");
-    setEngineFilter("all");
+    setCategoryFilter("all");
     setVoiceSearch("");
   };
   const hasActiveVoiceFilter =
     genderFilter !== "all" ||
-    engineFilter !== "all" ||
-    normalizedSearch.length > 0;
+    categoryFilter !== "all" ||
+    foldedSearch.length > 0;
 
   const activeStyle = settings.narrationStyle ?? "natural";
   const ambientMode: AmbientSoundMode = settings.ambientMode ?? "off";
@@ -345,7 +371,7 @@ export function AudioSettingsPanel() {
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span
                   className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide"
                   style={{
@@ -356,10 +382,12 @@ export function AudioSettingsPanel() {
                 >
                   Đang sử dụng
                 </span>
-                {selectedVoice.gender === "female" ? "Nữ" : "Nam"} ·{" "}
-                {selectedVoice.region
-                  ? REGION_LABELS[selectedVoice.region]
-                  : "Tiếng Việt"}
+                <span style={{ color: "var(--reader-muted, #8A909E)" }}>
+                  {selectedVoice.gender === "female" ? "Nữ" : "Nam"} ·{" "}
+                  {selectedVoice.region
+                    ? REGION_LABELS[selectedVoice.region]
+                    : "Tiếng Việt"}
+                </span>
               </div>
               <p
                 className="mt-1 truncate text-sm font-semibold"
@@ -400,7 +428,120 @@ export function AudioSettingsPanel() {
                 : "Nghe thử"}
             </button>
           </div>
+
+          <div
+            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5"
+            style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
+          >
+            {activeNovel ? (
+              <button
+                type="button"
+                onClick={toggleBindToNovel}
+                aria-pressed={boundNovelVoiceId === selectedVoice.id}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition active:scale-95"
+                style={{
+                  backgroundColor:
+                    boundNovelVoiceId === selectedVoice.id
+                      ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))"
+                      : "var(--reader-bg, #121418)",
+                  borderColor:
+                    boundNovelVoiceId === selectedVoice.id
+                      ? "var(--reader-accent, #CFA25F)"
+                      : "var(--reader-border, #2A2F3A)",
+                  color:
+                    boundNovelVoiceId === selectedVoice.id
+                      ? "var(--reader-accent, #CFA25F)"
+                      : "var(--reader-muted, #8A909E)",
+                }}
+              >
+                <Pin className="h-3 w-3" />
+                <span>
+                  {boundNovelVoiceId === selectedVoice.id
+                    ? "Đã ghim cho truyện này"
+                    : "Ghim giọng cho truyện này"}
+                </span>
+              </button>
+            ) : (
+              <span />
+            )}
+
+            {currentParagraphText && (
+              <div
+                className="inline-flex items-center gap-0.5 rounded-lg border p-0.5 text-[10px] font-semibold"
+                style={{
+                  backgroundColor: "var(--reader-bg, #121418)",
+                  borderColor: "var(--reader-border, #2A2F3A)",
+                }}
+              >
+                {(
+                  [
+                    { id: "sample", label: "Câu mẫu" },
+                    { id: "paragraph", label: "Đoạn đang đọc" },
+                  ] as const
+                ).map((mode) => {
+                  const active = previewSource === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setPreviewSource(mode.id)}
+                      aria-pressed={active}
+                      className="rounded-md px-2 py-0.5 transition"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--reader-surface-elevated, var(--reader-surface, #222630))"
+                          : "transparent",
+                        color: active
+                          ? "var(--reader-accent, #CFA25F)"
+                          : "var(--reader-muted, #8A909E)",
+                      }}
+                    >
+                      {mode.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {previewError && (
+            <p className="mt-2 rounded-lg bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-400">
+              {previewError}
+            </p>
+          )}
         </div>
+
+        {/* Recent voices quick-switch strip for fast A/B comparison */}
+        {recentSwitchVoices.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className="text-[11px] font-medium"
+              style={{ color: "var(--reader-muted, #8A909E)" }}
+            >
+              Gần đây:
+            </span>
+            {recentSwitchVoices.map((rv) => (
+              <button
+                key={rv.id}
+                type="button"
+                onClick={() => handleSelectVoice(rv.id)}
+                onPointerEnter={() => {
+                  if (isActive && rv.engine !== "gemini") {
+                    prewarmVoiceForCurrentChunk(rv.id);
+                  }
+                }}
+                className="rounded-full border px-2.5 py-1 text-[11px] font-medium transition hover:opacity-90 active:scale-95"
+                style={{
+                  backgroundColor: "var(--reader-bg, #121418)",
+                  borderColor: "var(--reader-border, #2A2F3A)",
+                  color: "var(--reader-text, #D4D7DF)",
+                }}
+              >
+                {rv.name}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Search */}
         <div className="relative">
@@ -412,7 +553,7 @@ export function AudioSettingsPanel() {
             type="search"
             value={voiceSearch}
             onChange={(e) => setVoiceSearch(e.target.value)}
-            placeholder="Tìm giọng: nữ bắc, trầm ấm, AI, miền Nam..."
+            placeholder="Tìm giọng: nu bac, tram am, tien hiep, AI..."
             aria-label="Tìm giọng đọc"
             className="w-full rounded-xl border py-2 pl-8 pr-8 text-xs outline-none"
             style={{
@@ -438,8 +579,10 @@ export function AudioSettingsPanel() {
         <div className="flex flex-wrap gap-1.5">
           {(
             [
-              { id: "all", label: "Tất cả giọng" },
-              { id: "free", label: "Miễn phí nhanh" },
+              { id: "all", label: "Tất cả" },
+              { id: "native", label: "Thuần Việt" },
+              { id: "bac", label: "Miền Bắc" },
+              { id: "nam", label: "Miền Nam" },
               { id: "ai", label: "AI Studio" },
               {
                 id: "favorite",
@@ -447,12 +590,12 @@ export function AudioSettingsPanel() {
               },
             ] as const
           ).map((chip) => {
-            const active = engineFilter === chip.id;
+            const active = categoryFilter === chip.id;
             return (
               <button
                 key={chip.id}
                 type="button"
-                onClick={() => setEngineFilter(chip.id)}
+                onClick={() => setCategoryFilter(chip.id)}
                 aria-pressed={active}
                 className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
                 style={{
@@ -567,7 +710,7 @@ export function AudioSettingsPanel() {
                             backgroundColor: selected
                               ? "var(--reader-accent, #CFA25F)"
                               : "transparent",
-                            color: "var(--reader-bg, #121418)",
+                            color: "var(--reader-on-accent, var(--reader-bg, #121418))",
                           }}
                         >
                           {selected && <CheckCircle2 className="h-3 w-3" />}
@@ -637,6 +780,19 @@ export function AudioSettingsPanel() {
                         <span
                           className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
                           style={{
+                            backgroundColor: voice.nativeVietnamese
+                              ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 14%, transparent))"
+                              : "var(--reader-surface, rgba(255,255,255,0.05))",
+                            color: voice.nativeVietnamese
+                              ? "var(--reader-accent, #CFA25F)"
+                              : "var(--reader-muted, #8A909E)",
+                          }}
+                        >
+                          {voice.nativeVietnamese ? "Thuần Việt" : "Đa ngôn ngữ"}
+                        </span>
+                        <span
+                          className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                          style={{
                             backgroundColor:
                               "var(--reader-surface, rgba(255,255,255,0.05))",
                             color: "var(--reader-muted, #8A909E)",
@@ -644,21 +800,19 @@ export function AudioSettingsPanel() {
                         >
                           {engineLabel}
                         </span>
-                        <span
-                          className="rounded-md px-1.5 py-0.5 text-[10px] font-medium tabular-nums"
-                          style={{
-                            backgroundColor:
-                              "var(--reader-surface, rgba(255,255,255,0.05))",
-                            color: "var(--reader-muted, #8A909E)",
-                          }}
-                        >
-                          {(
-                            voice.id === settings.voiceId
-                              ? settings.rate
-                              : voice.recommendedRate
-                          ).toFixed(2)}
-                          x
-                        </span>
+                        {voice.recommendedGenres?.slice(0, 2).map((genre) => (
+                          <span
+                            key={genre}
+                            className="rounded-md px-1.5 py-0.5 text-[10px]"
+                            style={{
+                              backgroundColor:
+                                "var(--reader-surface, rgba(255,255,255,0.05))",
+                              color: "var(--reader-muted, #8A909E)",
+                            }}
+                          >
+                            {genre}
+                          </span>
+                        ))}
                       </div>
                       <p
                         className="mt-1 text-[11px] leading-snug"
@@ -802,18 +956,38 @@ export function AudioSettingsPanel() {
         }}
       >
         <div>
-          <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs font-semibold">
             <span>Tốc độ đọc</span>
-            <span
-              className="rounded-md px-1.5 py-0.5 font-mono tabular-nums"
-              style={{
-                backgroundColor:
-                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 14%, transparent))",
-                color: "var(--reader-accent, #CFA25F)",
-              }}
-            >
-              {settings.rate.toFixed(2)}x
-            </span>
+            <div className="flex items-center gap-1.5">
+              {Math.abs(settings.rate - selectedVoice.recommendedRate) >=
+                0.01 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void updateSettings({
+                      rate: selectedVoice.recommendedRate,
+                    });
+                  }}
+                  className="rounded-md border px-1.5 py-0.5 text-[10px] font-medium tabular-nums transition hover:opacity-85"
+                  style={{
+                    borderColor: "var(--reader-border, #2A2F3A)",
+                    color: "var(--reader-muted, #8A909E)",
+                  }}
+                >
+                  Khuyên dùng {selectedVoice.recommendedRate.toFixed(2)}x
+                </button>
+              )}
+              <span
+                className="rounded-md px-1.5 py-0.5 font-mono tabular-nums"
+                style={{
+                  backgroundColor:
+                    "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 14%, transparent))",
+                  color: "var(--reader-accent, #CFA25F)",
+                }}
+              >
+                {settings.rate.toFixed(2)}x
+              </span>
+            </div>
           </div>
           <div className="mb-2.5 grid grid-cols-5 gap-1.5">
             {PRESET_SPEEDS.map((spd) => {
@@ -1238,7 +1412,7 @@ export function AudioSettingsPanel() {
             className="ml-auto rounded-xl px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-90 active:scale-95"
             style={{
               backgroundColor: "var(--reader-accent, #CFA25F)",
-              color: "var(--reader-bg, #121418)",
+              color: "var(--reader-on-accent, var(--reader-bg, #121418))",
             }}
           >
             Đặt giờ

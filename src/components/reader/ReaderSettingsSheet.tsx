@@ -6,9 +6,10 @@ import { AudioSettingsPanel } from "@/components/audio/AudioSettingsPanel";
 import {
   DEFAULT_READER_SETTINGS,
   READER_THEMES,
+  resolveSupportedThemeId,
+  THEME_ORDER,
   type ReaderFontId,
   type ReaderSettings,
-  type ReaderThemeId,
 } from "@/types/novel";
 
 export type SettingsTab = "display" | "audio";
@@ -54,13 +55,8 @@ const FONT_OPTIONS: Array<{
   },
 ];
 
-const THEME_ORDER: ReaderThemeId[] = [
-  "soft-dark",
-  "oled-black",
-  "sepia",
-  "matcha",
-  "warm-light",
-];
+const DARK_THEME_IDS = THEME_ORDER.filter((id) => READER_THEMES[id].isDark);
+const LIGHT_THEME_IDS = THEME_ORDER.filter((id) => !READER_THEMES[id].isDark);
 
 export function ReaderSettingsSheet({
   open,
@@ -71,6 +67,9 @@ export function ReaderSettingsSheet({
   onUpdate,
 }: ReaderSettingsSheetProps) {
   if (!open) return null;
+
+  const activeThemeId = resolveSupportedThemeId(settings.theme);
+  const activeThemeSpec = READER_THEMES[activeThemeId];
 
   const handleReset = () => {
     onUpdate({
@@ -222,59 +221,103 @@ export function ReaderSettingsSheet({
         {tab === "display" && (
           <div className="space-y-6 p-5">
             {/* 1. Editorial Eye-Care Palettes */}
-            <section className="space-y-2.5">
+            <section className="space-y-3">
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span style={{ color: "var(--reader-muted)" }}>
-                  Bảng màu bảo vệ mắt
+                  Bảng màu bảo vệ mắt ({THEME_ORDER.length})
                 </span>
                 <span style={{ color: "var(--reader-accent)" }}>
-                  {READER_THEMES[settings.theme].label}
+                  {activeThemeSpec.label}
                 </span>
               </div>
-              <div className="grid grid-cols-5 gap-2">
-                {THEME_ORDER.map((themeId) => {
-                  const spec = READER_THEMES[themeId];
-                  const isSelected = settings.theme === themeId;
-                  return (
-                    <button
-                      key={themeId}
-                      type="button"
-                      onClick={() => onUpdate({ theme: themeId })}
-                      className="flex flex-col items-center gap-1.5 rounded-2xl border px-1.5 py-2.5 text-center transition-transform active:scale-95"
-                      style={{
-                        backgroundColor: spec.bg,
-                        color: spec.text,
-                        borderColor: isSelected
-                          ? "var(--reader-accent)"
-                          : spec.border,
-                        boxShadow: isSelected
-                          ? "0 0 0 2px var(--reader-accent)"
-                          : "none",
-                      }}
-                    >
-                      <span
-                        className="relative flex h-6 w-6 items-center justify-center rounded-full border"
-                        style={{
-                          backgroundColor: spec.surface,
-                          borderColor: spec.border,
-                          color: spec.accent,
-                        }}
-                      >
-                        {spec.isDark ? (
-                          <Moon className="h-3 w-3" />
-                        ) : (
-                          <Sun className="h-3 w-3" />
-                        )}
-                      </span>
-                      <span className="line-clamp-1 text-[11px] font-semibold">
-                        {spec.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-xs leading-relaxed" style={{ color: "var(--reader-muted)" }}>
-                {READER_THEMES[settings.theme].description}
+
+              {(
+                [
+                  { label: "Tối dịu mắt", ids: DARK_THEME_IDS },
+                  { label: "Sáng dịu mắt", ids: LIGHT_THEME_IDS },
+                ] as const
+              ).map((group) => (
+                <div key={group.label} className="space-y-1.5">
+                  <div
+                    className="text-[11px] font-medium"
+                    style={{ color: "var(--reader-muted)" }}
+                  >
+                    {group.label}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {group.ids.map((themeId) => {
+                      const spec = READER_THEMES[themeId];
+                      const isSelected = activeThemeId === themeId;
+                      return (
+                        <button
+                          key={themeId}
+                          type="button"
+                          onClick={() => onUpdate({ theme: themeId })}
+                          aria-pressed={isSelected}
+                          className="flex items-center gap-2.5 rounded-2xl border px-2.5 py-2 text-left transition-transform active:scale-95"
+                          style={{
+                            backgroundColor: spec.bg,
+                            color: spec.text,
+                            borderColor: isSelected
+                              ? spec.accent
+                              : spec.border,
+                            boxShadow: isSelected
+                              ? `0 0 0 2px ${spec.accent}`
+                              : "none",
+                          }}
+                        >
+                          <span
+                            className="flex h-8 w-10 shrink-0 flex-col justify-between overflow-hidden rounded-lg border p-1.5"
+                            style={{
+                              backgroundColor: spec.surface,
+                              borderColor: spec.border,
+                            }}
+                          >
+                            <span
+                              className="block h-[2px] w-4 rounded-full"
+                              style={{ backgroundColor: spec.accent }}
+                            />
+                            <span className="space-y-1">
+                              <span
+                                className="block h-[2px] w-full rounded-full opacity-80"
+                                style={{ backgroundColor: spec.text }}
+                              />
+                              <span
+                                className="block h-[2px] w-3/4 rounded-full opacity-50"
+                                style={{ backgroundColor: spec.muted }}
+                              />
+                            </span>
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1">
+                              <span className="truncate text-xs font-semibold">
+                                {spec.label}
+                              </span>
+                            </div>
+                            <div
+                              className="mt-0.5 flex items-center gap-1 text-[10px]"
+                              style={{ color: spec.muted }}
+                            >
+                              {spec.isDark ? (
+                                <Moon className="h-2.5 w-2.5 shrink-0" />
+                              ) : (
+                                <Sun className="h-2.5 w-2.5 shrink-0" />
+                              )}
+                              <span>{spec.isDark ? "Tối" : "Sáng"}</span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+
+              <p
+                className="text-xs leading-relaxed"
+                style={{ color: "var(--reader-muted)" }}
+              >
+                {activeThemeSpec.description}
               </p>
             </section>
 
@@ -565,7 +608,9 @@ export function ReaderSettingsSheet({
                             backgroundColor: active
                               ? "var(--reader-accent)"
                               : "transparent",
-                            color: active ? "#FFFFFF" : "inherit",
+                            color: active
+                              ? "var(--reader-on-accent, var(--reader-bg))"
+                              : "inherit",
                           }}
                         >
                           {mode.label}

@@ -4,6 +4,7 @@ import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import {
   DEFAULT_READER_SETTINGS,
   DEFAULT_TTS_SETTINGS,
+  resolveSupportedThemeId,
   resolveSupportedVoiceId,
   type BackupPayload,
   type Bookmark,
@@ -236,6 +237,7 @@ export async function getSettings(): Promise<ReaderSettings> {
   return {
     ...DEFAULT_READER_SETTINGS,
     ...saved,
+    theme: resolveSupportedThemeId(saved.theme),
     tts: mergedTts,
   };
 }

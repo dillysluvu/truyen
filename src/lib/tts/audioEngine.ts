@@ -24,7 +24,8 @@ const EDGE_PREFETCH_AHEAD_COUNT = 2;
 const GEMINI_PREFETCH_AHEAD_COUNT = 1;
 const BLOB_LRU_MAX_ENTRIES = 20;
 const PREVIEW_CACHE_MAX_ENTRIES = 8;
-const PERSISTENT_CACHE_NAME = "truyen-am-tts-v2";
+const PERSISTENT_CACHE_NAME = "truyen-am-tts-v3";
+const LEGACY_PERSISTENT_CACHE_NAME = "truyen-am-tts-v2";
 const PERSISTENT_CACHE_MAX_ENTRIES = 250;
 
 /**
@@ -135,6 +136,7 @@ export class AudioEngine {
   private isPlayingState = false;
   private artworkCache = new Map<string, string>();
   private visibilityListenerBound = false;
+  private legacyCacheCleared = false;
   private geminiApiKey = "";
   private azureSpeechKey = "";
   private azureSpeechRegion = "southeastasia";
@@ -403,7 +405,7 @@ export class AudioEngine {
             ? "tiktok"
             : `${settings.rate.toFixed(2)}|${settings.pitch}`;
     const raw = `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.text}`;
-    return `/__tts_cache__/v2/${hashCacheString(raw)}`;
+    return `/__tts_cache__/v3/${hashCacheString(raw)}`;
   }
 
   private async openPersistentCache(): Promise<Cache | null> {
@@ -413,6 +415,12 @@ export class AudioEngine {
       typeof window.caches?.open !== "function"
     ) {
       return null;
+    }
+    if (!this.legacyCacheCleared) {
+      this.legacyCacheCleared = true;
+      if (typeof window.caches.delete === "function") {
+        void window.caches.delete(LEGACY_PERSISTENT_CACHE_NAME).catch(() => {});
+      }
     }
     try {
       return await window.caches.open(PERSISTENT_CACHE_NAME);

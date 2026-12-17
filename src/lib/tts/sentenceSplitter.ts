@@ -21,7 +21,7 @@ function protectNonBreakingDots(text: string): string {
     match.replace(/\./g, DOT_PLACEHOLDER)
   );
   // Protect single-letter initials followed by dot and uppercase letter (e.g. N.V.A)
-  out = out.replace(/\b([A-ZÀ-Ỹ])\.(?=[A-ZÀ-Ỹ])/g, `$1${DOT_PLACEHOLDER}`);
+  out = out.replace(/(^|[^\p{L}])(\p{Lu})\.(?=\p{Lu})/gu, `$1$2${DOT_PLACEHOLDER}`);
   return out;
 }
 

@@ -9,11 +9,17 @@
 // ---------------------------------------------------------------------------
 
 export type ReaderThemeId =
+  | "solarized-osaka-dark"
+  | "solarized-osaka-light"
+  | "soft-dark"
+  | "oled-black"
+  | "everforest-dark"
+  | "nord"
+  | "catppuccin-mocha"
   | "sepia"
   | "matcha"
-  | "warm-light"
-  | "soft-dark"
-  | "oled-black";
+  | "rose-pine-dawn"
+  | "warm-light";
 
 export type ReaderFontId =
   | "literata"
@@ -32,53 +38,46 @@ export interface ReaderThemeSpec {
   surfaceElevated: string;
   border: string;
   accent: string;
+  onAccent: string;
   isDark: boolean;
 }
 
 export const READER_THEMES: Record<ReaderThemeId, ReaderThemeSpec> = {
-  sepia: {
-    id: "sepia",
-    label: "Giấy Cổ",
-    description: "Tông giấy cổ ấm mắt, phù hợp đọc lâu ban ngày",
-    bg: "#F3EBD8",
-    text: "#3C2F1E",
-    muted: "#78654C",
-    surface: "#E9DEC4",
-    surfaceElevated: "#F8F2E4",
-    border: "#D7C7A3",
-    accent: "#8F5422",
-    isDark: false,
+  "solarized-osaka-dark": {
+    id: "solarized-osaka-dark",
+    label: "Osaka Đêm",
+    description:
+      "Solarized Osaka tối sâu xanh đại dương, dịu mắt tuyệt đối khi đọc đêm",
+    bg: "#001820",
+    text: "#A3B6BA",
+    muted: "#637D85",
+    surface: "#04242E",
+    surfaceElevated: "#093340",
+    border: "#114251",
+    accent: "#2AA198",
+    onAccent: "#001820",
+    isDark: true,
   },
-  matcha: {
-    id: "matcha",
-    label: "Trúc Diệp",
-    description: "Sắc xanh trúc dịu nhẹ giúp giảm mỏi điều tiết mắt",
-    bg: "#E7EFE5",
-    text: "#233024",
-    muted: "#506652",
-    surface: "#DAE6D7",
-    surfaceElevated: "#EFF5ED",
-    border: "#BFD1BA",
-    accent: "#2C6B49",
-    isDark: false,
-  },
-  "warm-light": {
-    id: "warm-light",
-    label: "Giấy Sáng",
-    description: "Nền giấy sáng tinh gọn, tương phản thanh lịch không chói gắt",
-    bg: "#FAF8F4",
-    text: "#1F1E1C",
-    muted: "#68655E",
-    surface: "#F0EDE6",
-    surfaceElevated: "#FFFFFF",
-    border: "#E2DDD3",
-    accent: "#9E5A1A",
+  "solarized-osaka-light": {
+    id: "solarized-osaka-light",
+    label: "Osaka Sáng",
+    description:
+      "Solarized Osaka nền kem ấm cổ điển, sắc chữ xanh phiến sắc nét không chói",
+    bg: "#FDF6E3",
+    text: "#2E444B",
+    muted: "#586E75",
+    surface: "#EEE8D5",
+    surfaceElevated: "#F6F0DE",
+    border: "#D8D0B8",
+    accent: "#1D837B",
+    onAccent: "#FFFFFF",
     isDark: false,
   },
   "soft-dark": {
     id: "soft-dark",
     label: "Mực Đêm",
-    description: "Khuyến nghị ban đêm trên iPhone OLED, chống bóng mờ tím khi cuộn",
+    description:
+      "Khuyến nghị ban đêm trên iPhone OLED, chống bóng mờ tím khi cuộn",
     bg: "#121418",
     text: "#D4D7DF",
     muted: "#8A909E",
@@ -86,6 +85,7 @@ export const READER_THEMES: Record<ReaderThemeId, ReaderThemeSpec> = {
     surfaceElevated: "#222630",
     border: "#2A2F3A",
     accent: "#CFA25F",
+    onAccent: "#121418",
     isDark: true,
   },
   "oled-black": {
@@ -99,9 +99,137 @@ export const READER_THEMES: Record<ReaderThemeId, ReaderThemeSpec> = {
     surfaceElevated: "#15171E",
     border: "#1F222A",
     accent: "#C69956",
+    onAccent: "#000000",
     isDark: true,
   },
+  "everforest-dark": {
+    id: "everforest-dark",
+    label: "Rừng Sâu",
+    description:
+      "Everforest tối tông rêu ấm và chữ giấy ngà, giảm mỏi mắt khi đọc dài",
+    bg: "#232A2E",
+    text: "#D3C6AA",
+    muted: "#859289",
+    surface: "#2D353B",
+    surfaceElevated: "#343F44",
+    border: "#475258",
+    accent: "#A7C080",
+    onAccent: "#1E2428",
+    isDark: true,
+  },
+  nord: {
+    id: "nord",
+    label: "Bắc Âu",
+    description: "Bảng màu Nord xanh băng Bắc Cực, êm mắt và thanh thoát",
+    bg: "#242933",
+    text: "#D8DEE9",
+    muted: "#8893A6",
+    surface: "#2E3440",
+    surfaceElevated: "#3B4252",
+    border: "#434C5E",
+    accent: "#88C0D0",
+    onAccent: "#1E232C",
+    isDark: true,
+  },
+  "catppuccin-mocha": {
+    id: "catppuccin-mocha",
+    label: "Mocha Đêm",
+    description: "Catppuccin Mocha tông trầm pastel oải hương nhẹ nhàng ban đêm",
+    bg: "#1E1E2E",
+    text: "#CDD6F4",
+    muted: "#9399B2",
+    surface: "#252538",
+    surfaceElevated: "#313244",
+    border: "#45475A",
+    accent: "#CBA6F7",
+    onAccent: "#1E1E2E",
+    isDark: true,
+  },
+  sepia: {
+    id: "sepia",
+    label: "Giấy Cổ",
+    description: "Tông giấy cổ ấm mắt, phù hợp đọc lâu ban ngày",
+    bg: "#F3EBD8",
+    text: "#3C2F1E",
+    muted: "#78654C",
+    surface: "#E9DEC4",
+    surfaceElevated: "#F8F2E4",
+    border: "#D7C7A3",
+    accent: "#8F5422",
+    onAccent: "#FFFFFF",
+    isDark: false,
+  },
+  matcha: {
+    id: "matcha",
+    label: "Trúc Diệp",
+    description: "Sắc xanh trúc dịu nhẹ giúp giảm mỏi điều tiết mắt",
+    bg: "#E7EFE5",
+    text: "#233024",
+    muted: "#506652",
+    surface: "#DAE6D7",
+    surfaceElevated: "#EFF5ED",
+    border: "#BFD1BA",
+    accent: "#2C6B49",
+    onAccent: "#FFFFFF",
+    isDark: false,
+  },
+  "rose-pine-dawn": {
+    id: "rose-pine-dawn",
+    label: "Hồng Mai",
+    description:
+      "Rosé Pine Dawn giấy kem ánh hồng cổ điển, dịu dàng cho ngôn tình & văn học",
+    bg: "#FAF4ED",
+    text: "#46415C",
+    muted: "#797593",
+    surface: "#F2E9E1",
+    surfaceElevated: "#FFFAF3",
+    border: "#DFD5CD",
+    accent: "#B4637A",
+    onAccent: "#FFFFFF",
+    isDark: false,
+  },
+  "warm-light": {
+    id: "warm-light",
+    label: "Giấy Sáng",
+    description: "Nền giấy sáng tinh gọn, tương phản thanh lịch không chói gắt",
+    bg: "#FAF8F4",
+    text: "#1F1E1C",
+    muted: "#68655E",
+    surface: "#F0EDE6",
+    surfaceElevated: "#FFFFFF",
+    border: "#E2DDD3",
+    accent: "#9E5A1A",
+    onAccent: "#FFFFFF",
+    isDark: false,
+  },
 };
+
+export const THEME_ORDER: ReaderThemeId[] = [
+  "solarized-osaka-dark",
+  "soft-dark",
+  "oled-black",
+  "everforest-dark",
+  "nord",
+  "catppuccin-mocha",
+  "solarized-osaka-light",
+  "sepia",
+  "matcha",
+  "rose-pine-dawn",
+  "warm-light",
+];
+
+export function isSupportedThemeId(
+  id: string | undefined
+): id is ReaderThemeId {
+  return !!id && Object.prototype.hasOwnProperty.call(READER_THEMES, id);
+}
+
+export function resolveSupportedThemeId(
+  id: string | undefined
+): ReaderThemeId {
+  if (isSupportedThemeId(id)) return id;
+  return "soft-dark";
+}
 
 export interface ReaderSettings {
   id: "default";
@@ -244,6 +372,10 @@ export interface TTSVoiceOption {
   provider: TTSProviderId;
   badge?: string;
   description: string;
+  /** True với các giọng thuần Việt (TikTok Native VN / Gemini AI Studio) */
+  nativeVietnamese: boolean;
+  /** Thể loại truyện gợi ý cho giọng đọc này */
+  recommendedGenres?: string[];
   /** Thông số đã tinh chỉnh riêng cho giọng này khi đọc truyện chữ */
   recommendedRate: number;
   recommendedPitch: number;
@@ -269,10 +401,28 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     provider: "edge-tts",
     badge: "Khuyên dùng",
     description: "Giọng nữ Bắc trầm ấm, kể chuyện tự nhiên như sách nói, miễn phí không giới hạn",
+    nativeVietnamese: true,
+    recommendedGenres: ["Ngôn tình", "Đêm khuya"],
     recommendedRate: 1.05,
     recommendedPitch: 0,
     engine: "tiktok",
     tiktokVoice: "vi_female_huong",
+  },
+  {
+    id: "tiktok-bv074",
+    name: "Nữ Bắc · Sáng Rõ",
+    gender: "female",
+    region: "bac",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Thuần Việt",
+    description: "Giọng nữ miền Bắc sáng rõ, nhịp đọc linh hoạt, phát âm tiếng Việt chuẩn tự nhiên",
+    nativeVietnamese: true,
+    recommendedGenres: ["Đô thị", "Ngôn tình", "Huyền huyễn"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "tiktok",
+    tiktokVoice: "BV074_streaming",
   },
   {
     id: "edge-emma",
@@ -283,6 +433,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     provider: "edge-tts",
     badge: "Mượt nhanh",
     description: "Giọng nữ mượt rõ, hỗ trợ chỉnh tốc độ & cao độ trực tiếp, miễn phí",
+    nativeVietnamese: false,
+    recommendedGenres: ["Đô thị", "Khoa huyễn"],
     recommendedRate: 1.1,
     recommendedPitch: 0,
     engine: "edge",
@@ -297,6 +449,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     provider: "edge-tts",
     badge: "Biểu cảm",
     description: "Giọng nữ trong trẻo, sinh động, chỉnh được tốc độ & cao độ trực tiếp",
+    nativeVietnamese: false,
+    recommendedGenres: ["Ngôn tình", "Học đường"],
     recommendedRate: 1.08,
     recommendedPitch: 0,
     engine: "edge",
@@ -311,6 +465,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     provider: "edge-tts",
     badge: "AI Studio",
     description: "Giọng nữ Hà Nội phòng thu AI, biểu cảm hội thoại liền mạch như người đọc (có thể tự chuyển giọng dự phòng khi hết lượt)",
+    nativeVietnamese: true,
+    recommendedGenres: ["Ngôn tình", "Văn học"],
     recommendedRate: 1.1,
     recommendedPitch: 0,
     engine: "gemini",
@@ -326,6 +482,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     description: "Giọng nam miền Nam ấm áp, truyền cảm, hợp nghe chuyện dài tập",
+    nativeVietnamese: true,
+    recommendedGenres: ["Đô thị", "Đời thường"],
     recommendedRate: 1.05,
     recommendedPitch: 0,
     engine: "tiktok",
@@ -339,6 +497,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     description: "Giọng nam miền Bắc trầm rõ, dứt khoát cho tiên hiệp và kiếm hiệp",
+    nativeVietnamese: true,
+    recommendedGenres: ["Tiên hiệp", "Kiếm hiệp"],
     recommendedRate: 1.05,
     recommendedPitch: 0,
     engine: "tiktok",
@@ -353,6 +513,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     provider: "edge-tts",
     badge: "Biểu cảm",
     description: "Giọng nam ấm áp, kể chuyện tự nhiên, hỗ trợ chỉnh tốc độ & cao độ trực tiếp",
+    nativeVietnamese: false,
+    recommendedGenres: ["Khoa huyễn", "Tiên hiệp"],
     recommendedRate: 1.05,
     recommendedPitch: 0,
     engine: "edge",
@@ -367,6 +529,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     provider: "edge-tts",
     badge: "AI Studio",
     description: "Giọng nam Bắc phòng thu AI, rõ chữ, kể chuyện mượt mà cho tiên hiệp và kiếm hiệp (có thể tự chuyển giọng dự phòng khi hết lượt)",
+    nativeVietnamese: true,
+    recommendedGenres: ["Tiên hiệp", "Kiếm hiệp", "Huyền huyễn"],
     recommendedRate: 1.1,
     recommendedPitch: 0,
     engine: "gemini",
@@ -388,7 +552,7 @@ export const LEGACY_VOICE_MAP: Record<string, string> = {
   "en-US-BrianMultilingualNeural": "edge-brian",
   "BV560_streaming": "tiktok-bv560",
   "BV075_streaming": "tiktok-bv075",
-  "BV074_streaming": "tiktok-huong",
+  "BV074_streaming": "tiktok-bv074",
   // Pruned / redundant voices mapped to closest ear-verified acoustic match
   "pro-nu-bac-am": "tiktok-huong",
   "pro-nu-bac-em": "tiktok-huong",

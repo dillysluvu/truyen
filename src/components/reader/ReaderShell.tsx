@@ -1240,6 +1240,18 @@ export function ReaderShell({
   const handleToggleFullscreen = useCallback(async () => {
     if (typeof document === "undefined") return;
     try {
+      const tauri = (
+        window as unknown as {
+          __TAURI_INTERNALS__?: {
+            invoke: (cmd: string) => Promise<boolean>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      if (tauri && typeof tauri.invoke === "function") {
+        const nextFs = await tauri.invoke("toggle_fullscreen");
+        setIsFullscreen(Boolean(nextFs));
+        return;
+      }
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
         setIsFullscreen(true);

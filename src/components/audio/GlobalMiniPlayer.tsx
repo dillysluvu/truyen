@@ -61,7 +61,7 @@ export function GlobalMiniPlayer() {
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95"
           style={{
             backgroundColor: "var(--reader-accent, #CFA25F)",
-            color: "var(--reader-bg, #121418)",
+            color: "var(--reader-on-accent, var(--reader-bg, #121418))",
             boxShadow:
               "0 6px 16px -6px color-mix(in srgb, var(--reader-accent, #CFA25F) 65%, transparent)",
           }}

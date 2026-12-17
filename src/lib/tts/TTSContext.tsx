@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import {
   DEFAULT_TTS_SETTINGS,
+  isSupportedVoiceId,
   resolveSupportedVoiceId,
   VIETNAMESE_NEURAL_VOICES,
   type Chapter,
@@ -47,6 +48,8 @@ import {
   clampAmbientVolume,
   DEFAULT_AMBIENT_VOLUME,
 } from "./ambientAudio";
+import { truncateAtWordBoundary } from "./textNormalizer";
+import { getNovelVoiceBinding } from "./voicePreferences";
 
 export type ChapterChangeRequester = (
   nextIndex: number
@@ -82,6 +85,7 @@ export interface TTSContextValue {
   isExpanded: boolean;
   previewingVoiceId: string | null;
   previewLoading: boolean;
+  previewError: string | null;
 
   // Actions
   loadChapterForTTS: (
@@ -124,7 +128,12 @@ export interface TTSContextValue {
   setSleepTimerEndOfChapter: () => void;
   cancelSleepTimer: () => void;
   setExpanded: (expanded: boolean) => void;
-  previewVoice: (voiceId: string, rate?: number, pitch?: number) => Promise<void>;
+  previewVoice: (
+    voiceId: string,
+    rate?: number,
+    pitch?: number,
+    customText?: string
+  ) => Promise<void>;
   stopPreview: () => void;
 }
 
@@ -256,6 +265,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const [isExpanded, setExpanded] = useState(false);
   const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   // Refs for synchronous access inside audio callbacks without stale closures
   const chapterChangeRef = useRef<ChapterChangeRequester | null>(null);
@@ -467,6 +477,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     previewTokenRef.current += 1;
     setPreviewingVoiceId(null);
     setPreviewLoading(false);
+    setPreviewError(null);
     ambientAudio.stop();
     audioEngine.stop();
     wantsPlaybackRef.current = false;
@@ -488,6 +499,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     audioEngine.stopPreview();
     setPreviewingVoiceId(null);
     setPreviewLoading(false);
+    setPreviewError(null);
     const wasPlaying = isPlayingRef.current;
     const novel = activeNovelRef.current;
     const chapter = activeChapterRef.current;
@@ -825,6 +837,29 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       cancelPendingVoiceSwitch();
+      if (activeNovelRef.current?.id !== novel.id) {
+        const boundVoice = getNovelVoiceBinding(novel.id);
+        if (
+          boundVoice &&
+          isSupportedVoiceId(boundVoice) &&
+          boundVoice !== settingsRef.current.voiceId
+        ) {
+          const boundSpec = VIETNAMESE_NEURAL_VOICES.find(
+            (v) => v.id === boundVoice
+          );
+          if (boundSpec) {
+            const nextSettings: TTSSettings = {
+              ...settingsRef.current,
+              voiceId: boundSpec.id,
+              provider: "edge-tts",
+              pitch: boundSpec.engine === "edge" ? settingsRef.current.pitch : 0,
+            };
+            settingsRef.current = nextSettings;
+            setSettings(nextSettings);
+            void saveSettings({ tts: nextSettings }).catch(() => {});
+          }
+        }
+      }
       const nextSentences = loadChapterState(novel, chapter);
       audioEngine.clearPendingPrefetches(
         nextSentences[0]
@@ -1046,6 +1081,29 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         audioEngine.isAudioPlaying();
 
       cancelPendingVoiceSwitch();
+      if (activeNovelRef.current?.id !== novel.id) {
+        const boundVoice = getNovelVoiceBinding(novel.id);
+        if (
+          boundVoice &&
+          isSupportedVoiceId(boundVoice) &&
+          boundVoice !== settingsRef.current.voiceId
+        ) {
+          const boundSpec = VIETNAMESE_NEURAL_VOICES.find(
+            (v) => v.id === boundVoice
+          );
+          if (boundSpec) {
+            const nextSettings: TTSSettings = {
+              ...settingsRef.current,
+              voiceId: boundSpec.id,
+              provider: "edge-tts",
+              pitch: boundSpec.engine === "edge" ? settingsRef.current.pitch : 0,
+            };
+            settingsRef.current = nextSettings;
+            setSettings(nextSettings);
+            void saveSettings({ tts: nextSettings }).catch(() => {});
+          }
+        }
+      }
       const nextSentences = loadChapterState(novel, chapter);
       const targetIdx =
         nextSentences.length > 0
@@ -1552,22 +1610,23 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
             continue;
           }
 
-          const fullText = [
-            chapter.title,
-            ...stripDuplicateChapterTitle(chapter.title, chapter.paragraphs),
-          ]
-            .join("\n\n")
-            .slice(0, 12000);
+          const fullText = truncateAtWordBoundary(
+            [
+              chapter.title,
+              ...stripDuplicateChapterTitle(chapter.title, chapter.paragraphs),
+            ].join("\n\n"),
+            1900
+          );
 
           const res = await fetch("/api/tts", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               text: fullText,
-              voiceId,
+              voice: voiceId,
               rate: currentSettings.rate,
               pitch: currentSettings.pitch,
-              narrationStyle: currentSettings.narrationStyle,
+              style: currentSettings.narrationStyle ?? "natural",
             }),
           });
 
@@ -1747,8 +1806,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         ...settingsRef.current,
         voiceId: voiceSpec.id,
         provider: "edge-tts",
-        rate: voiceSpec.recommendedRate,
-        pitch: voiceSpec.recommendedPitch,
+        rate: settingsRef.current.rate,
+        pitch: voiceSpec.engine === "edge" ? settingsRef.current.pitch : 0,
       };
       const { targetSentence } = resolveVoiceSwitchTarget(targetSettings);
       if (!targetSentence) return;
@@ -1763,23 +1822,37 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     audioEngine.stopPreview();
     setPreviewingVoiceId(null);
     setPreviewLoading(false);
+    setPreviewError(null);
   }, []);
 
   const previewVoice = useCallback(
-    async (voiceId: string, rate?: number, pitch?: number) => {
+    async (
+      voiceId: string,
+      rate?: number,
+      pitch?: number,
+      customText?: string
+    ) => {
       audioEngine.unlockAudioSession();
       const token = ++previewTokenRef.current;
+      const voiceSpec = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
       const previewSettings: TTSSettings = {
         ...settingsRef.current,
         voiceId,
         rate: rate ?? settingsRef.current.rate,
-        pitch: pitch ?? settingsRef.current.pitch,
+        pitch:
+          pitch ??
+          (voiceSpec?.engine === "edge" ? settingsRef.current.pitch : 0),
       };
+      const cleanedCustom = customText
+        ? truncateAtWordBoundary(customText.replace(/\s+/g, " ").trim(), 160)
+        : "";
       const sampleText =
+        cleanedCustom ||
         "Gió đêm thổi nhẹ qua mái hiên, ánh trăng bạc trải dài trên con đường đá cổ kính.";
 
       setPreviewingVoiceId(voiceId);
       setPreviewLoading(true);
+      setPreviewError(null);
       const clearIfCurrent = () => {
         if (previewTokenRef.current !== token) return;
         setPreviewingVoiceId(null);
@@ -1802,7 +1875,14 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         );
         if (previewTokenRef.current !== token) return;
         setPreviewLoading(false);
-      } catch {
+      } catch (err) {
+        if (previewTokenRef.current === token) {
+          const msg =
+            err instanceof Error && err.message
+              ? err.message
+              : "Không thể phát đoạn nghe thử, vui lòng thử lại.";
+          setPreviewError(msg);
+        }
         clearIfCurrent();
       }
     },
@@ -1831,6 +1911,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       isExpanded,
       previewingVoiceId,
       previewLoading,
+      previewError,
       loadChapterForTTS,
       registerChapterChangeRequester,
       unregisterChapterChangeRequester,
@@ -1878,6 +1959,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       isExpanded,
       previewingVoiceId,
       previewLoading,
+      previewError,
       loadChapterForTTS,
       registerChapterChangeRequester,
       unregisterChapterChangeRequester,

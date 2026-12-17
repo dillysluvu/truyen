@@ -32,11 +32,15 @@ import {
   X,
 } from "lucide-react";
 import { BrandLogo } from "@/components/common/BrandLogo";
+import { OPEN_COMMAND_PALETTE_EVENT } from "@/components/common/CommandPalette";
 import AddNovelModal from "@/components/library/AddNovelModal";
 import CloudSyncModal from "@/components/library/CloudSyncModal";
 import ManageNovelModal from "@/components/library/ManageNovelModal";
 import { SEED_NOVELS } from "@/data/seedNovels";
+import { buildGeneratedCoverSvg, COVER_PALETTES } from "@/lib/db/coverGenerator";
+import { parseImportedFile } from "@/lib/db/importer";
 import {
+  addNovelWithChapters,
   appendChaptersToNovel,
   deleteNovels,
   ensureSeeded,
@@ -50,6 +54,8 @@ import {
 } from "@/lib/db/database";
 import {
   READER_THEMES,
+  resolveSupportedThemeId,
+  THEME_ORDER,
   type BackupPayload,
   type Novel,
   type ParsedChapterInput,
@@ -58,7 +64,9 @@ import {
   type ReadingProgress,
 } from "@/types/novel";
 
-const THEME_LIST = Object.values(READER_THEMES);
+const THEME_LIST = THEME_ORDER.map((id) => READER_THEMES[id]);
+const DARK_THEME_LIST = THEME_LIST.filter((t) => t.isDark);
+const LIGHT_THEME_LIST = THEME_LIST.filter((t) => !t.isDark);
 
 function calcProgressPercent(progress: ReadingProgress, novel: Novel): number {
   return Math.min(
@@ -104,6 +112,7 @@ export default function LibraryClient() {
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
   const [deletingBatch, setDeletingBatch] = useState(false);
   const [checkingNovelId, setCheckingNovelId] = useState<string | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -126,7 +135,7 @@ export default function LibraryClient() {
       if (typeof document !== "undefined") {
         document.documentElement.setAttribute(
           "data-reader-theme",
-          currentSettings.theme
+          resolveSupportedThemeId(currentSettings.theme)
         );
       }
     } finally {
@@ -219,7 +228,7 @@ export default function LibraryClient() {
         if (typeof document !== "undefined") {
           document.documentElement.setAttribute(
             "data-reader-theme",
-            currentSettings.theme
+            resolveSupportedThemeId(currentSettings.theme)
           );
         }
       } finally {
@@ -233,7 +242,7 @@ export default function LibraryClient() {
         setSettings(custom.detail);
         document.documentElement.setAttribute(
           "data-reader-theme",
-          custom.detail.theme
+          resolveSupportedThemeId(custom.detail.theme)
         );
       }
     };
@@ -417,14 +426,97 @@ export default function LibraryClient() {
   const featuredRecent = recentItems[0] ?? null;
   const secondaryRecents = recentItems.slice(1, 4);
 
+  const handleWindowDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer?.types?.includes("Files")) {
+      e.preventDefault();
+      if (!isDraggingFile) setIsDraggingFile(true);
+    }
+  };
+
+  const handleWindowDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDraggingFile(false);
+    }
+  };
+
+  const handleWindowDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+
+    let importedCount = 0;
+    for (const file of files) {
+      try {
+        const res = await parseImportedFile(file);
+        if ("version" in res && Array.isArray(res.novels)) {
+          const restored = await importBackup(res);
+          importedCount += restored.novelsImported;
+        } else if (!("version" in res) && res.chapters.length > 0) {
+          const title = res.suggestedTitle || file.name.replace(/\.[^.]+$/, "");
+          const author = res.suggestedAuthor || "Chưa rõ";
+          const slug =
+            title
+              .toLowerCase()
+              .normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "")
+              .replace(/đ/g, "d")
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-+|-+$/g, "") || `novel-${Date.now()}`;
+          const cover = buildGeneratedCoverSvg(title, author, COVER_PALETTES[0].id);
+          await addNovelWithChapters(
+            {
+              id: `${slug}-${Date.now().toString(36)}`,
+              title,
+              author,
+              genres: [res.sourceType === "epub" ? "EPUB" : "Văn bản"],
+              description: res.suggestedDescription || "",
+              coverUrl: cover.coverUrl,
+              coverAccent: cover.coverAccent,
+              status: "ongoing",
+            },
+            res.chapters
+          );
+          importedCount += 1;
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : `Lỗi nhập tệp ${file.name}`
+        );
+      }
+    }
+    if (importedCount > 0) {
+      await loadLibrary();
+      showToast(`Đã nhập thành công ${importedCount} truyện từ kéo thả.`);
+    }
+  };
+
   return (
     <div
+      onDragOver={handleWindowDragOver}
+      onDragLeave={handleWindowDragLeave}
+      onDrop={(e) => void handleWindowDrop(e)}
       className="min-h-[100dvh] w-full overflow-x-hidden"
       style={{
         backgroundColor: "var(--reader-bg, #16171A)",
         color: "var(--reader-text, #C4C8D0)",
       }}
     >
+      {isDraggingFile && (
+        <div
+          className="pointer-events-none fixed inset-4 z-50 flex flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed shadow-2xl"
+          style={{
+            backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
+            borderColor: "var(--reader-accent)",
+            opacity: 0.96,
+          }}
+        >
+          <Upload className="h-10 w-10" style={{ color: "var(--reader-accent)" }} />
+          <p className="font-reader-literata text-lg font-bold">
+            Thả tệp (.txt, .epub, .json) để nhập ngay vào Thư Các
+          </p>
+        </div>
+      )}
       {/* Hidden input for quick backup restore */}
       <input
         ref={restoreInputRef}
@@ -449,12 +541,42 @@ export default function LibraryClient() {
           </Link>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* Quick Command Palette Trigger (Ctrl+K) */}
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent(OPEN_COMMAND_PALETTE_EVENT))
+              }
+              title="Mở bảng lệnh & tìm nhanh (Ctrl+K)"
+              className="hidden items-center gap-2 rounded-full border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 lg:inline-flex"
+              style={{
+                backgroundColor: "var(--reader-surface, #1F2127)",
+                borderColor: "var(--reader-border, #2E313B)",
+                color: "var(--reader-muted, #848B98)",
+              }}
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Tìm nhanh</span>
+              <kbd
+                className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                style={{
+                  backgroundColor: "var(--reader-bg)",
+                  color: "var(--reader-text)",
+                }}
+              >
+                Ctrl+K
+              </kbd>
+            </button>
+
             {/* Primary Add Novel CTA */}
             <button
               type="button"
               onClick={() => openAddModal("new")}
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-transform hover:opacity-95 active:scale-95 sm:px-4"
-              style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold shadow-sm transition-transform hover:opacity-95 active:scale-95 sm:px-4"
+              style={{
+                backgroundColor: "var(--reader-accent, #D99B52)",
+                color: "var(--reader-on-accent, #FFFFFF)",
+              }}
             >
               <BookPlus className="h-4 w-4" />
               <span>Thêm truyện</span>
@@ -479,21 +601,26 @@ export default function LibraryClient() {
                   <span
                     className="h-3.5 w-3.5 shrink-0 rounded-full border"
                     style={{
-                      backgroundColor: READER_THEMES[settings.theme].bg,
-                      borderColor: READER_THEMES[settings.theme].accent,
+                      backgroundColor:
+                        READER_THEMES[resolveSupportedThemeId(settings.theme)].bg,
+                      borderColor:
+                        READER_THEMES[resolveSupportedThemeId(settings.theme)]
+                          .accent,
                     }}
                   />
                 ) : (
                   <Palette className="h-4 w-4" />
                 )}
                 <span className="hidden lg:inline">
-                  {settings ? READER_THEMES[settings.theme].label : "Giao diện"}
+                  {settings
+                    ? READER_THEMES[resolveSupportedThemeId(settings.theme)].label
+                    : "Giao diện"}
                 </span>
               </button>
 
               {showThemeMenu && (
                 <div
-                  className="absolute right-0 mt-2 w-72 rounded-2xl border p-2.5 shadow-2xl"
+                  className="overscroll-contain-sheet absolute right-0 mt-2 max-h-[70dvh] w-72 overflow-y-auto overscroll-contain rounded-2xl border p-2.5 shadow-2xl"
                   style={{
                     backgroundColor:
                       "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
@@ -502,7 +629,7 @@ export default function LibraryClient() {
                 >
                   <div className="mb-2 flex items-center justify-between px-2 py-0.5">
                     <span className="font-reader-literata text-xs font-semibold">
-                      5 bảng màu dịu mắt
+                      {THEME_LIST.length} bảng màu dịu mắt
                     </span>
                     <button
                       type="button"
@@ -513,67 +640,88 @@ export default function LibraryClient() {
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  <div className="space-y-1">
-                    {THEME_LIST.map((t) => {
-                      const active = settings?.theme === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => void handleThemeChange(t.id)}
-                          className="flex w-full items-center gap-3 rounded-xl border px-2.5 py-2 text-left transition-colors"
-                          style={{
-                            backgroundColor: active
-                              ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))"
-                              : "transparent",
-                            borderColor: active
-                              ? "var(--reader-accent, #D99B52)"
-                              : "transparent",
-                          }}
+                  <div className="space-y-2.5">
+                    {(
+                      [
+                        { label: "Nền tối", list: DARK_THEME_LIST },
+                        { label: "Nền sáng", list: LIGHT_THEME_LIST },
+                      ] as const
+                    ).map((group) => (
+                      <div key={group.label} className="space-y-1">
+                        <div
+                          className="px-2 text-[10px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--reader-muted, #848B98)" }}
                         >
-                          {/* Miniature editorial page swatch preview */}
-                          <span
-                            className="flex h-9 w-11 shrink-0 flex-col justify-between overflow-hidden rounded-lg border p-1.5 shadow-xs"
-                            style={{
-                              backgroundColor: t.bg,
-                              borderColor: t.border,
-                            }}
-                          >
-                            <span
-                              className="block h-[2px] w-5 rounded-full"
-                              style={{ backgroundColor: t.accent }}
-                            />
-                            <span className="space-y-1">
-                              <span
-                                className="block h-[2px] w-full rounded-full opacity-75"
-                                style={{ backgroundColor: t.text }}
-                              />
-                              <span
-                                className="block h-[2px] w-3/4 rounded-full opacity-45"
-                                style={{ backgroundColor: t.muted }}
-                              />
-                            </span>
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-semibold">
-                              {t.label}
-                            </div>
-                            <div
-                              className="truncate text-[11px]"
-                              style={{ color: "var(--reader-muted, #848B98)" }}
+                          {group.label}
+                        </div>
+                        {group.list.map((t) => {
+                          const active =
+                            settings &&
+                            resolveSupportedThemeId(settings.theme) === t.id;
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => void handleThemeChange(t.id)}
+                              className="flex w-full items-center gap-3 rounded-xl border px-2.5 py-2 text-left transition-colors"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))"
+                                  : "transparent",
+                                borderColor: active
+                                  ? "var(--reader-accent, #D99B52)"
+                                  : "transparent",
+                              }}
                             >
-                              {t.isDark ? "Nền tối dịu" : "Nền sáng dịu"}
-                            </div>
-                          </div>
-                          {active && (
-                            <Check
-                              className="h-4 w-4 shrink-0"
-                              style={{ color: "var(--reader-accent, #D99B52)" }}
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
+                              {/* Miniature editorial page swatch preview */}
+                              <span
+                                className="flex h-9 w-11 shrink-0 flex-col justify-between overflow-hidden rounded-lg border p-1.5 shadow-xs"
+                                style={{
+                                  backgroundColor: t.bg,
+                                  borderColor: t.border,
+                                }}
+                              >
+                                <span
+                                  className="block h-[2px] w-5 rounded-full"
+                                  style={{ backgroundColor: t.accent }}
+                                />
+                                <span className="space-y-1">
+                                  <span
+                                    className="block h-[2px] w-full rounded-full opacity-75"
+                                    style={{ backgroundColor: t.text }}
+                                  />
+                                  <span
+                                    className="block h-[2px] w-3/4 rounded-full opacity-45"
+                                    style={{ backgroundColor: t.muted }}
+                                  />
+                                </span>
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-xs font-semibold">
+                                  {t.label}
+                                </div>
+                                <div
+                                  className="truncate text-[11px]"
+                                  style={{
+                                    color: "var(--reader-muted, #848B98)",
+                                  }}
+                                >
+                                  {t.isDark ? "Nền tối dịu" : "Nền sáng dịu"}
+                                </div>
+                              </div>
+                              {active && (
+                                <Check
+                                  className="h-4 w-4 shrink-0"
+                                  style={{
+                                    color: "var(--reader-accent, #D99B52)",
+                                  }}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -776,9 +924,10 @@ export default function LibraryClient() {
 
                         <div className="pt-1.5">
                           <span
-                            className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white shadow-xs transition-transform group-hover:translate-x-0.5 sm:text-sm"
+                            className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold shadow-xs transition-transform group-hover:translate-x-0.5 sm:text-sm"
                             style={{
                               backgroundColor: "var(--reader-accent, #D99B52)",
+                              color: "var(--reader-on-accent, #FFFFFF)",
                             }}
                           >
                             <Play className="h-3.5 w-3.5 fill-current" />
@@ -971,7 +1120,9 @@ export default function LibraryClient() {
                       borderColor: active
                         ? "var(--reader-accent, #D99B52)"
                         : "var(--reader-border, #2E313B)",
-                      color: active ? "#FFFFFF" : "var(--reader-text, #C4C8D0)",
+                      color: active
+                        ? "var(--reader-on-accent, #FFFFFF)"
+                        : "var(--reader-text, #C4C8D0)",
                     }}
                   >
                     {genre}
@@ -1030,8 +1181,11 @@ export default function LibraryClient() {
               <button
                 type="button"
                 onClick={() => openAddModal("new")}
-                className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white"
-                style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold"
+                style={{
+                  backgroundColor: "var(--reader-accent, #D99B52)",
+                  color: "var(--reader-on-accent, #FFFFFF)",
+                }}
               >
                 <BookPlus className="h-4 w-4" />
                 <span>Thêm truyện mới (EPUB / TXT / Dán chữ)</span>
@@ -1084,9 +1238,10 @@ export default function LibraryClient() {
                         </span>
                         {prog && (
                           <span
-                            className="rounded px-1.5 py-0.5 font-semibold text-white"
+                            className="rounded px-1.5 py-0.5 font-semibold"
                             style={{
                               backgroundColor: "var(--reader-accent, #D99B52)",
+                              color: "var(--reader-on-accent, #FFFFFF)",
                             }}
                           >
                             Ch.{prog.chapterIndex}

@@ -4,7 +4,9 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import {
   buildEdgeSsml,
   normalizeVietnameseForTTS,
+  prepareTextForTikTok,
   splitChunksByUtf8Bytes,
+  truncateAtWordBoundary,
 } from "@/lib/tts/textNormalizer";
 import {
   DEFAULT_VOICE_ID,
@@ -491,7 +493,8 @@ async function synthesizeTikTokTTS(
   text: string,
   voice: string
 ): Promise<Buffer> {
-  const chunks = splitChunksByUtf8Bytes(text, TIKTOK_MAX_UTF8_BYTES);
+  const tiktokText = prepareTextForTikTok(text);
+  const chunks = splitChunksByUtf8Bytes(tiktokText, TIKTOK_MAX_UTF8_BYTES);
   if (chunks.length === 0) {
     throw new Error("TikTok TTS empty text");
   }
@@ -687,12 +690,16 @@ function buildStepsForVoice(voiceSpec: TTSVoiceOption): NeuralStep[] {
         { kind: "tiktok", voice: "BV560_streaming", fallbackTag: "tiktok-alt" },
       ];
     }
+    const altFemaleEdge =
+      primaryEdge === "en-US-AvaMultilingualNeural"
+        ? "en-US-EmmaMultilingualNeural"
+        : "en-US-AvaMultilingualNeural";
     return [
       { kind: "edge", voice: primaryEdge },
       { kind: "tiktok", voice: "vi_female_huong", fallbackTag: "tiktok-tts" },
       {
         kind: "edge",
-        voice: "en-US-AvaMultilingualNeural",
+        voice: altFemaleEdge,
         fallbackTag: "edge-alt",
       },
     ];
@@ -719,14 +726,19 @@ function buildStepsForVoice(voiceSpec: TTSVoiceOption): NeuralStep[] {
     ];
   }
 
+  const secondaryFemale =
+    primaryTikTok === "vi_female_huong"
+      ? "BV074_streaming"
+      : "vi_female_huong";
+
   return [
     { kind: "tiktok", voice: primaryTikTok },
+    { kind: "tiktok", voice: secondaryFemale, fallbackTag: "tiktok-alt" },
     {
       kind: "edge",
       voice: "en-US-EmmaMultilingualNeural",
       fallbackTag: "edge-tts",
     },
-    { kind: "tiktok", voice: "BV074_streaming", fallbackTag: "tiktok-alt" },
   ];
 }
 
@@ -1079,10 +1091,7 @@ async function handleTTSRequest(
   }
 
   const normalized = normalizeVietnameseForTTS(rawText) || rawText;
-  const text =
-    normalized.length > MAX_TEXT_LENGTH
-      ? normalized.slice(0, MAX_TEXT_LENGTH)
-      : normalized;
+  const text = truncateAtWordBoundary(normalized, MAX_TEXT_LENGTH);
   const voiceSpec = normalizeVoice(params.voice);
   const styleId = normalizeNarrationStyle(params.style);
   const rate = clampRate(params.rate);

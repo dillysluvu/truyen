@@ -1,7 +1,9 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  Check,
+  ChevronUp,
   Loader2,
   Moon,
   Pause,
@@ -9,11 +11,18 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Square,
+  Star,
   Volume2,
   X,
 } from "lucide-react";
 import { VIETNAMESE_NEURAL_VOICES } from "@/types/novel";
 import { useTTS } from "@/lib/tts/TTSContext";
+import {
+  loadFavoriteVoices,
+  loadRecentVoices,
+  recordRecentVoice,
+} from "@/lib/tts/voicePreferences";
 
 /** Chiều cao hàng đơn hợp nhất (px) */
 export const PLAYER_ROW_HEIGHT_PX = 68;
@@ -32,7 +41,7 @@ function formatTimerShort(seconds: number): string {
 
 /**
  * Giao diện điều khiển phát âm nằm GỌN TRONG 1 HÀNG DUY NHẤT của thanh điều khiển dưới cùng.
- * Không tách thành 2 thanh chồng nhau; chạm vào tên giọng hoặc nút Cài đặt mở sheet Cài đặt hợp nhất.
+ * Chạm vào viên thuốc tên giọng mở Quick Voice Switcher Popover 1 chạm; nút Cài đặt mở sheet đầy đủ.
  */
 export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
   onOpenAudioSettings,
@@ -54,7 +63,42 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
     togglePlay,
     stop,
     jumpToParagraph,
+    updateSettings,
+    prewarmVoiceForCurrentChunk,
+    previewVoice,
+    stopPreview,
+    previewingVoiceId,
+    previewLoading,
   } = useTTS();
+
+  const [voiceMenuOpen, setVoiceMenuOpen] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  const popoverWrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!voiceMenuOpen) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (
+        popoverWrapperRef.current &&
+        !popoverWrapperRef.current.contains(e.target as Node)
+      ) {
+        setVoiceMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setVoiceMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [voiceMenuOpen]);
 
   if (!isActive || !activeNovel || !activeChapter) return null;
 
@@ -64,13 +108,223 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
   const shortVoiceName = voiceSpec ? voiceSpec.name : "Giọng đọc";
   const totalParagraphs = Math.max(1, activeChapter.paragraphs.length);
 
+  const favoriteSet = new Set(favoriteIds);
+  const recentSet = new Set(recentIds);
+  const orderedVoices = [...VIETNAMESE_NEURAL_VOICES].sort((a, b) => {
+    const aSel = a.id === settings.voiceId ? 2 : 0;
+    const bSel = b.id === settings.voiceId ? 2 : 0;
+    if (aSel !== bSel) return bSel - aSel;
+    const aFav = favoriteSet.has(a.id) ? 1 : 0;
+    const bFav = favoriteSet.has(b.id) ? 1 : 0;
+    if (aFav !== bFav) return bFav - aFav;
+    const aRec = recentSet.has(a.id) ? 1 : 0;
+    const bRec = recentSet.has(b.id) ? 1 : 0;
+    if (aRec !== bRec) return bRec - aRec;
+    return 0;
+  });
+
+  const handleQuickSelectVoice = (voiceId: string) => {
+    const target = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+    if (!target) return;
+    stopPreview();
+    setRecentIds(recordRecentVoice(target.id));
+    setVoiceMenuOpen(false);
+    if (settings.voiceId === target.id) return;
+    void updateSettings({
+      voiceId: target.id,
+      provider: "edge-tts",
+      pitch: target.engine === "edge" ? settings.pitch : 0,
+    });
+  };
+
+  const handleQuickPreview = (e: React.MouseEvent, voiceId: string) => {
+    e.stopPropagation();
+    if (previewingVoiceId === voiceId) {
+      stopPreview();
+      return;
+    }
+    const target = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+    const pitch = target?.engine === "edge" ? settings.pitch : 0;
+    void previewVoice(voiceId, settings.rate, pitch);
+  };
+
   return (
     <div
+      ref={popoverWrapperRef}
       role="region"
       aria-label="Điều khiển nghe truyện"
-      className="mx-auto flex max-w-4xl items-center gap-1.5 px-3 sm:gap-2.5 sm:px-5"
+      className="relative mx-auto flex max-w-4xl items-center gap-1.5 px-3 sm:gap-2.5 sm:px-5"
       style={{ height: `${PLAYER_ROW_HEIGHT_PX}px` }}
     >
+      {/* Quick Voice Switcher Popover */}
+      {voiceMenuOpen && (
+        <div
+          role="dialog"
+          aria-label="Chọn nhanh giọng đọc"
+          className="overscroll-contain-sheet absolute bottom-[calc(100%+8px)] left-3 right-3 z-50 overflow-hidden rounded-2xl border shadow-2xl sm:left-5 sm:right-auto sm:w-96"
+          style={{
+            backgroundColor:
+              "var(--reader-surface-elevated, var(--reader-surface))",
+            borderColor: "var(--reader-border)",
+            color: "var(--reader-text)",
+          }}
+        >
+          <div
+            className="flex items-center justify-between border-b px-3.5 py-2.5"
+            style={{ borderColor: "var(--reader-border)" }}
+          >
+            <span className="text-xs font-bold tracking-tight">
+              Chọn nhanh giọng đọc
+            </span>
+            <button
+              type="button"
+              onClick={() => setVoiceMenuOpen(false)}
+              aria-label="Đóng danh sách giọng"
+              className="rounded-lg p-1 transition-opacity hover:opacity-80"
+              style={{ color: "var(--reader-muted)" }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="max-h-72 space-y-1 overflow-y-auto overscroll-contain p-2">
+            {orderedVoices.map((voice) => {
+              const selected = voice.id === settings.voiceId;
+              const isFav = favoriteSet.has(voice.id);
+              const isRec = !selected && !isFav && recentSet.has(voice.id);
+              const previewing = previewingVoiceId === voice.id;
+              return (
+                <div
+                  key={voice.id}
+                  onPointerEnter={() => {
+                    if (!selected && voice.engine !== "gemini") {
+                      prewarmVoiceForCurrentChunk(voice.id);
+                    }
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl border p-1.5 transition"
+                  style={{
+                    backgroundColor: selected
+                      ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))"
+                      : "var(--reader-bg)",
+                    borderColor: selected
+                      ? "var(--reader-accent)"
+                      : "var(--reader-border)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleQuickSelectVoice(voice.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2 px-1 py-0.5 text-left"
+                  >
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                      style={{
+                        borderColor: selected
+                          ? "var(--reader-accent)"
+                          : "var(--reader-border)",
+                        backgroundColor: selected
+                          ? "var(--reader-accent)"
+                          : "transparent",
+                        color: "var(--reader-on-accent, var(--reader-bg))",
+                      }}
+                    >
+                      {selected && <Check className="h-2.5 w-2.5" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1">
+                        <span
+                          className="truncate text-xs font-semibold"
+                          style={{
+                            color: selected
+                              ? "var(--reader-accent)"
+                              : "var(--reader-text)",
+                          }}
+                        >
+                          {voice.name}
+                        </span>
+                        {isFav && (
+                          <Star
+                            className="h-3 w-3 shrink-0 fill-current"
+                            style={{ color: "var(--reader-accent)" }}
+                          />
+                        )}
+                        {isRec && (
+                          <span
+                            className="shrink-0 rounded px-1 py-0.2 text-[9px] font-medium"
+                            style={{
+                              backgroundColor: "var(--reader-surface)",
+                              color: "var(--reader-muted)",
+                            }}
+                          >
+                            Gần đây
+                          </span>
+                        )}
+                      </div>
+                      <p
+                        className="truncate text-[10px]"
+                        style={{ color: "var(--reader-muted)" }}
+                      >
+                        {voice.nativeVietnamese ? "Thuần Việt" : "Đa ngôn ngữ"} ·{" "}
+                        {voice.recommendedGenres?.slice(0, 2).join(", ") ||
+                          voice.badge ||
+                          "Kể chuyện"}
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => handleQuickPreview(e, voice.id)}
+                    aria-label={
+                      previewing
+                        ? `Dừng nghe thử ${voice.name}`
+                        : `Nghe thử ${voice.name}`
+                    }
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition active:scale-95"
+                    style={{
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface))",
+                      borderColor: previewing
+                        ? "var(--reader-accent)"
+                        : "var(--reader-border)",
+                      color: "var(--reader-accent)",
+                    }}
+                  >
+                    {previewing ? (
+                      previewLoading ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Square className="h-3 w-3 fill-current" />
+                      )
+                    ) : (
+                      <Volume2 className="h-3 w-3" />
+                    )}
+                    <span>{previewing ? "Dừng" : "Thử"}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setVoiceMenuOpen(false);
+              onOpenAudioSettings();
+            }}
+            className="flex w-full items-center justify-center gap-1.5 border-t px-3 py-2.5 text-xs font-semibold transition hover:opacity-85"
+            style={{
+              borderColor: "var(--reader-border)",
+              color: "var(--reader-accent)",
+              backgroundColor: "var(--reader-surface)",
+            }}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Tốc độ, hẹn giờ &amp; cài đặt đầy đủ</span>
+          </button>
+        </div>
+      )}
+
       {/* 1. Warm Antique-Brass Circular Play / Pause */}
       <button
         type="button"
@@ -79,7 +333,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 sm:h-11 sm:w-11"
         style={{
           backgroundColor: "var(--reader-accent)",
-          color: "var(--reader-bg)",
+          color: "var(--reader-on-accent, var(--reader-bg))",
           boxShadow:
             "0 6px 16px -6px color-mix(in srgb, var(--reader-accent) 60%, transparent)",
         }}
@@ -93,16 +347,27 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
         )}
       </button>
 
-      {/* 2. Layered Editorial Voice & Progress Capsule -> Opens Unified Settings (Audio tab) */}
+      {/* 2. Layered Editorial Voice & Progress Capsule -> Opens Quick Voice Switcher */}
       <button
         type="button"
-        onClick={onOpenAudioSettings}
-        aria-label="Chọn giọng đọc, tốc độ và hẹn giờ"
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl border px-3 py-1.5 text-left transition-opacity hover:opacity-90 active:opacity-75"
+        onClick={() => {
+          setVoiceMenuOpen((open) => {
+            if (!open) {
+              setFavoriteIds(loadFavoriteVoices());
+              setRecentIds(loadRecentVoices());
+            }
+            return !open;
+          });
+        }}
+        aria-expanded={voiceMenuOpen}
+        aria-label="Chọn nhanh giọng đọc"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border px-3 py-1.5 text-left transition-opacity hover:opacity-90 active:opacity-75"
         style={{
           backgroundColor:
             "var(--reader-surface-elevated, var(--reader-bg))",
-          borderColor: "var(--reader-border)",
+          borderColor: voiceMenuOpen
+            ? "var(--reader-accent)"
+            : "var(--reader-border)",
         }}
       >
         {isSwitchingVoice ? (
@@ -163,15 +428,26 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
             className="mt-0.5 truncate text-[11px] leading-tight tabular-nums sm:text-xs"
             style={{ color: "var(--reader-muted)" }}
           >
-            Đoạn {currentParagraphIndex + 1}/{totalParagraphs} · {activeChapter.title}
+            Đoạn {currentParagraphIndex + 1}/{totalParagraphs} ·{" "}
+            {activeChapter.title}
           </p>
         </div>
+
+        <ChevronUp
+          className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+            voiceMenuOpen ? "rotate-180" : ""
+          }`}
+          style={{ color: "var(--reader-muted)" }}
+          aria-hidden="true"
+        />
       </button>
 
       {/* 3. Prev / Next Paragraph */}
       <button
         type="button"
-        onClick={() => void jumpToParagraph(Math.max(0, currentParagraphIndex - 1))}
+        onClick={() =>
+          void jumpToParagraph(Math.max(0, currentParagraphIndex - 1))
+        }
         aria-label="Lùi 1 đoạn"
         title="Lùi 1 đoạn"
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-opacity hover:opacity-80 active:opacity-60 sm:h-10 sm:w-10"

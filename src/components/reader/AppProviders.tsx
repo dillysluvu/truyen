@@ -2,9 +2,16 @@
 
 import React, { useEffect, useState } from "react";
 import { TTSProvider } from "@/lib/tts/TTSContext";
+import { CommandPalette } from "@/components/common/CommandPalette";
+import { DesktopBridge } from "@/components/common/DesktopBridge";
 import { GlobalMiniPlayer } from "@/components/audio/GlobalMiniPlayer";
 import { getSettings } from "@/lib/db/database";
-import { DEFAULT_READER_SETTINGS, type ReaderSettings } from "@/types/novel";
+import {
+  DEFAULT_READER_SETTINGS,
+  READER_THEMES,
+  resolveSupportedThemeId,
+  type ReaderSettings,
+} from "@/types/novel";
 
 export const SETTINGS_UPDATED_EVENT = "truyenam:settings-updated";
 
@@ -44,7 +51,18 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
     const applySettings = (settings: ReaderSettings) => {
       if (!active) return;
-      document.documentElement.setAttribute("data-reader-theme", settings.theme);
+      const resolvedTheme = resolveSupportedThemeId(settings.theme);
+      document.documentElement.setAttribute("data-reader-theme", resolvedTheme);
+      const themeSpec = READER_THEMES[resolvedTheme];
+      let themeMeta = document.querySelector<HTMLMetaElement>(
+        'meta[name="theme-color"]'
+      );
+      if (!themeMeta) {
+        themeMeta = document.createElement("meta");
+        themeMeta.name = "theme-color";
+        document.head.appendChild(themeMeta);
+      }
+      themeMeta.content = themeSpec.bg;
       setBlueLightFilter(settings.blueLightFilter ?? 0);
     };
 
@@ -82,6 +100,8 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     <TTSProvider>
       {children}
       <GlobalMiniPlayer />
+      <CommandPalette />
+      <DesktopBridge />
       <BlueLightOverlay percent={blueLightFilter} />
     </TTSProvider>
   );
