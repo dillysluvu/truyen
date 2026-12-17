@@ -49,8 +49,8 @@ public enum GeminiAPIError: LocalizedError, Sendable, Equatable {
 
 public final class GeminiAPIClient: AIServiceProviding {
     public static let defaultModels: [String] = [
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
     ]
     public static let defaultKeychainKey = "geminiApiKey"
 
@@ -63,7 +63,7 @@ public final class GeminiAPIClient: AIServiceProviding {
     public init(
         urlSession: URLSession = .shared,
         models: [String] = GeminiAPIClient.defaultModels,
-        requestTimeout: TimeInterval = 60
+        requestTimeout: TimeInterval = 30
     ) {
         self.urlSession = urlSession
         self.models = models.isEmpty ? GeminiAPIClient.defaultModels : models
@@ -325,6 +325,17 @@ public final class GeminiAPIClient: AIServiceProviding {
         }
     }
 
+    private static func generationConfig(for model: String) -> GenerateContentConfig? {
+        switch model {
+        case "gemini-4-hydrogen":
+            return GenerateContentConfig(thinkingConfig: ThinkingConfig(thinkingLevel: "medium"))
+        case "gemini-3.8-flash":
+            return GenerateContentConfig(thinkingConfig: ThinkingConfig(thinkingLevel: "low"))
+        default:
+            return nil
+        }
+    }
+
     // MARK: - Private Networking
 
     private func generateContent(
@@ -347,7 +358,8 @@ public final class GeminiAPIClient: AIServiceProviding {
                 GenerateContentMessage(
                     parts: [GenerateContentPart(text: prompt)]
                 ),
-            ]
+            ],
+            generationConfig: Self.generationConfig(for: model)
         )
         request.httpBody = try JSONEncoder().encode(requestBody)
 
@@ -411,6 +423,15 @@ public final class GeminiAPIClient: AIServiceProviding {
 
 private struct GenerateContentRequest: Encodable {
     let contents: [GenerateContentMessage]
+    let generationConfig: GenerateContentConfig?
+}
+
+private struct GenerateContentConfig: Encodable {
+    let thinkingConfig: ThinkingConfig
+}
+
+private struct ThinkingConfig: Encodable {
+    let thinkingLevel: String
 }
 
 private struct GenerateContentMessage: Encodable {

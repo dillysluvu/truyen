@@ -1,10 +1,41 @@
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import type { AIRequestPayload, AIResponsePayload } from "@/types/novel";
 
-const MODEL_CANDIDATES: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
-  { model: "gemini-3.5-flash-lite", thinkingLevel: ThinkingLevel.MINIMAL },
-  { model: "gemini-3.8-flash", thinkingLevel: ThinkingLevel.LOW },
+const MODEL_CANDIDATES: Array<{
+  model: string;
+  thinkingLevel: ThinkingLevel;
+  timeoutMs: number;
+  maxAttempts: number;
+}> = [
+  {
+    model: "gemini-4-hydrogen",
+    thinkingLevel: ThinkingLevel.MEDIUM,
+    timeoutMs: 18_000,
+    maxAttempts: 2,
+  },
+  {
+    model: "gemini-3.8-flash",
+    thinkingLevel: ThinkingLevel.LOW,
+    timeoutMs: 38_000,
+    maxAttempts: 2,
+  },
 ];
+
+// Keep the whole fallback chain inside the 60s route limit.
+const REQUEST_BUDGET_MS = 56_000;
+const RETRY_DELAY_MS = 400;
+
+function getErrorStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const candidate = err as { status?: unknown; statusCode?: unknown };
+  if (typeof candidate.status === "number") return candidate.status;
+  if (typeof candidate.statusCode === "number") return candidate.statusCode;
+  return undefined;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function buildPrompt(payload: AIRequestPayload): string {
   const novelContext = payload.novelTitle
@@ -85,31 +116,83 @@ export async function runGeminiAction(
   apiKey: string,
   payload: AIRequestPayload
 ): Promise<AIResponsePayload> {
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      // Fallback/retry is handled below within a single deadline budget.
+      retryOptions: { attempts: 1 },
+    },
+  });
   const prompt = buildPrompt(payload);
+  const deadline = Date.now() + REQUEST_BUDGET_MS;
 
   let rawText = "";
   let lastError: unknown = null;
+  let hardStop = false;
 
   for (const candidate of MODEL_CANDIDATES) {
-    try {
-      const response = await ai.models.generateContent({
-        model: candidate.model,
-        contents: prompt,
-        config: {
-          thinkingConfig: {
-            thinkingLevel: candidate.thinkingLevel,
+    if (hardStop) break;
+
+    for (let attempt = 1; attempt <= candidate.maxAttempts; attempt++) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs < 1_500) break;
+
+      const timeoutMs = Math.min(candidate.timeoutMs, remainingMs);
+      const startedAt = Date.now();
+
+      try {
+        const response = await ai.models.generateContent({
+          model: candidate.model,
+          contents: prompt,
+          config: {
+            thinkingConfig: {
+              thinkingLevel: candidate.thinkingLevel,
+            },
+            httpOptions: {
+              timeout: timeoutMs,
+            },
           },
-        },
-      });
-      rawText = response.text?.trim() ?? "";
-      if (rawText) {
-        lastError = null;
+        });
+        rawText = response.text?.trim() ?? "";
+        if (rawText) {
+          lastError = null;
+          break;
+        }
+        lastError = new Error(
+          `Mô hình ${candidate.model} không trả về nội dung.`
+        );
+      } catch (err) {
+        lastError = err;
+        const status = getErrorStatus(err);
+        if (status === 400 || status === 401 || status === 403) {
+          hardStop = true;
+          break;
+        }
+
+        const elapsedMs = Date.now() - startedAt;
+        const isFastFailure = elapsedMs < 5_000;
+        const isRetryableStatus =
+          status === 408 ||
+          status === 429 ||
+          status === 500 ||
+          status === 502 ||
+          status === 503 ||
+          status === 504 ||
+          status === 529;
+
+        if (
+          attempt < candidate.maxAttempts &&
+          (isFastFailure || isRetryableStatus) &&
+          deadline - Date.now() > 3_000
+        ) {
+          await sleep(RETRY_DELAY_MS);
+          continue;
+        }
         break;
       }
-    } catch (err) {
-      lastError = err;
     }
+
+    if (rawText) break;
   }
 
   if (!rawText) {

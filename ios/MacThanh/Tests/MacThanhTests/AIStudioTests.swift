@@ -148,8 +148,8 @@ final class AIStudioTests: XCTestCase {
             let path = request.url?.path ?? ""
             seenAPIKeys.append(request.value(forHTTPHeaderField: "x-goog-api-key") ?? "")
 
-            if path.contains("/gemini-2.5-flash:generateContent") {
-                seenModels.append("gemini-2.5-flash")
+            if path.contains("/gemini-4-hydrogen:generateContent") {
+                seenModels.append("gemini-4-hydrogen")
                 let response = HTTPURLResponse(
                     url: request.url!,
                     statusCode: 503,
@@ -160,8 +160,8 @@ final class AIStudioTests: XCTestCase {
                 return (response, errorData)
             }
 
-            if path.contains("/gemini-2.5-flash-lite:generateContent") {
-                seenModels.append("gemini-2.5-flash-lite")
+            if path.contains("/gemini-3.8-flash:generateContent") {
+                seenModels.append("gemini-3.8-flash")
                 let response = HTTPURLResponse(
                     url: request.url!,
                     statusCode: 200,
@@ -178,7 +178,7 @@ final class AIStudioTests: XCTestCase {
 
         let client = GeminiAPIClient(
             urlSession: session,
-            models: ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+            models: ["gemini-4-hydrogen", "gemini-3.8-flash"]
         )
         let payload = AIRequestPayload(
             action: .summarizeChapter,
@@ -191,7 +191,7 @@ final class AIStudioTests: XCTestCase {
 
         XCTAssertTrue(result.ok)
         XCTAssertEqual(result.result, "- Ý chính 1\n- Ý chính 2")
-        XCTAssertEqual(seenModels, ["gemini-2.5-flash", "gemini-2.5-flash-lite"])
+        XCTAssertEqual(seenModels, ["gemini-4-hydrogen", "gemini-3.8-flash"])
         XCTAssertEqual(seenAPIKeys, ["test-secret-key", "test-secret-key"])
     }
 
@@ -209,7 +209,7 @@ final class AIStudioTests: XCTestCase {
                 headerFields: nil
             )!
 
-            if path.contains("/gemini-2.5-flash:generateContent") {
+            if path.contains("/gemini-4-hydrogen:generateContent") {
                 let emptyData = #"{"candidates":[{"content":{"parts":[{"text":"   "}]}}]}"#.data(using: .utf8)!
                 return (response, emptyData)
             }
@@ -298,7 +298,7 @@ final class AIStudioTests: XCTestCase {
             throw URLError(.notConnectedToInternet)
         }
 
-        let client = GeminiAPIClient(urlSession: session, models: ["gemini-2.5-flash"])
+        let client = GeminiAPIClient(urlSession: session, models: ["gemini-3.8-flash"])
         let response = try await client.runAction(
             AIRequestPayload(action: .summarizeChapter, content: "Nội dung chương."),
             apiKey: "valid-key"
