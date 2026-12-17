@@ -80,6 +80,8 @@ export interface TTSContextValue {
   offlineDownload: OfflineDownloadState;
   offlineDownloadProgress: { current: number; total: number } | null;
   isExpanded: boolean;
+  previewingVoiceId: string | null;
+  previewLoading: boolean;
 
   // Actions
   loadChapterForTTS: (
@@ -123,6 +125,7 @@ export interface TTSContextValue {
   cancelSleepTimer: () => void;
   setExpanded: (expanded: boolean) => void;
   previewVoice: (voiceId: string, rate?: number, pitch?: number) => Promise<void>;
+  stopPreview: () => void;
 }
 
 type VoiceEngineProfile = "edge" | "tiktok" | "gemini";
@@ -251,6 +254,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     total: number;
   } | null>(null);
   const [isExpanded, setExpanded] = useState(false);
+  const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   // Refs for synchronous access inside audio callbacks without stale closures
   const chapterChangeRef = useRef<ChapterChangeRequester | null>(null);
@@ -272,6 +277,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     getVoiceEngine(DEFAULT_TTS_SETTINGS.voiceId)
   );
   const switchTokenRef = useRef(0);
+  const previewTokenRef = useRef(0);
   const switchAbortRef = useRef<AbortController | null>(null);
   const playSentenceAtIndexRef = useRef<(idx: number) => Promise<void>>(
     async () => {}
@@ -458,6 +464,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
 
   const stop = useCallback(() => {
     cancelPendingVoiceSwitch();
+    previewTokenRef.current += 1;
+    setPreviewingVoiceId(null);
+    setPreviewLoading(false);
     ambientAudio.stop();
     audioEngine.stop();
     wantsPlaybackRef.current = false;
@@ -475,6 +484,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   }, [cancelPendingVoiceSwitch]);
 
   const pause = useCallback(() => {
+    previewTokenRef.current += 1;
+    audioEngine.stopPreview();
+    setPreviewingVoiceId(null);
+    setPreviewLoading(false);
     const wasPlaying = isPlayingRef.current;
     const novel = activeNovelRef.current;
     const chapter = activeChapterRef.current;
@@ -1745,9 +1758,17 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     [resolveVoiceSwitchTarget]
   );
 
+  const stopPreview = useCallback(() => {
+    previewTokenRef.current += 1;
+    audioEngine.stopPreview();
+    setPreviewingVoiceId(null);
+    setPreviewLoading(false);
+  }, []);
+
   const previewVoice = useCallback(
     async (voiceId: string, rate?: number, pitch?: number) => {
       audioEngine.unlockAudioSession();
+      const token = ++previewTokenRef.current;
       const previewSettings: TTSSettings = {
         ...settingsRef.current,
         voiceId,
@@ -1757,14 +1778,33 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       const sampleText =
         "Gió đêm thổi nhẹ qua mái hiên, ánh trăng bạc trải dài trên con đường đá cổ kính.";
 
-      await audioEngine.playPreview(sampleText, previewSettings, () => {
-        cancelPendingVoiceSwitch();
-        wantsPlaybackRef.current = false;
-        isPlayingRef.current = false;
-        isLoadingRef.current = false;
-        setIsPlaying(false);
-        setIsLoading(false);
-      });
+      setPreviewingVoiceId(voiceId);
+      setPreviewLoading(true);
+      const clearIfCurrent = () => {
+        if (previewTokenRef.current !== token) return;
+        setPreviewingVoiceId(null);
+        setPreviewLoading(false);
+      };
+
+      try {
+        await audioEngine.playPreview(
+          sampleText,
+          previewSettings,
+          () => {
+            cancelPendingVoiceSwitch();
+            wantsPlaybackRef.current = false;
+            isPlayingRef.current = false;
+            isLoadingRef.current = false;
+            setIsPlaying(false);
+            setIsLoading(false);
+          },
+          clearIfCurrent
+        );
+        if (previewTokenRef.current !== token) return;
+        setPreviewLoading(false);
+      } catch {
+        clearIfCurrent();
+      }
     },
     [cancelPendingVoiceSwitch]
   );
@@ -1789,6 +1829,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       offlineDownload,
       offlineDownloadProgress,
       isExpanded,
+      previewingVoiceId,
+      previewLoading,
       loadChapterForTTS,
       registerChapterChangeRequester,
       unregisterChapterChangeRequester,
@@ -1813,6 +1855,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       cancelSleepTimer,
       setExpanded,
       previewVoice,
+      stopPreview,
     }),
     [
       isPlaying,
@@ -1833,6 +1876,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       offlineDownload,
       offlineDownloadProgress,
       isExpanded,
+      previewingVoiceId,
+      previewLoading,
       loadChapterForTTS,
       registerChapterChangeRequester,
       unregisterChapterChangeRequester,
@@ -1856,6 +1901,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       setSleepTimerEndOfChapter,
       cancelSleepTimer,
       previewVoice,
+      stopPreview,
     ]
   );
 

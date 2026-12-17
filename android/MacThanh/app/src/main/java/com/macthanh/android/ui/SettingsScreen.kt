@@ -38,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +68,10 @@ fun SettingsScreen(
     val settings by repository.settings.collectAsStateWithLifecycle()
     val tts by ttsManager.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+
+    DisposableEffect(Unit) {
+        onDispose { ttsManager.stopPreview() }
+    }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -206,20 +211,50 @@ fun SettingsScreen(
 
             SettingsSection("Đọc thành tiếng (TTS)") {
                 val status = when {
-                    !tts.ttsReady -> "Đang khởi tạo giọng đọc…"
-                    !tts.vietnameseAvailable -> "Thiết bị chưa có giọng tiếng Việt."
-                    else -> "Giọng tiếng Việt đã sẵn sàng."
+                    tts.isActive && tts.activeEngineLabel != null ->
+                        "Đang đọc: ${tts.selectedVoiceName} · ${tts.activeEngineLabel}" +
+                            if (tts.usingFallback) " (dự phòng)" else ""
+                    !tts.ttsReady -> "Giọng AI trực tuyến sẵn sàng · TTS hệ thống dự phòng đang khởi tạo…"
+                    !tts.vietnameseAvailable ->
+                        "Giọng AI trực tuyến sẵn sàng · TTS hệ thống dự phòng chưa có giọng tiếng Việt."
+                    else -> "Giọng AI trực tuyến sẵn sàng · TTS hệ thống dự phòng sẵn sàng."
                 }
                 Text(
                     text = status,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (tts.vietnameseAvailable && tts.ttsReady) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.primary
+                )
+                tts.error?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                NeuralVoicePicker(
+                    selectedVoiceId = settings.ttsVoiceId,
+                    currentRate = settings.ttsRate,
+                    previewingVoiceId = tts.previewingVoiceId,
+                    previewLoading = tts.previewLoading,
+                    previewError = tts.previewError,
+                    onSelect = { voice ->
+                        repository.updateSettings {
+                            it.copy(
+                                ttsVoiceId = voice.id,
+                                ttsRate = voice.recommendedRate,
+                                ttsPitch = 1f
+                            )
+                        }
+                    },
+                    onPreview = { voice -> ttsManager.previewVoice(voice.id) },
+                    onStopPreview = { ttsManager.stopPreview() },
+                    maxListHeight = 320.dp
                 )
 
                 SliderSetting(
                     label = "Tốc độ đọc",
-                    valueLabel = "%.1fx".format(settings.ttsRate),
+                    valueLabel = "%.2fx".format(settings.ttsRate),
                     value = settings.ttsRate.coerceIn(0.5f, 2.0f),
                     range = 0.5f..2.0f,
                     onChange = { value ->
@@ -254,29 +289,6 @@ fun SettingsScreen(
                         repository.updateSettings { it.copy(autoScroll = v) }
                     }
                 )
-
-                if (tts.voices.isNotEmpty()) {
-                    Text("Giọng đọc trên thiết bị", style = MaterialTheme.typography.labelLarge)
-                    tts.voices.take(10).forEach { voice ->
-                        val selected = settings.ttsVoice == voice.name
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    repository.updateSettings { it.copy(ttsVoice = voice.name) }
-                                }
-                        ) {
-                            Text(
-                                text = (if (selected) "✓ " else "") + voice.label,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                }
             }
 
             SettingsSection("Sao lưu & dữ liệu") {

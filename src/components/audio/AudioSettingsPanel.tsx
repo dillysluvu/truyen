@@ -8,6 +8,10 @@ import {
   Flame,
   Loader2,
   Moon,
+  Search,
+  Square,
+  Star,
+  Volume2,
   VolumeX,
   Wind,
   X,
@@ -26,6 +30,22 @@ import {
 
 const PRESET_SPEEDS = [0.9, 1.0, 1.1, 1.25, 1.5];
 const PRESET_TIMERS = [15, 30, 45, 60];
+const FAVORITE_VOICES_STORAGE_KEY = "mac-thanh-favorite-voices";
+
+const ENGINE_LABELS = {
+  edge: "Edge Neural",
+  tiktok: "TikTok Neural",
+  gemini: "Gemini AI Studio",
+} as const;
+
+const REGION_LABELS = {
+  bac: "Miền Bắc",
+  trung: "Miền Trung",
+  nam: "Miền Nam",
+  "quoc-te": "Giọng quốc tế",
+} as const;
+
+type VoiceEngineFilter = "all" | "free" | "ai" | "favorite";
 
 const AMBIENT_MODES: Array<{
   id: AmbientSoundMode;
@@ -109,6 +129,9 @@ export function AudioSettingsPanel() {
     setSleepTimerEndOfChapter,
     cancelSleepTimer,
     previewVoice,
+    stopPreview,
+    previewingVoiceId,
+    previewLoading,
   } = useTTS();
 
   // Speculatively pre-warm top unlimited voices (Edge/TikTok, max 2) for the short
@@ -134,13 +157,51 @@ export function AudioSettingsPanel() {
   const pitchSupported = isEdgeSelected;
 
   const [customMinutes, setCustomMinutes] = useState("20");
-  const [previewingVoiceId, setPreviewingVoiceId] = useState<string | null>(null);
   const [genderFilter, setGenderFilter] = useState<"all" | "female" | "male">(
     "all"
   );
+  const [engineFilter, setEngineFilter] = useState<VoiceEngineFilter>("all");
+  const [voiceSearch, setVoiceSearch] = useState("");
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => {
+    try {
+      const raw = window.localStorage.getItem(FAVORITE_VOICES_STORAGE_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return new Set();
+      return new Set(
+        parsed.filter(
+          (id): id is string =>
+            typeof id === "string" &&
+            VIETNAMESE_NEURAL_VOICES.some((v) => v.id === id)
+        )
+      );
+    } catch {
+      return new Set();
+    }
+  });
 
-  const handlePreview = async (voiceId: string) => {
-    setPreviewingVoiceId(voiceId);
+  const toggleFavorite = (voiceId: string) => {
+    setFavoriteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(voiceId)) next.delete(voiceId);
+      else next.add(voiceId);
+      try {
+        window.localStorage.setItem(
+          FAVORITE_VOICES_STORAGE_KEY,
+          JSON.stringify([...next])
+        );
+      } catch {
+        // Ignore storage quota/privacy mode errors.
+      }
+      return next;
+    });
+  };
+
+  const handlePreview = (voiceId: string) => {
+    if (previewingVoiceId === voiceId) {
+      stopPreview();
+      return;
+    }
     const targetVoice = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
     const rate =
       voiceId === settings.voiceId
@@ -150,11 +211,20 @@ export function AudioSettingsPanel() {
       voiceId === settings.voiceId
         ? settings.pitch
         : (targetVoice?.recommendedPitch ?? 0);
-    try {
-      await previewVoice(voiceId, rate, pitch);
-    } finally {
-      setPreviewingVoiceId(null);
-    }
+    void previewVoice(voiceId, rate, pitch);
+  };
+
+  const handleSelectVoice = (voiceId: string) => {
+    if (settings.voiceId === voiceId) return;
+    const targetVoice = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+    if (!targetVoice) return;
+    stopPreview();
+    void updateSettings({
+      voiceId: targetVoice.id,
+      provider: "edge-tts",
+      rate: targetVoice.recommendedRate,
+      pitch: targetVoice.recommendedPitch,
+    });
   };
 
   const handleCustomTimerSubmit = (e: React.FormEvent) => {
@@ -165,9 +235,34 @@ export function AudioSettingsPanel() {
     }
   };
 
-  const filteredVoices = VIETNAMESE_NEURAL_VOICES.filter(
-    (v) => genderFilter === "all" || v.gender === genderFilter
-  );
+  const normalizedSearch = voiceSearch.trim().toLowerCase();
+  const filteredVoices = VIETNAMESE_NEURAL_VOICES.filter((v) => {
+    if (genderFilter !== "all" && v.gender !== genderFilter) return false;
+    if (engineFilter === "free" && v.engine === "gemini") return false;
+    if (engineFilter === "ai" && v.engine !== "gemini") return false;
+    if (engineFilter === "favorite" && !favoriteIds.has(v.id)) return false;
+    if (!normalizedSearch) return true;
+    const haystack = [
+      v.name,
+      v.description,
+      v.badge ?? "",
+      ENGINE_LABELS[v.engine],
+      v.region ? REGION_LABELS[v.region] : "",
+      v.gender === "female" ? "nữ female" : "nam male",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(normalizedSearch);
+  });
+  const resetVoiceFilters = () => {
+    setGenderFilter("all");
+    setEngineFilter("all");
+    setVoiceSearch("");
+  };
+  const hasActiveVoiceFilter =
+    genderFilter !== "all" ||
+    engineFilter !== "all" ||
+    normalizedSearch.length > 0;
 
   const activeStyle = settings.narrationStyle ?? "natural";
   const ambientMode: AmbientSoundMode = settings.ambientMode ?? "off";
@@ -183,16 +278,25 @@ export function AudioSettingsPanel() {
   return (
     <div className="space-y-5">
       {/* 1. Unified Vietnamese Voice List */}
-      <div className="space-y-2.5">
+      <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <label
-            className="text-xs font-semibold"
-            style={{ color: "var(--reader-muted)" }}
-          >
-            Giọng đọc tiếng Việt
-          </label>
+          <div className="min-w-0">
+            <label
+              className="text-xs font-semibold"
+              style={{ color: "var(--reader-muted)" }}
+            >
+              Giọng đọc AI tiếng Việt
+            </label>
+            <p
+              className="mt-0.5 text-[11px]"
+              style={{ color: "var(--reader-muted, #8A909E)" }}
+            >
+              {filteredVoices.length}/{VIETNAMESE_NEURAL_VOICES.length} giọng
+              {favoriteIds.size > 0 ? ` · ${favoriteIds.size} yêu thích` : ""}
+            </p>
+          </div>
           <div
-            className="inline-flex items-center gap-0.5 rounded-xl border p-0.5"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-xl border p-0.5"
             style={{
               backgroundColor: "var(--reader-bg, #121418)",
               borderColor: "var(--reader-border, #2A2F3A)",
@@ -211,6 +315,7 @@ export function AudioSettingsPanel() {
                   key={tab.id}
                   type="button"
                   onClick={() => setGenderFilter(tab.id)}
+                  aria-pressed={active}
                   className="rounded-lg px-2.5 py-1 text-[11px] font-semibold transition"
                   style={{
                     backgroundColor: active
@@ -228,126 +333,403 @@ export function AudioSettingsPanel() {
           </div>
         </div>
 
-        <div className="grid max-h-[420px] grid-cols-1 gap-2 overflow-y-auto overscroll-contain pr-0.5">
-          {filteredVoices.map((voice) => {
-            const selected = settings.voiceId === voice.id;
-            return (
-              <div
-                key={voice.id}
-                data-voice-id={voice.id}
-                className="flex items-center justify-between gap-2 rounded-2xl border p-2.5 transition"
-                style={{
-                  backgroundColor: selected
-                    ? "var(--reader-surface-elevated, var(--reader-bg, #121418))"
-                    : "var(--reader-bg, #121418)",
-                  borderColor: selected
-                    ? "var(--reader-accent, #CFA25F)"
-                    : "var(--reader-border, #2A2F3A)",
-                  boxShadow: selected
-                    ? "0 0 0 1px color-mix(in srgb, var(--reader-accent, #CFA25F) 35%, transparent)"
-                    : "none",
-                }}
-              >
-                <button
-                  type="button"
-                  onPointerEnter={() => {
-                    if (isActive && !selected && voice.engine !== "gemini") {
-                      prewarmVoiceForCurrentChunk(voice.id);
-                    }
-                  }}
-                  onFocus={() => {
-                    if (isActive && !selected && voice.engine !== "gemini") {
-                      prewarmVoiceForCurrentChunk(voice.id);
-                    }
-                  }}
-                  onClick={() => {
-                    void updateSettings({
-                      voiceId: voice.id,
-                      provider: "edge-tts",
-                      rate: voice.recommendedRate,
-                      pitch: voice.recommendedPitch,
-                    });
-                  }}
-                  className="min-w-0 flex-1 text-left"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <p
-                      className="truncate text-sm font-semibold"
-                      style={{
-                        color: selected
-                          ? "var(--reader-accent, #CFA25F)"
-                          : "var(--reader-text, #D4D7DF)",
-                      }}
-                    >
-                      {voice.name}
-                    </p>
-                    {selected && isSwitchingVoice ? (
-                      <span
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-                        style={{
-                          backgroundColor:
-                            "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))",
-                          color: "var(--reader-accent, #CFA25F)",
-                        }}
-                      >
-                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                        Đang chuyển…
-                      </span>
-                    ) : selected && serverFallback ? (
-                      <span
-                        title={
-                          serverFallback === "gtranslate-tts"
-                            ? "Các máy chủ giọng chính tạm bận, đang dùng giọng dự phòng khẩn"
-                            : "Giọng chính tạm bận/hết lượt, đang dùng giọng neural dự phòng cùng giới tính"
-                        }
-                        className="shrink-0 rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400"
-                      >
-                        {serverFallback === "gtranslate-tts"
-                          ? "Dự phòng khẩn"
-                          : "Dự phòng"}
-                      </span>
-                    ) : (
-                      voice.badge && (
-                        <span
-                          className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-                          style={{
-                            backgroundColor:
-                              "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))",
-                            color: "var(--reader-accent, #CFA25F)",
-                          }}
-                        >
-                          {voice.badge}
-                        </span>
-                      )
-                    )}
-                  </div>
-                  <p
-                    className="mt-0.5 truncate text-xs"
-                    style={{ color: "var(--reader-muted, #8A909E)" }}
-                  >
-                    {voice.description}
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handlePreview(voice.id);
-                  }}
-                  className="shrink-0 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-opacity hover:opacity-85 active:scale-95"
+        {/* Selected voice summary */}
+        <div
+          className="rounded-2xl border p-3"
+          style={{
+            backgroundColor:
+              "var(--reader-surface-elevated, var(--reader-surface, #1F2229))",
+            borderColor:
+              "color-mix(in srgb, var(--reader-accent, #CFA25F) 42%, var(--reader-border, #2A2F3A))",
+          }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className="rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide"
                   style={{
                     backgroundColor:
-                      "var(--reader-surface-elevated, var(--reader-surface, #222630))",
-                    borderColor: "var(--reader-border, #2A2F3A)",
+                      "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))",
                     color: "var(--reader-accent, #CFA25F)",
                   }}
                 >
-                  {previewingVoiceId === voice.id ? "Đang thử..." : "Nghe thử"}
-                </button>
+                  Đang sử dụng
+                </span>
+                {selectedVoice.gender === "female" ? "Nữ" : "Nam"} ·{" "}
+                {selectedVoice.region
+                  ? REGION_LABELS[selectedVoice.region]
+                  : "Tiếng Việt"}
               </div>
+              <p
+                className="mt-1 truncate text-sm font-semibold"
+                style={{ color: "var(--reader-text, #D4D7DF)" }}
+              >
+                {selectedVoice.name}
+              </p>
+              <p
+                className="mt-0.5 text-[11px] leading-relaxed"
+                style={{ color: "var(--reader-muted, #8A909E)" }}
+              >
+                {selectedVoice.description}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handlePreview(selectedVoice.id)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-2 text-[11px] font-semibold transition active:scale-95"
+              style={{
+                backgroundColor: "var(--reader-bg, #121418)",
+                borderColor: "var(--reader-border, #2A2F3A)",
+                color: "var(--reader-accent, #CFA25F)",
+              }}
+            >
+              {previewingVoiceId === selectedVoice.id ? (
+                previewLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                )
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+              {previewingVoiceId === selectedVoice.id
+                ? previewLoading
+                  ? "Đang tải..."
+                  : "Dừng thử"
+                : "Nghe thử"}
+            </button>
+          </div>
+        </div>
+
+        {/* Search */}
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+            style={{ color: "var(--reader-muted, #8A909E)" }}
+          />
+          <input
+            type="search"
+            value={voiceSearch}
+            onChange={(e) => setVoiceSearch(e.target.value)}
+            placeholder="Tìm giọng: nữ bắc, trầm ấm, AI, miền Nam..."
+            aria-label="Tìm giọng đọc"
+            className="w-full rounded-xl border py-2 pl-8 pr-8 text-xs outline-none"
+            style={{
+              backgroundColor: "var(--reader-bg, #121418)",
+              borderColor: "var(--reader-border, #2A2F3A)",
+              color: "var(--reader-text, #D4D7DF)",
+            }}
+          />
+          {voiceSearch && (
+            <button
+              type="button"
+              onClick={() => setVoiceSearch("")}
+              aria-label="Xóa tìm kiếm giọng"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-0.5"
+              style={{ color: "var(--reader-muted, #8A909E)" }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Quick filters */}
+        <div className="flex flex-wrap gap-1.5">
+          {(
+            [
+              { id: "all", label: "Tất cả giọng" },
+              { id: "free", label: "Miễn phí nhanh" },
+              { id: "ai", label: "AI Studio" },
+              {
+                id: "favorite",
+                label: `Yêu thích${favoriteIds.size > 0 ? ` (${favoriteIds.size})` : ""}`,
+              },
+            ] as const
+          ).map((chip) => {
+            const active = engineFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setEngineFilter(chip.id)}
+                aria-pressed={active}
+                className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+                style={{
+                  backgroundColor: active
+                    ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))"
+                    : "transparent",
+                  borderColor: active
+                    ? "var(--reader-accent, #CFA25F)"
+                    : "var(--reader-border, #2A2F3A)",
+                  color: active
+                    ? "var(--reader-accent, #CFA25F)"
+                    : "var(--reader-muted, #8A909E)",
+                }}
+              >
+                {chip.id === "favorite" && (
+                  <Star className="h-3 w-3 fill-current" />
+                )}
+                {chip.label}
+              </button>
             );
           })}
         </div>
+
+        {filteredVoices.length === 0 ? (
+          <div
+            className="rounded-2xl border p-5 text-center"
+            style={{
+              backgroundColor: "var(--reader-bg, #121418)",
+              borderColor: "var(--reader-border, #2A2F3A)",
+            }}
+          >
+            <p
+              className="text-xs font-semibold"
+              style={{ color: "var(--reader-text, #D4D7DF)" }}
+            >
+              Không tìm thấy giọng phù hợp
+            </p>
+            <p
+              className="mt-1 text-[11px]"
+              style={{ color: "var(--reader-muted, #8A909E)" }}
+            >
+              Thử từ khóa khác hoặc xóa bộ lọc để xem toàn bộ giọng đọc.
+            </p>
+            {hasActiveVoiceFilter && (
+              <button
+                type="button"
+                onClick={resetVoiceFilters}
+                className="mt-3 rounded-xl border px-3 py-1.5 text-[11px] font-semibold"
+                style={{
+                  borderColor: "var(--reader-border, #2A2F3A)",
+                  color: "var(--reader-accent, #CFA25F)",
+                }}
+              >
+                Xóa bộ lọc
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid max-h-[440px] grid-cols-1 gap-2 overflow-y-auto overscroll-contain pr-0.5">
+            {filteredVoices.map((voice) => {
+              const selected = settings.voiceId === voice.id;
+              const previewing = previewingVoiceId === voice.id;
+              const favorite = favoriteIds.has(voice.id);
+              const engineLabel = ENGINE_LABELS[voice.engine];
+              const regionLabel = voice.region
+                ? REGION_LABELS[voice.region]
+                : "Tiếng Việt";
+              return (
+                <div
+                  key={voice.id}
+                  data-voice-id={voice.id}
+                  data-voice-selected={selected ? "true" : "false"}
+                  className="rounded-2xl border p-2.5 transition"
+                  style={{
+                    backgroundColor: selected
+                      ? "var(--reader-surface-elevated, var(--reader-bg, #121418))"
+                      : "var(--reader-bg, #121418)",
+                    borderColor: selected
+                      ? "var(--reader-accent, #CFA25F)"
+                      : previewing
+                        ? "color-mix(in srgb, var(--reader-accent, #CFA25F) 50%, var(--reader-border, #2A2F3A))"
+                        : "var(--reader-border, #2A2F3A)",
+                    boxShadow: selected
+                      ? "0 0 0 1px color-mix(in srgb, var(--reader-accent, #CFA25F) 35%, transparent)"
+                      : "none",
+                  }}
+                >
+                  <div className="flex items-start gap-2">
+                    <button
+                      type="button"
+                      onPointerEnter={() => {
+                        if (isActive && !selected && voice.engine !== "gemini") {
+                          prewarmVoiceForCurrentChunk(voice.id);
+                        }
+                      }}
+                      onFocus={() => {
+                        if (isActive && !selected && voice.engine !== "gemini") {
+                          prewarmVoiceForCurrentChunk(voice.id);
+                        }
+                      }}
+                      onClick={() => handleSelectVoice(voice.id)}
+                      aria-pressed={selected}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                          style={{
+                            borderColor: selected
+                              ? "var(--reader-accent, #CFA25F)"
+                              : "var(--reader-border, #2A2F3A)",
+                            backgroundColor: selected
+                              ? "var(--reader-accent, #CFA25F)"
+                              : "transparent",
+                            color: "var(--reader-bg, #121418)",
+                          }}
+                        >
+                          {selected && <CheckCircle2 className="h-3 w-3" />}
+                        </span>
+                        <p
+                          className="truncate text-sm font-semibold"
+                          style={{
+                            color: selected
+                              ? "var(--reader-accent, #CFA25F)"
+                              : "var(--reader-text, #D4D7DF)",
+                          }}
+                        >
+                          {voice.name}
+                        </p>
+                        {selected && isSwitchingVoice ? (
+                          <span
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                            style={{
+                              backgroundColor:
+                                "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))",
+                              color: "var(--reader-accent, #CFA25F)",
+                            }}
+                          >
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                            Đang chuyển…
+                          </span>
+                        ) : selected && serverFallback ? (
+                          <span
+                            title={
+                              serverFallback === "gtranslate-tts"
+                                ? "Các máy chủ giọng chính tạm bận, đang dùng giọng dự phòng khẩn"
+                                : "Giọng chính tạm bận/hết lượt, đang dùng giọng neural dự phòng cùng giới tính"
+                            }
+                            className="shrink-0 rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400"
+                          >
+                            {serverFallback === "gtranslate-tts"
+                              ? "Dự phòng khẩn"
+                              : "Dự phòng"}
+                          </span>
+                        ) : (
+                          voice.badge && (
+                            <span
+                              className="shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                              style={{
+                                backgroundColor:
+                                  "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))",
+                                color: "var(--reader-accent, #CFA25F)",
+                              }}
+                            >
+                              {voice.badge}
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        <span
+                          className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                          style={{
+                            backgroundColor:
+                              "var(--reader-surface, rgba(255,255,255,0.05))",
+                            color: "var(--reader-muted, #8A909E)",
+                          }}
+                        >
+                          {voice.gender === "female" ? "Nữ" : "Nam"} ·{" "}
+                          {regionLabel}
+                        </span>
+                        <span
+                          className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                          style={{
+                            backgroundColor:
+                              "var(--reader-surface, rgba(255,255,255,0.05))",
+                            color: "var(--reader-muted, #8A909E)",
+                          }}
+                        >
+                          {engineLabel}
+                        </span>
+                        <span
+                          className="rounded-md px-1.5 py-0.5 text-[10px] font-medium tabular-nums"
+                          style={{
+                            backgroundColor:
+                              "var(--reader-surface, rgba(255,255,255,0.05))",
+                            color: "var(--reader-muted, #8A909E)",
+                          }}
+                        >
+                          {(
+                            voice.id === settings.voiceId
+                              ? settings.rate
+                              : voice.recommendedRate
+                          ).toFixed(2)}
+                          x
+                        </span>
+                      </div>
+                      <p
+                        className="mt-1 text-[11px] leading-snug"
+                        style={{ color: "var(--reader-muted, #8A909E)" }}
+                      >
+                        {voice.description}
+                      </p>
+                    </button>
+
+                    <div className="flex shrink-0 flex-col items-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleFavorite(voice.id)}
+                        aria-label={
+                          favorite
+                            ? `Bỏ yêu thích ${voice.name}`
+                            : `Yêu thích ${voice.name}`
+                        }
+                        aria-pressed={favorite}
+                        className="rounded-lg p-1.5 transition active:scale-90"
+                        style={{
+                          color: favorite
+                            ? "var(--reader-accent, #CFA25F)"
+                            : "var(--reader-muted, #8A909E)",
+                        }}
+                      >
+                        <Star
+                          className={`h-3.5 w-3.5 ${favorite ? "fill-current" : ""}`}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePreview(voice.id)}
+                        aria-label={
+                          previewing
+                            ? `Dừng nghe thử ${voice.name}`
+                            : `Nghe thử ${voice.name}`
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 disabled:opacity-60"
+                        style={{
+                          backgroundColor: previewing
+                            ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))"
+                            : "var(--reader-surface-elevated, var(--reader-surface, #222630))",
+                          borderColor: previewing
+                            ? "var(--reader-accent, #CFA25F)"
+                            : "var(--reader-border, #2A2F3A)",
+                          color: "var(--reader-accent, #CFA25F)",
+                        }}
+                      >
+                        {previewing ? (
+                          previewLoading ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Square className="h-3 w-3 fill-current" />
+                          )
+                        ) : (
+                          <Volume2 className="h-3 w-3" />
+                        )}
+                        {previewing
+                          ? previewLoading
+                            ? "Đang thử"
+                            : "Dừng"
+                          : "Nghe thử"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 2. Storytelling Style Presets */}

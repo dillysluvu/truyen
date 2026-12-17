@@ -133,15 +133,18 @@ describe("splitChunksByUtf8Bytes (TikTok 300-byte upstream limit)", () => {
 });
 
 describe("VIETNAMESE_NEURAL_VOICES roster & legacy mapping", () => {
-  it("exposes 6 curated voices (3 female, 3 male) with tiktok-huong as default", () => {
+  it("exposes 8 curated voices (4 female, 4 male) with tiktok-huong as default", () => {
     expect(DEFAULT_VOICE_ID).toBe("tiktok-huong");
-    expect(VIETNAMESE_NEURAL_VOICES).toHaveLength(6);
+    expect(VIETNAMESE_NEURAL_VOICES).toHaveLength(8);
     expect(
       VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "female")
-    ).toHaveLength(3);
+    ).toHaveLength(4);
     expect(
       VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "male")
-    ).toHaveLength(3);
+    ).toHaveLength(4);
+    expect(VIETNAMESE_NEURAL_VOICES.map((v) => v.id)).toEqual(
+      expect.arrayContaining(["edge-ava", "edge-brian"])
+    );
   });
 
   it("maps legacy voice IDs cleanly to gender-matched curated voices", () => {
@@ -151,6 +154,12 @@ describe("VIETNAMESE_NEURAL_VOICES roster & legacy mapping", () => {
     expect(resolveSupportedVoiceId("pro-nam-bac-diem")).toBe("tiktok-bv560");
     expect(resolveSupportedVoiceId("en-US-EmmaMultilingualNeural")).toBe(
       "edge-emma"
+    );
+    expect(resolveSupportedVoiceId("en-US-AvaMultilingualNeural")).toBe(
+      "edge-ava"
+    );
+    expect(resolveSupportedVoiceId("en-US-BrianMultilingualNeural")).toBe(
+      "edge-brian"
     );
   });
 });

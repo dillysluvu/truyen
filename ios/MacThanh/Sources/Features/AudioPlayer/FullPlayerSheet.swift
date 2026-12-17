@@ -246,7 +246,7 @@ public struct FullPlayerSheet: View {
     private var voiceSelectionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("Giọng đọc AI tiếng Việt (6 giọng)")
+                Text("Giọng đọc AI tiếng Việt (\(VietnameseNeuralVoices.all.count) giọng)")
                     .font(FontRegistrar.font(for: .beVietnamPro, size: 13, weight: .semibold))
                     .foregroundStyle(palette.muted)
 

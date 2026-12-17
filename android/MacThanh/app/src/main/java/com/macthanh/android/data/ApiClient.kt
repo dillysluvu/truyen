@@ -20,6 +20,12 @@ data class ScrapePreview(
     val chapterCount: Int
 )
 
+data class SpeechAudio(
+    val bytes: ByteArray,
+    val engine: String,
+    val fallback: String?
+)
+
 object ApiClient {
     private const val BASE_URL = "https://macthanh.vercel.app"
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -80,6 +86,60 @@ object ApiClient {
         val result = json.optString("result").trim()
         if (result.isBlank()) throw ApiException("Trợ lý AI trả về nội dung rỗng. Vui lòng thử lại.")
         return result
+    }
+
+    /**
+     * Gọi `/api/tts` để tổng hợp giọng đọc AI (Edge/TikTok/Gemini), trả về bytes audio
+     * (MP3 hoặc WAV) cùng tên engine thực tế qua header `X-TTS-Engine`.
+     */
+    suspend fun synthesizeSpeech(
+        text: String,
+        voiceId: String,
+        rate: Float,
+        pitch: Int,
+        style: String = "natural"
+    ): SpeechAudio = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("text", text)
+            put("voice", voiceId)
+            put("rate", rate.toDouble())
+            put("pitch", pitch)
+            put("style", style)
+        }
+        val request = Request.Builder()
+            .url("$BASE_URL/api/tts")
+            .header("Accept", "audio/mpeg, audio/wav, */*")
+            .post(body.toString().toRequestBody(jsonMedia))
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val raw = response.body?.string().orEmpty()
+                    val message = try {
+                        if (raw.isBlank()) null else JSONObject(raw).optString("error").takeIf { it.isNotBlank() }
+                    } catch (_: Exception) {
+                        null
+                    } ?: if (response.code == 504) {
+                        "Máy chủ giọng đọc phản hồi quá lâu (HTTP 504). Vui lòng thử lại."
+                    } else {
+                        "Không tạo được giọng đọc (HTTP ${response.code})."
+                    }
+                    throw ApiException(message)
+                }
+                val bytes = response.body?.bytes() ?: ByteArray(0)
+                if (bytes.isEmpty()) {
+                    throw ApiException("Máy chủ trả về audio rỗng. Vui lòng thử lại.")
+                }
+                val engine = response.header("X-TTS-Engine")?.trim()?.lowercase().orEmpty()
+                    .ifBlank { com.macthanh.android.audio.NeuralVoiceCatalog.find(voiceId).engine.apiValue }
+                val fallback = response.header("X-TTS-Fallback")?.trim()?.takeIf { it.isNotBlank() }
+                SpeechAudio(bytes = bytes, engine = engine, fallback = fallback)
+            }
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw ApiException("Không kết nối được máy chủ giọng đọc. Kiểm tra mạng rồi thử lại.")
+        }
     }
 
     suspend fun scrapePreview(url: String): ScrapePreview {

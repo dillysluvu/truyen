@@ -1,6 +1,12 @@
 package com.macthanh.android
 
+import com.macthanh.android.audio.NeuralTtsCacheKeys
+import com.macthanh.android.audio.NeuralVoiceCatalog
+import com.macthanh.android.audio.NeuralVoiceGender
+import com.macthanh.android.audio.NeuralVoiceEngine
 import com.macthanh.android.audio.SentenceSplitter
+import com.macthanh.android.audio.VoiceEngineFilter
+import com.macthanh.android.audio.VoiceGenderFilter
 import com.macthanh.android.data.EpubImporter
 import com.macthanh.android.data.TxtImporter
 import com.macthanh.android.data.parseBookBytes
@@ -107,6 +113,78 @@ class ImporterAndTtsTest {
     fun parseBookBytesDetectsEpub() {
         val book = parseBookBytes(buildEpub(), "truyen.epub")
         assertEquals(2, book.chapters.size)
+    }
+
+    @Test
+    fun neuralVoiceCatalogSyncsEightCuratedVoicesAndLegacyIds() {
+        assertEquals(8, NeuralVoiceCatalog.voices.size)
+        assertEquals(
+            4,
+            NeuralVoiceCatalog.voices.count { it.gender == NeuralVoiceGender.FEMALE }
+        )
+        assertEquals(
+            4,
+            NeuralVoiceCatalog.voices.count { it.gender == NeuralVoiceGender.MALE }
+        )
+        assertEquals("tiktok-huong", NeuralVoiceCatalog.DEFAULT_VOICE_ID)
+        assertEquals("tiktok-huong", NeuralVoiceCatalog.voices.first().id)
+        assertEquals(
+            2,
+            NeuralVoiceCatalog.voices.count { it.engine == NeuralVoiceEngine.GEMINI }
+        )
+        assertEquals("edge-ava", NeuralVoiceCatalog.resolveVoiceId("en-US-AvaMultilingualNeural"))
+        assertEquals("edge-brian", NeuralVoiceCatalog.resolveVoiceId("en-US-BrianMultilingualNeural"))
+        assertEquals("edge-emma", NeuralVoiceCatalog.resolveVoiceId("en-US-EmmaMultilingualNeural"))
+        assertEquals("tiktok-bv075", NeuralVoiceCatalog.resolveVoiceId("vi-VN-NamMinhNeural"))
+        assertEquals("tiktok-huong", NeuralVoiceCatalog.resolveVoiceId("khong-ton-tai"))
+        assertEquals("tiktok-huong", NeuralVoiceCatalog.resolveVoiceId(null))
+    }
+
+    @Test
+    fun neuralVoicePickerFilterSupportsSearchGenderAndEngine() {
+        assertEquals(4, NeuralVoiceCatalog.filter(gender = VoiceGenderFilter.FEMALE).size)
+        assertEquals(4, NeuralVoiceCatalog.filter(gender = VoiceGenderFilter.MALE).size)
+        assertEquals(
+            6,
+            NeuralVoiceCatalog.filter(engineFilter = VoiceEngineFilter.FREE).size
+        )
+        val aiVoices = NeuralVoiceCatalog.filter(engineFilter = VoiceEngineFilter.AI_STUDIO)
+        assertEquals(2, aiVoices.size)
+        assertTrue(aiVoices.all { it.engine == NeuralVoiceEngine.GEMINI })
+
+        val femaleNorth = NeuralVoiceCatalog.filter(
+            query = "nữ bắc",
+            gender = VoiceGenderFilter.FEMALE
+        )
+        assertTrue(femaleNorth.any { it.id == "tiktok-huong" })
+        assertTrue(femaleNorth.any { it.id == "pro-nu-bac-sang" })
+        assertTrue(NeuralVoiceCatalog.filter(query = "trầm ấm").any { it.id == "tiktok-huong" })
+        assertTrue(NeuralVoiceCatalog.filter(query = "miền nam").any { it.id == "tiktok-bv560" })
+        assertTrue(NeuralVoiceCatalog.filter(query = "không khớp gì").isEmpty())
+    }
+
+    @Test
+    fun neuralVoiceRateModeFollowsActualEngineHeader() {
+        assertFalse(NeuralVoiceCatalog.usesClientSideRate("edge"))
+        assertFalse(NeuralVoiceCatalog.usesClientSideRate("azure"))
+        assertTrue(NeuralVoiceCatalog.usesClientSideRate("tiktok"))
+        assertTrue(NeuralVoiceCatalog.usesClientSideRate("gemini"))
+        assertTrue(NeuralVoiceCatalog.usesClientSideRate("gtranslate"))
+        assertEquals(0, NeuralVoiceCatalog.serverPitchFromMultiplier(1.0f))
+        assertEquals(10, NeuralVoiceCatalog.serverPitchFromMultiplier(1.1f))
+        assertEquals(-10, NeuralVoiceCatalog.serverPitchFromMultiplier(0.9f))
+        assertEquals(20, NeuralVoiceCatalog.serverPitchFromMultiplier(2.0f))
+    }
+
+    @Test
+    fun neuralTtsCacheKeyNormalizesNonEdgeRates() {
+        val edgeKey1 = NeuralTtsCacheKeys.keyFor("edge-emma", 1.0f, 0, "Xin chào.")
+        val edgeKey2 = NeuralTtsCacheKeys.keyFor("edge-emma", 1.2f, 0, "Xin chào.")
+        val tiktokKey1 = NeuralTtsCacheKeys.keyFor("tiktok-huong", 1.0f, 0, "Xin chào.")
+        val tiktokKey2 = NeuralTtsCacheKeys.keyFor("tiktok-huong", 1.5f, 0, "Xin chào.")
+        assertEquals(64, edgeKey1.length)
+        assertTrue(edgeKey1 != edgeKey2)
+        assertEquals(tiktokKey1, tiktokKey2)
     }
 
     private fun buildEpub(): ByteArray {

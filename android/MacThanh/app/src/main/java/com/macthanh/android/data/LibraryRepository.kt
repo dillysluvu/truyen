@@ -1,6 +1,7 @@
 package com.macthanh.android.data
 
 import android.content.Context
+import com.macthanh.android.audio.NeuralVoiceCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -227,8 +228,17 @@ class LibraryRepository(context: Context) {
         put("lineHeight", s.lineHeight.toDouble())
         put("paragraphSpacing", s.paragraphSpacing.toDouble())
         if (s.ttsVoice != null) put("ttsVoice", s.ttsVoice)
+        put("ttsVoiceId", s.ttsVoiceId)
         put("ttsRate", s.ttsRate.toDouble())
         put("ttsPitch", s.ttsPitch.toDouble())
+        put("tts", JSONObject().apply {
+            put("provider", "edge-tts")
+            put("voiceId", s.ttsVoiceId)
+            put("rate", s.ttsRate.toDouble())
+            put("pitch", NeuralVoiceCatalog.serverPitchFromMultiplier(s.ttsPitch))
+            put("autoAdvanceChapter", s.autoAdvanceChapter)
+            put("autoScroll", s.autoScroll)
+        })
         put("autoAdvanceChapter", s.autoAdvanceChapter)
         put("autoScroll", s.autoScroll)
     }
@@ -409,6 +419,7 @@ class LibraryRepository(context: Context) {
             lineHeight = prefs.getFloat("lineHeight", 1.8f),
             paragraphSpacing = prefs.getFloat("paragraphSpacing", 1.15f),
             ttsVoice = prefs.getString("ttsVoice", null),
+            ttsVoiceId = NeuralVoiceCatalog.resolveVoiceId(prefs.getString("ttsVoiceId", null)),
             ttsRate = prefs.getFloat("ttsRate", 1.0f),
             ttsPitch = prefs.getFloat("ttsPitch", 1.0f),
             autoAdvanceChapter = prefs.getBoolean("autoAdvanceChapter", true),
@@ -425,6 +436,7 @@ class LibraryRepository(context: Context) {
             .putFloat("lineHeight", s.lineHeight)
             .putFloat("paragraphSpacing", s.paragraphSpacing)
             .putString("ttsVoice", s.ttsVoice)
+            .putString("ttsVoiceId", s.ttsVoiceId)
             .putFloat("ttsRate", s.ttsRate)
             .putFloat("ttsPitch", s.ttsPitch)
             .putBoolean("autoAdvanceChapter", s.autoAdvanceChapter)
@@ -510,14 +522,29 @@ class LibraryRepository(context: Context) {
 
         root.optJSONObject("settings")?.let { s ->
             val tts = s.optJSONObject("tts")
+            val incomingVoice = s.optString("ttsVoiceId").takeIf { it.isNotBlank() }
+                ?: tts?.optString("voiceId")?.takeIf { it.isNotBlank() }
+            val nestedPitchHz = tts?.optDouble("pitch", Double.NaN)?.takeIf { !it.isNaN() }
+            val nestedRate = tts?.optDouble("rate", Double.NaN)?.takeIf { !it.isNaN() }
+            val flatRate = s.optDouble("ttsRate", Double.NaN)?.takeIf { !it.isNaN() }
             updateSettings { cur ->
                 cur.copy(
-                    readerTheme = s.optString("theme").takeIf { it.isNotBlank() }?.takeIf { id -> id in listOf("sepia", "matcha", "warm-light", "soft-dark", "oled-black") } ?: cur.readerTheme,
+                    readerTheme = s.optString("readerTheme").takeIf { it.isNotBlank() }?.takeIf { id -> id in listOf("sepia", "matcha", "warm-light", "soft-dark", "oled-black") }
+                        ?: s.optString("theme").takeIf { it.isNotBlank() }?.takeIf { id -> id in listOf("sepia", "matcha", "warm-light", "soft-dark", "oled-black") }
+                        ?: cur.readerTheme,
                     fontFamily = s.optString("fontFamily").takeIf { it == "serif" || it == "sans" } ?: cur.fontFamily,
                     fontSize = s.optDouble("fontSize", cur.fontSize.toDouble()).toFloat().coerceIn(14f, 32f),
                     lineHeight = s.optDouble("lineHeight", cur.lineHeight.toDouble()).toFloat().coerceIn(1.4f, 2.4f),
                     paragraphSpacing = s.optDouble("paragraphSpacing", cur.paragraphSpacing.toDouble()).toFloat().coerceIn(0.6f, 2.2f),
-                    ttsRate = (tts?.optDouble("rate", cur.ttsRate.toDouble()) ?: cur.ttsRate.toDouble()).toFloat().coerceIn(0.5f, 2.0f)
+                    ttsVoiceId = if (incomingVoice != null) NeuralVoiceCatalog.resolveVoiceId(incomingVoice) else cur.ttsVoiceId,
+                    ttsRate = (flatRate ?: nestedRate ?: cur.ttsRate.toDouble()).toFloat().let {
+                        val mapped = if (it > 2.5f) it / 100f else it
+                        mapped.coerceIn(0.75f, 2.5f)
+                    },
+                    ttsPitch = if (nestedPitchHz != null && flatRate == null) {
+                        if (kotlin.math.abs(nestedPitchHz) <= 20.0) (1f + nestedPitchHz.toFloat() / 100f).coerceIn(0.5f, 2.0f)
+                        else cur.ttsPitch
+                    } else cur.ttsPitch
                 )
             }
         }

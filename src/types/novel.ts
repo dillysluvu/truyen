@@ -232,10 +232,14 @@ export type TTSProviderId =
   | "fpt-ai"
   | "elevenlabs";
 
+export type VoiceRegion = "bac" | "trung" | "nam" | "quoc-te";
+
 export interface TTSVoiceOption {
   id: string;
   name: string;
   gender: "female" | "male";
+  /** Vùng giọng đọc: miền Bắc / miền Trung / miền Nam / giọng quốc tế đọc tiếng Việt */
+  region?: VoiceRegion;
   locale: string;
   provider: TTSProviderId;
   badge?: string;
@@ -260,6 +264,7 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     id: "tiktok-huong",
     name: "Nữ Bắc · Trầm Ấm",
     gender: "female",
+    region: "bac",
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "Khuyên dùng",
@@ -273,6 +278,7 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     id: "edge-emma",
     name: "Nữ · Tải Nhanh",
     gender: "female",
+    region: "quoc-te",
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "Mượt nhanh",
@@ -283,12 +289,28 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     edgeVoice: "en-US-EmmaMultilingualNeural",
   },
   {
+    id: "edge-ava",
+    name: "Nữ · Trong Trẻo",
+    gender: "female",
+    region: "quoc-te",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Biểu cảm",
+    description: "Giọng nữ trong trẻo, sinh động, chỉnh được tốc độ & cao độ trực tiếp",
+    recommendedRate: 1.08,
+    recommendedPitch: 0,
+    engine: "edge",
+    edgeVoice: "en-US-AvaMultilingualNeural",
+  },
+  {
     id: "pro-nu-bac-sang",
     name: "Nữ Bắc · Tự Nhiên AI",
     gender: "female",
+    region: "bac",
     locale: "vi-VN",
     provider: "edge-tts",
-    description: "Giọng nữ Hà Nội phòng thu AI, biểu cảm hội thoại liền mạch như người đọc",
+    badge: "AI Studio",
+    description: "Giọng nữ Hà Nội phòng thu AI, biểu cảm hội thoại liền mạch như người đọc (có thể tự chuyển giọng dự phòng khi hết lượt)",
     recommendedRate: 1.1,
     recommendedPitch: 0,
     engine: "gemini",
@@ -300,6 +322,7 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     id: "tiktok-bv560",
     name: "Nam Nam · Truyền Cảm",
     gender: "male",
+    region: "nam",
     locale: "vi-VN",
     provider: "edge-tts",
     description: "Giọng nam miền Nam ấm áp, truyền cảm, hợp nghe chuyện dài tập",
@@ -312,6 +335,7 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     id: "tiktok-bv075",
     name: "Nam Bắc · Trầm Rõ",
     gender: "male",
+    region: "bac",
     locale: "vi-VN",
     provider: "edge-tts",
     description: "Giọng nam miền Bắc trầm rõ, dứt khoát cho tiên hiệp và kiếm hiệp",
@@ -321,12 +345,28 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     tiktokVoice: "BV075_streaming",
   },
   {
+    id: "edge-brian",
+    name: "Nam · Ấm Áp",
+    gender: "male",
+    region: "quoc-te",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Biểu cảm",
+    description: "Giọng nam ấm áp, kể chuyện tự nhiên, hỗ trợ chỉnh tốc độ & cao độ trực tiếp",
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "edge",
+    edgeVoice: "en-US-BrianMultilingualNeural",
+  },
+  {
     id: "pro-nam-bac-am",
     name: "Nam Bắc · Tự Nhiên AI",
     gender: "male",
+    region: "bac",
     locale: "vi-VN",
     provider: "edge-tts",
-    description: "Giọng nam Bắc phòng thu AI, rõ chữ, kể chuyện mượt mà cho tiên hiệp và kiếm hiệp",
+    badge: "AI Studio",
+    description: "Giọng nam Bắc phòng thu AI, rõ chữ, kể chuyện mượt mà cho tiên hiệp và kiếm hiệp (có thể tự chuyển giọng dự phòng khi hết lượt)",
     recommendedRate: 1.1,
     recommendedPitch: 0,
     engine: "gemini",
@@ -344,7 +384,8 @@ export const LEGACY_VOICE_MAP: Record<string, string> = {
   "vi-VN-NamMinhNeural": "tiktok-bv075",
   "vi_female_huong": "tiktok-huong",
   "en-US-EmmaMultilingualNeural": "edge-emma",
-  "en-US-BrianMultilingualNeural": "tiktok-bv075",
+  "en-US-AvaMultilingualNeural": "edge-ava",
+  "en-US-BrianMultilingualNeural": "edge-brian",
   "BV560_streaming": "tiktok-bv560",
   "BV075_streaming": "tiktok-bv075",
   "BV074_streaming": "tiktok-huong",

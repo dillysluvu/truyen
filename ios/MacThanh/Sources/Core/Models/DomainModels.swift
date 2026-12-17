@@ -273,6 +273,19 @@ public enum VietnameseNeuralVoices: Sendable {
             edgeVoice: "en-US-EmmaMultilingualNeural"
         ),
         TTSVoiceOption(
+            id: "edge-ava",
+            name: "Nữ · Trong Trẻo",
+            gender: .female,
+            locale: "vi-VN",
+            provider: .edgeTTS,
+            badge: "Biểu cảm",
+            description: "Giọng nữ trong trẻo, sinh động, chỉnh được tốc độ & cao độ trực tiếp",
+            recommendedRate: 1.08,
+            recommendedPitch: 0,
+            engine: .edge,
+            edgeVoice: "en-US-AvaMultilingualNeural"
+        ),
+        TTSVoiceOption(
             id: "pro-nu-bac-sang",
             name: "Nữ Bắc · Tự Nhiên AI",
             gender: .female,
@@ -313,6 +326,19 @@ public enum VietnameseNeuralVoices: Sendable {
             tiktokVoice: "BV075_streaming"
         ),
         TTSVoiceOption(
+            id: "edge-brian",
+            name: "Nam · Ấm Áp",
+            gender: .male,
+            locale: "vi-VN",
+            provider: .edgeTTS,
+            badge: "Biểu cảm",
+            description: "Giọng nam ấm áp, kể chuyện tự nhiên, hỗ trợ chỉnh tốc độ & cao độ trực tiếp",
+            recommendedRate: 1.05,
+            recommendedPitch: 0,
+            engine: .edge,
+            edgeVoice: "en-US-BrianMultilingualNeural"
+        ),
+        TTSVoiceOption(
             id: "pro-nam-bac-am",
             name: "Nam Bắc · Tự Nhiên AI",
             gender: .male,
@@ -334,7 +360,8 @@ public enum VietnameseNeuralVoices: Sendable {
         "vi-VN-NamMinhNeural": "tiktok-bv075",
         "vi_female_huong": "tiktok-huong",
         "en-US-EmmaMultilingualNeural": "edge-emma",
-        "en-US-BrianMultilingualNeural": "tiktok-bv075",
+        "en-US-AvaMultilingualNeural": "edge-ava",
+        "en-US-BrianMultilingualNeural": "edge-brian",
         "BV560_streaming": "tiktok-bv560",
         "BV075_streaming": "tiktok-bv075",
         "BV074_streaming": "tiktok-huong",

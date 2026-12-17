@@ -53,6 +53,7 @@ data class AppSettings(
     val lineHeight: Float = 1.8f,
     val paragraphSpacing: Float = 1.15f,
     val ttsVoice: String? = null,
+    val ttsVoiceId: String = "tiktok-huong",
     val ttsRate: Float = 1.0f,
     val ttsPitch: Float = 1.0f,
     val autoAdvanceChapter: Boolean = true,

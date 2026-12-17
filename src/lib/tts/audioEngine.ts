@@ -124,6 +124,8 @@ export class AudioEngine {
   private activeClientSideRate: boolean | null = null;
   private currentAbort: AbortController | null = null;
   private previewAbort: AbortController | null = null;
+  private previewActive = false;
+  private previewOnFinished: (() => void) | null = null;
   private previewCache = new Map<string, CachedPreviewEntry>();
   private targetVolumeFactor = 1;
   private stopSpeechFn: (() => void) | null = null;
@@ -234,10 +236,7 @@ export class AudioEngine {
       this.currentAbort.abort();
       this.currentAbort = null;
     }
-    if (this.previewAbort) {
-      this.previewAbort.abort();
-      this.previewAbort = null;
-    }
+    this.stopPreviewInternal();
     if (this.stopSpeechFn) {
       this.stopSpeechFn();
       this.stopSpeechFn = null;
@@ -953,10 +952,7 @@ export class AudioEngine {
       this.currentAbort.abort();
       this.currentAbort = null;
     }
-    if (this.previewAbort) {
-      this.previewAbort.abort();
-      this.previewAbort = null;
-    }
+    this.stopPreviewInternal();
     if (this.stopSpeechFn) {
       this.stopSpeechFn();
       this.stopSpeechFn = null;
@@ -1040,16 +1036,56 @@ export class AudioEngine {
    * Plays a voice preview smoothly, aborting any previous preview request cleanly
    * and caching recent previews so repeated clicks respond immediately.
    */
+  stopPreviewInternal(notify = true): void {
+    if (this.previewAbort) {
+      this.previewAbort.abort();
+      this.previewAbort = null;
+    }
+    const finish = this.previewOnFinished;
+    this.previewOnFinished = null;
+    if (this.previewActive) {
+      const audio = this.audioEl;
+      if (audio) {
+        audio.onended = null;
+        audio.onerror = null;
+        if (!audio.paused) {
+          try {
+            audio.pause();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      this.setPlaybackState("paused");
+    }
+    this.previewActive = false;
+    if (notify) finish?.();
+  }
+
+  stopPreview(): void {
+    this.stopPreviewInternal();
+  }
+
   async playPreview(
     sampleText: string,
     settings: TTSSettings,
-    onPausedMain?: () => void
+    onPausedMain?: () => void,
+    onFinished?: () => void
   ): Promise<void> {
-    if (this.previewAbort) {
-      this.previewAbort.abort();
-    }
+    this.stopPreviewInternal();
     const controller = new AbortController();
     this.previewAbort = controller;
+    let finished = false;
+    const finishOnce = () => {
+      if (finished) return;
+      finished = true;
+      if (this.previewOnFinished === finishOnce) {
+        this.previewOnFinished = null;
+      }
+      this.previewActive = false;
+      onFinished?.();
+    };
+    this.previewOnFinished = finishOnce;
 
     const voiceEngine = getVoiceEngine(settings.voiceId);
     const cacheKey =
@@ -1111,15 +1147,22 @@ export class AudioEngine {
         this.previewCache.set(cacheKey, cached);
       }
 
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        finishOnce();
+        return;
+      }
 
       const audio = this.audioEl;
-      if (!audio) return;
+      if (!audio) {
+        finishOnce();
+        return;
+      }
 
       if (!audio.paused && !audio.ended) {
         await this.fadeVolume(audio, this.targetVolumeFactor, 0.05, 80, controller.signal);
         if (controller.signal.aborted) {
           this.setVolumeFactor(this.targetVolumeFactor);
+          finishOnce();
           return;
         }
       }
@@ -1132,7 +1175,9 @@ export class AudioEngine {
       this.activeClientSideRate = cached.clientSideRate;
 
       audio.onended = () => {
+        if (controller.signal.aborted) return;
         this.setPlaybackState("paused");
+        finishOnce();
       };
       audio.onerror = null;
       if (audio.src === cached.url) {
@@ -1142,8 +1187,12 @@ export class AudioEngine {
       }
       this.applyPlaybackRate(settings.voiceId, settings.rate, cached.clientSideRate);
       await audio.play();
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        finishOnce();
+        return;
+      }
       this.applyPlaybackRate(settings.voiceId, settings.rate, cached.clientSideRate);
+      this.previewActive = true;
       this.isUnlocked = true;
     } catch (err) {
       this.setVolumeFactor(this.targetVolumeFactor);
@@ -1151,9 +1200,11 @@ export class AudioEngine {
         controller.signal.aborted ||
         (err instanceof DOMException && err.name === "AbortError")
       ) {
+        finishOnce();
         return;
       }
       webSpeechFallbackAdapter.speak(sampleText, settings);
+      finishOnce();
     } finally {
       if (this.previewAbort === controller) {
         this.previewAbort = null;
@@ -1204,6 +1255,11 @@ export class AudioEngine {
       onServerFallback,
       onError,
     } = params;
+
+    // Starting main narration always cancels a voice preview cleanly.
+    if (this.previewActive || this.previewAbort || this.previewOnFinished) {
+      this.stopPreviewInternal();
+    }
 
     const isOffline =
       typeof navigator !== "undefined" && navigator.onLine === false;
@@ -1455,10 +1511,7 @@ export class AudioEngine {
       this.currentAbort.abort();
       this.currentAbort = null;
     }
-    if (this.previewAbort) {
-      this.previewAbort.abort();
-      this.previewAbort = null;
-    }
+    this.stopPreviewInternal();
     if (this.stopSpeechFn) {
       this.stopSpeechFn();
       this.stopSpeechFn = null;

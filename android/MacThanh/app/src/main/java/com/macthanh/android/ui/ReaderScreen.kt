@@ -565,6 +565,7 @@ private fun TtsMiniBar(
                 val total = tts.sentences.size.coerceAtLeast(1)
                 Text(
                     text = "Câu ${tts.currentSentenceIndex + 1}/$total · ${"%.1f".format(tts.speed)}x" +
+                        (tts.selectedVoiceName.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "") +
                         (tts.sleepTimerLabel?.let { " · $it" } ?: ""),
                     style = MaterialTheme.typography.labelSmall,
                     color = theme.muted,
@@ -901,10 +902,13 @@ private fun TtsOptionsDialog(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var speedDraft by remember { mutableStateOf(settings.ttsRate.coerceIn(0.5f, 2.0f)) }
-    var pitchDraft by remember { mutableStateOf(settings.ttsPitch.coerceIn(0.5f, 2.0f)) }
+    var speedDraft by remember(settings.ttsRate) { mutableStateOf(settings.ttsRate.coerceIn(0.5f, 2.0f)) }
+    var pitchDraft by remember(settings.ttsPitch) { mutableStateOf(settings.ttsPitch.coerceIn(0.5f, 2.0f)) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = {
+        ttsManager.stopPreview()
+        onDismiss()
+    }) {
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -923,24 +927,56 @@ private fun TtsOptionsDialog(
                     fontWeight = FontWeight.Bold
                 )
 
-                val status = when {
-                    !tts.ttsReady -> "Đang khởi tạo giọng đọc của thiết bị…"
-                    !tts.vietnameseAvailable -> "Thiết bị chưa có dữ liệu giọng tiếng Việt. Hãy cài trong Cài đặt hệ thống → Ngôn ngữ & đầu ra giọng nói."
-                    else -> "Giọng tiếng Việt đã sẵn sàng."
+                val activeEngine = tts.activeEngineLabel
+                val statusText = when {
+                    tts.isActive && activeEngine != null ->
+                        "Đang đọc: ${tts.selectedVoiceName} · $activeEngine" +
+                            if (tts.usingFallback) " (dự phòng)" else ""
+                    else -> "Giọng AI đã chọn: ${tts.selectedVoiceName} · ${settings.ttsRate.coerceIn(0.5f, 2.5f).let { "%.2fx".format(it) }}"
                 }
                 Text(
-                    text = status,
+                    text = statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (tts.vietnameseAvailable) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.primary
+                )
+                val fallbackNote = when {
+                    !tts.ttsReady -> "TTS hệ thống dự phòng: đang khởi tạo…"
+                    !tts.vietnameseAvailable ->
+                        "TTS hệ thống dự phòng: thiết bị chưa có giọng tiếng Việt (vẫn đọc được khi có mạng)."
+                    else -> "TTS hệ thống dự phòng: sẵn sàng khi mất mạng."
+                }
+                Text(
+                    text = fallbackNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 tts.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
 
+                NeuralVoicePicker(
+                    selectedVoiceId = settings.ttsVoiceId,
+                    currentRate = settings.ttsRate,
+                    previewingVoiceId = tts.previewingVoiceId,
+                    previewLoading = tts.previewLoading,
+                    previewError = tts.previewError,
+                    onSelect = { voice ->
+                        onUpdateSettings {
+                            it.copy(
+                                ttsVoiceId = voice.id,
+                                ttsRate = voice.recommendedRate,
+                                ttsPitch = 1f
+                            )
+                        }
+                    },
+                    onPreview = { voice -> ttsManager.previewVoice(voice.id) },
+                    onStopPreview = { ttsManager.stopPreview() },
+                    maxListHeight = 280.dp
+                )
+
                 SliderRow(
                     label = "Tốc độ đọc",
-                    valueText = "%.1fx".format(speedDraft),
+                    valueText = "%.2fx".format(speedDraft),
                     value = speedDraft,
                     range = 0.5f..2.0f,
                     onChange = { speedDraft = it }
@@ -992,32 +1028,13 @@ private fun TtsOptionsDialog(
                     )
                 }
 
-                if (tts.voices.isNotEmpty()) {
-                    Text("Giọng đọc trên thiết bị", style = MaterialTheme.typography.labelLarge)
-                    tts.voices.take(12).forEach { voice ->
-                        val selected = settings.ttsVoice == voice.name
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onUpdateSettings { it.copy(ttsVoice = voice.name) }
-                                }
-                        ) {
-                            Text(
-                                text = (if (selected) "✓ " else "") + voice.label,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                TextButton(
+                    onClick = {
+                        ttsManager.stopPreview()
+                        onDismiss()
+                    },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
                     Text("Đóng")
                 }
             }
