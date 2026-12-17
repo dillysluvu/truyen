@@ -37,3 +37,9 @@ ios/MacThanh/build/
 /MacThanh-unsigned.ipa
 /MacThanh-Android.apk
 .mac-thanh-sync.json
+
+# Android Gradle build artifacts
+/android/MacThanh/.gradle/
+/android/MacThanh/build/
+/android/MacThanh/app/build/
+/android/MacThanh/local.properties
