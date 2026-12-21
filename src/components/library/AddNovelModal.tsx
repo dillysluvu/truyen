@@ -25,6 +25,7 @@ import {
   importBackup,
 } from "@/lib/db/database";
 import { parseImportedFile, parseTxtToChapters } from "@/lib/db/importer";
+import { stripChapterImageMarkers } from "@/lib/reading/chapterImages";
 import type {
   AIResponsePayload,
   BackupPayload,
@@ -322,6 +323,7 @@ export default function AddNovelModal({
 
       // Multi-file merge (e.g. multiple .txt chapter files selected together)
       const mergedChapters: ParsedChapterInput[] = [];
+      const mergedImages: Record<string, string> = {};
       let totalSpam = 0;
       let firstTitle = "";
       let firstAuthor: string | undefined;
@@ -339,6 +341,9 @@ export default function AddNovelModal({
           firstAuthor = parsed.suggestedAuthor;
         if (!firstCoverUrl && parsed.suggestedCoverUrl)
           firstCoverUrl = parsed.suggestedCoverUrl;
+        if (parsed.images) {
+          Object.assign(mergedImages, parsed.images);
+        }
         totalSpam += parsed.removedSpamLines;
         for (const ch of parsed.chapters) {
           mergedChapters.push({
@@ -357,6 +362,7 @@ export default function AddNovelModal({
         suggestedTitle: firstTitle || "Truyện ghép nhiều tệp",
         suggestedAuthor: firstAuthor,
         suggestedCoverUrl: firstCoverUrl,
+        images: mergedImages,
         chapters: mergedChapters,
         removedSpamLines: totalSpam,
         sourceType: "txt",
@@ -397,7 +403,9 @@ export default function AddNovelModal({
     setAiLoading(true);
     setErrorMsg(null);
     try {
-      const sampleText = activeParsed.chapters[0].paragraphs
+      const sampleText = stripChapterImageMarkers(
+        activeParsed.chapters[0].paragraphs
+      )
         .slice(0, 10)
         .join("\n");
       const res = await fetch("/api/ai", {
@@ -455,7 +463,8 @@ export default function AddNovelModal({
         const startChapter = (target?.chapterCount ?? 0) + 1;
         const added = await appendChaptersToNovel(
           effectiveTargetId,
-          activeParsed.chapters
+          activeParsed.chapters,
+          activeParsed.images
         );
         await onSuccess(
           `Đã thêm ${added} chương mới vào "${target?.title ?? "truyện"}".`,
@@ -500,6 +509,7 @@ export default function AddNovelModal({
               `Truyện đọc offline trên Mặc Thanh (${activeParsed.chapters.length} chương).`,
             coverUrl: cover.coverUrl,
             coverAccent: cover.coverAccent,
+            ...(activeParsed.images ? { images: activeParsed.images } : {}),
             status: "ongoing",
             isSeeded: false,
             ...(sourceTab === "web" && (webPreview?.sourceUrl || webUrl.trim())

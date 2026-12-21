@@ -28,6 +28,7 @@ import {
   type AICacheEntry,
 } from "@/lib/db/database";
 import type { AIActionType, AIRequestPayload, AIResponsePayload, Chapter } from "@/types/novel";
+import { stripChapterImageMarkers } from "@/lib/reading/chapterImages";
 
 interface AIAssistDrawerProps {
   open: boolean;
@@ -132,7 +133,7 @@ export function AIAssistDrawer({
           action: "summarize-chapter",
           novelTitle,
           chapterTitle: target.title,
-          content: target.paragraphs.join("\n\n").slice(0, 12000),
+          content: stripChapterImageMarkers(target.paragraphs).join("\n\n").slice(0, 12000),
         });
         const result = (data.result || "").trim();
         setResultHeading(heading);
@@ -193,7 +194,7 @@ export function AIAssistDrawer({
           novelTitle,
           chapterTitle: currentChapter.title,
           term: cleanedTerm,
-          content: currentChapter.paragraphs.join("\n\n").slice(0, 8000),
+          content: stripChapterImageMarkers(currentChapter.paragraphs).join("\n\n").slice(0, 8000),
         });
         const result = (data.result || "").trim();
         setResultHeading(`Giải thích: ${cleanedTerm}`);
@@ -342,7 +343,7 @@ export function AIAssistDrawer({
         action: "smooth-convert",
         novelTitle,
         chapterTitle: currentChapter.title,
-        content: currentChapter.paragraphs.join("\n\n").slice(0, 14000),
+        content: stripChapterImageMarkers(currentChapter.paragraphs).join("\n\n").slice(0, 14000),
       });
       const smoothed = (data.result || "")
         .split(/\n{2,}/)

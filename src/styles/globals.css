@@ -19,6 +19,7 @@
   --reader-border: #2a2f3a;
   --reader-accent: #cfa25f;
   --reader-on-accent: #121418;
+  --reader-ink-filter: invert(1) hue-rotate(180deg) brightness(1.04) contrast(0.96);
   --reader-accent-soft: rgba(207, 162, 95, 0.14);
   --reader-highlight-bg: rgba(207, 162, 95, 0.14);
   --reader-highlight-border: rgba(207, 162, 95, 0.45);
@@ -34,6 +35,7 @@
   --reader-border: #1f222a;
   --reader-accent: #c69956;
   --reader-on-accent: #000000;
+  --reader-ink-filter: invert(1) hue-rotate(180deg) brightness(1.04) contrast(0.96);
   --reader-accent-soft: rgba(198, 153, 86, 0.14);
   --reader-highlight-bg: rgba(198, 153, 86, 0.14);
   --reader-highlight-border: rgba(198, 153, 86, 0.45);
@@ -49,6 +51,7 @@
   --reader-border: #114251;
   --reader-accent: #2aa198;
   --reader-on-accent: #001820;
+  --reader-ink-filter: invert(1) hue-rotate(180deg) brightness(1.04) contrast(0.96);
   --reader-accent-soft: rgba(42, 161, 152, 0.16);
   --reader-highlight-bg: rgba(42, 161, 152, 0.15);
   --reader-highlight-border: rgba(42, 161, 152, 0.48);
@@ -64,6 +67,7 @@
   --reader-border: #d8d0b8;
   --reader-accent: #1d837b;
   --reader-on-accent: #ffffff;
+  --reader-ink-filter: none;
   --reader-accent-soft: rgba(29, 131, 123, 0.13);
   --reader-highlight-bg: rgba(29, 131, 123, 0.12);
   --reader-highlight-border: rgba(29, 131, 123, 0.42);
@@ -79,6 +83,7 @@
   --reader-border: #475258;
   --reader-accent: #a7c080;
   --reader-on-accent: #1e2428;
+  --reader-ink-filter: invert(1) hue-rotate(180deg) brightness(1.04) contrast(0.96);
   --reader-accent-soft: rgba(167, 192, 128, 0.15);
   --reader-highlight-bg: rgba(167, 192, 128, 0.14);
   --reader-highlight-border: rgba(167, 192, 128, 0.45);
@@ -94,6 +99,7 @@
   --reader-border: #434c5e;
   --reader-accent: #88c0d0;
   --reader-on-accent: #1e232c;
+  --reader-ink-filter: invert(1) hue-rotate(180deg) brightness(1.04) contrast(0.96);
   --reader-accent-soft: rgba(136, 192, 208, 0.15);
   --reader-highlight-bg: rgba(136, 192, 208, 0.14);
   --reader-highlight-border: rgba(136, 192, 208, 0.45);
@@ -109,6 +115,7 @@
   --reader-border: #45475a;
   --reader-accent: #cba6f7;
   --reader-on-accent: #1e1e2e;
+  --reader-ink-filter: invert(1) hue-rotate(180deg) brightness(1.04) contrast(0.96);
   --reader-accent-soft: rgba(203, 166, 247, 0.15);
   --reader-highlight-bg: rgba(203, 166, 247, 0.14);
   --reader-highlight-border: rgba(203, 166, 247, 0.45);
@@ -124,6 +131,7 @@
   --reader-border: #d7c7a3;
   --reader-accent: #8f5422;
   --reader-on-accent: #ffffff;
+  --reader-ink-filter: none;
   --reader-accent-soft: rgba(143, 84, 34, 0.12);
   --reader-highlight-bg: rgba(143, 84, 34, 0.12);
   --reader-highlight-border: rgba(143, 84, 34, 0.4);
@@ -139,6 +147,7 @@
   --reader-border: #bfd1ba;
   --reader-accent: #2c6b49;
   --reader-on-accent: #ffffff;
+  --reader-ink-filter: none;
   --reader-accent-soft: rgba(44, 107, 73, 0.12);
   --reader-highlight-bg: rgba(44, 107, 73, 0.12);
   --reader-highlight-border: rgba(44, 107, 73, 0.4);
@@ -154,6 +163,7 @@
   --reader-border: #dfd5cd;
   --reader-accent: #b4637a;
   --reader-on-accent: #ffffff;
+  --reader-ink-filter: none;
   --reader-accent-soft: rgba(180, 99, 122, 0.13);
   --reader-highlight-bg: rgba(180, 99, 122, 0.12);
   --reader-highlight-border: rgba(180, 99, 122, 0.4);
@@ -169,9 +179,27 @@
   --reader-border: #e2ddd3;
   --reader-accent: #9e5a1a;
   --reader-on-accent: #ffffff;
+  --reader-ink-filter: none;
   --reader-accent-soft: rgba(158, 90, 26, 0.11);
   --reader-highlight-bg: rgba(158, 90, 26, 0.1);
   --reader-highlight-border: rgba(158, 90, 26, 0.36);
+}
+
+/* Original EPUB ink accent (chapter label / dropcap) adapted per theme */
+:root,
+[data-reader-theme] {
+  --reader-book-accent: #b4513e;
+}
+
+:is(
+  [data-reader-theme="soft-dark"],
+  [data-reader-theme="oled-black"],
+  [data-reader-theme="solarized-osaka-dark"],
+  [data-reader-theme="everforest-dark"],
+  [data-reader-theme="nord"],
+  [data-reader-theme="catppuccin-mocha"]
+) {
+  --reader-book-accent: #e08a72;
 }
 
 ::selection {
@@ -328,4 +356,208 @@ textarea {
 
 ::-webkit-scrollbar-thumb:hover {
   background-color: var(--reader-muted);
+}
+
+/* Chapter illustrations & EPUB ornaments (role-styled, theme-adaptive ink) */
+.chapter-image {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin: 1.35em auto;
+  text-align: center;
+}
+
+.chapter-image img {
+  display: block;
+  height: auto;
+  max-width: 100%;
+  cursor: zoom-in;
+  transition: opacity 180ms ease, transform 220ms ease;
+  -webkit-user-drag: none;
+}
+
+.chapter-image img:hover {
+  transform: translateY(-1px);
+}
+
+.chapter-image__ink {
+  filter: var(--reader-ink-filter, none);
+}
+
+.chapter-image--art img {
+  width: 50%;
+  max-width: 13rem;
+  object-fit: contain;
+}
+
+.chapter-image--flourish {
+  margin: 0.4em auto 0.85em;
+}
+
+.chapter-image--flourish img {
+  width: 7.2rem;
+  max-width: 38%;
+}
+
+.chapter-image--scene {
+  margin: 1em auto;
+  clear: both;
+}
+
+.chapter-image--scene img {
+  width: 16%;
+  min-width: 3.6rem;
+  max-width: 9rem;
+}
+
+.chapter-image--ending {
+  margin: 1.6em auto;
+  clear: both;
+}
+
+.chapter-image--ending img {
+  width: 34%;
+  max-width: 11rem;
+}
+
+.chapter-image--crest {
+  margin: 2em auto 1.2em;
+}
+
+.chapter-image--crest img {
+  width: 48%;
+  max-width: 12rem;
+}
+
+.chapter-image--figure {
+  margin: 1.5em auto;
+  clear: both;
+}
+
+.chapter-image--figure img {
+  width: auto;
+  max-width: min(100%, 560px);
+  max-height: 78vh;
+  border-radius: 14px;
+  border: 1px solid var(--reader-border);
+  background-color: var(--reader-surface);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.22);
+}
+
+.chapter-image figcaption {
+  margin-top: 0.6em;
+  font-size: 0.78em;
+  font-style: italic;
+  color: var(--reader-muted);
+}
+
+.chapter-image--compact {
+  margin: 0.8em auto;
+}
+
+/* EPUB chapter opening (label, display title, art, flourish — matches source book) */
+.reader-chapter-head {
+  margin: 0.2em auto 1em;
+  text-align: center;
+}
+
+.reader-chapter-head--left,
+.reader-chapter-head--right {
+  text-align: left;
+}
+
+.reader-chapter-art img,
+.reader-chapter-flourish img {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: zoom-in;
+  -webkit-user-drag: none;
+}
+
+.reader-chapter-head--high .reader-chapter-art,
+.reader-chapter-head--middle .reader-chapter-art,
+.reader-chapter-head--low .reader-chapter-art {
+  width: 50%;
+  max-width: 13rem;
+  margin: 0 auto;
+}
+
+.reader-chapter-head--left .reader-chapter-art {
+  float: left;
+  width: 27%;
+  max-width: 13rem;
+  margin: 0 5% 0.5em 0;
+}
+
+.reader-chapter-head--right .reader-chapter-art {
+  float: right;
+  width: 32%;
+  max-width: 13rem;
+  margin: 0 0 0.5em 4%;
+}
+
+.reader-chapter-head--low .reader-chapter-art {
+  margin-top: 0.1em;
+}
+
+.reader-chapter-label {
+  font-size: 0.85rem;
+  line-height: 1.3;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--reader-book-accent, #b4513e);
+}
+
+.reader-chapter-title {
+  margin: 0.16em 0 0.08em;
+  font-family: var(--font-lora), Georgia, serif;
+  font-size: clamp(1.65rem, 2.4vw, 1.95rem);
+  font-weight: 400;
+  line-height: 1.28;
+  color: var(--reader-text);
+}
+
+.reader-chapter-flourish {
+  display: inline-block;
+  width: 7.2rem;
+  max-width: 38%;
+  line-height: 0;
+  vertical-align: middle;
+}
+
+/* Book-style prose for illustrated EPUBs (justify + indent + dropcap) */
+.reader-book-prose p {
+  text-align: justify;
+  text-indent: 1.25em;
+  text-justify: inter-word;
+}
+
+.reader-book-prose p.reader-opening-para {
+  text-indent: 0;
+}
+
+.reader-book-prose p.reader-clear-float {
+  clear: both;
+}
+
+.reader-dropcap {
+  float: left;
+  margin-right: 0.07em;
+  font-family: var(--font-lora), Georgia, serif;
+  font-size: 2.65em;
+  font-weight: 400;
+  line-height: 1.06;
+  color: var(--reader-book-accent, #b4513e);
+}
+
+.reader-dropcap-punct {
+  float: left;
+  margin-right: 0.04em;
+  font-family: var(--font-lora), Georgia, serif;
+  font-size: 1.35em;
+  line-height: 1.6;
+  color: var(--reader-book-accent, #b4513e);
 }

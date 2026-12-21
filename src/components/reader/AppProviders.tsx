@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { TTSProvider } from "@/lib/tts/TTSContext";
 import { CommandPalette } from "@/components/common/CommandPalette";
-import { DesktopBridge } from "@/components/common/DesktopBridge";
+import { WebShortcuts } from "@/components/common/WebShortcuts";
 import { GlobalMiniPlayer } from "@/components/audio/GlobalMiniPlayer";
 import { getSettings } from "@/lib/db/database";
 import {
@@ -101,7 +101,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       {children}
       <GlobalMiniPlayer />
       <CommandPalette />
-      <DesktopBridge />
+      <WebShortcuts />
       <BlueLightOverlay percent={blueLightFilter} />
     </TTSProvider>
   );

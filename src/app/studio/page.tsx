@@ -41,6 +41,7 @@ import {
 } from "@/lib/db/database";
 import { buildGeneratedCoverSvg } from "@/lib/db/coverGenerator";
 import { parseImportedFile, parseTxtToChapters } from "@/lib/db/importer";
+import { stripChapterImageMarkers } from "@/lib/reading/chapterImages";
 import { createLocalSyncCode, importSyncCode } from "@/lib/db/syncCode";
 import type {
   AIActionType,
@@ -246,7 +247,9 @@ export default function StudioPage() {
     setStatusMessage(null);
 
     try {
-      const sampleText = parsedImport.chapters[0].paragraphs
+      const sampleText = stripChapterImageMarkers(
+        parsedImport.chapters[0].paragraphs
+      )
         .slice(0, 8)
         .join("\n");
       const res = await fetch("/api/ai", {
@@ -297,7 +300,8 @@ export default function StudioPage() {
         }
         const addedCount = await appendChaptersToNovel(
           targetNovelId,
-          parsedImport.chapters
+          parsedImport.chapters,
+          parsedImport.images
         );
         await refreshData();
         setParsedImport(null);
@@ -331,6 +335,7 @@ export default function StudioPage() {
               newDescription.trim() || "Truyện đọc offline trên Mặc Thanh.",
             coverUrl: finalCoverUrl,
             coverAccent: generatedCover.coverAccent,
+            ...(parsedImport.images ? { images: parsedImport.images } : {}),
             status: "ongoing",
             isSeeded: false,
           },
@@ -479,10 +484,13 @@ export default function StudioPage() {
     setStatusMessage(null);
 
     try {
+      const cleanChapterParagraphs = stripChapterImageMarkers(
+        selectedChapter.paragraphs
+      );
       const content =
         workbenchAction === "smooth-convert"
-          ? selectedChapter.paragraphs.slice(0, 4).join("\n\n")
-          : selectedChapter.paragraphs.join("\n\n");
+          ? cleanChapterParagraphs.slice(0, 4).join("\n\n")
+          : cleanChapterParagraphs.join("\n\n");
 
       const res = await fetch("/api/ai", {
         method: "POST",

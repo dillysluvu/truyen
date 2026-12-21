@@ -473,6 +473,7 @@ export default function LibraryClient() {
               description: res.suggestedDescription || "",
               coverUrl: cover.coverUrl,
               coverAccent: cover.coverAccent,
+              ...(res.images ? { images: res.images } : {}),
               status: "ongoing",
             },
             res.chapters

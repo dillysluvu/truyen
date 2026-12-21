@@ -718,3 +718,91 @@ describe("stripDuplicateChapterTitle", () => {
     }
   });
 });
+
+describe("EPUB chapter illustrations", () => {
+  it("extracts shared images once per novel and replaces <img> with role markers while keeping heading stripping intact", async () => {
+    const zip = new JSZip();
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+    zip.file(
+      "META-INF/container.xml",
+      `<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`
+    );
+    zip.file(
+      "OEBPS/content.opf",
+      `<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Truyện Có Hình</dc:title></metadata>
+        <manifest>
+          <item id="art" href="images/mountain.png" media-type="image/png"/>
+          <item id="scene" href="images/scene-break.png" media-type="image/png"/>
+          <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+          <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+        </manifest>
+        <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
+      </package>`
+    );
+    zip.file("OEBPS/images/mountain.png", tinyPngBase64, { base64: true });
+    zip.file("OEBPS/images/scene-break.png", tinyPngBase64, { base64: true });
+    zip.file(
+      "OEBPS/ch1.xhtml",
+      `<html><head><title>Chương 1: Kinh Trập</title></head><body>
+        <div class="head high"><img class="art" src="images/mountain.png" alt=""/><div class="label">Chương 1</div><h1>Kinh Trập</h1></div>
+        <p>Mùng hai tháng hai, rồng ngẩng đầu, thiếu niên trong ngõ Nê Bình soi nến khắp xà nhà vách tường để xua đuổi rắn rết bọ cạp trong đêm dài.</p>
+        <div class="scene-break"><img class="scene-ornament" src="images/scene-break.png" alt=""/></div>
+        <p>Trần Bình An bước ra sân, ngẩng đầu nhìn bầu trời sao rực rỡ trên cao và lặng lẽ nghĩ về tương lai của mình.</p>
+      </body></html>`
+    );
+    zip.file(
+      "OEBPS/ch2.xhtml",
+      `<html><head><title>Chương 2: Nói Toạc</title></head><body>
+        <div class="head right"><img class="art" src="images/mountain.png" alt=""/><h1>Chương 2: Nói Toạc</h1></div>
+        <p>Tống Tập Tân dẫn tỳ nữ tới dưới gốc cây hòe già, nơi người dân trong thị trấn tụ tập nghe kể chuyện cổ tích về chân long.</p>
+      </body></html>`
+    );
+
+    const buf = await zip.generateAsync({ type: "arraybuffer" });
+    const result = await parseEpubBuffer(buf, "co-hinh.epub");
+
+    expect(result.chapters).toHaveLength(2);
+    expect(result.images).toBeDefined();
+    expect(Object.keys(result.images ?? {}).sort()).toEqual([
+      "oebps/images/mountain.png",
+      "oebps/images/scene-break.png",
+    ]);
+    expect(result.images?.["oebps/images/mountain.png"]).toBe(
+      `data:image/png;base64,${tinyPngBase64}`
+    );
+
+    const ch1Paragraphs = result.chapters[0].paragraphs;
+    expect(ch1Paragraphs[0]).toBe("[[img:art:oebps/images/mountain.png]]");
+    expect(ch1Paragraphs).not.toContain("Chương 1");
+    expect(ch1Paragraphs).not.toContain("Kinh Trập");
+    expect(ch1Paragraphs).toContain(
+      "[[img:scene:oebps/images/scene-break.png]]"
+    );
+    expect(ch1Paragraphs.join(" ")).toContain("Trần Bình An");
+
+    const ch2Paragraphs = result.chapters[1].paragraphs;
+    expect(ch2Paragraphs[0]).toBe("[[img:art~right:oebps/images/mountain.png]]");
+    expect(ch2Paragraphs.join(" ")).not.toContain("Chương 2: Nói Toạc");
+    // Markers are not prose words
+    expect(result.chapters[0].wordCount).toBeGreaterThan(20);
+    expect(result.chapters[0].wordCount).toBeLessThan(80);
+  });
+
+  it("stripDuplicateChapterTitle ignores leading image markers when stripping duplicate headings", () => {
+    const stripped = stripDuplicateChapterTitle("Chương 1: Kinh Trập", [
+      "[[img:art:oebps/images/mountain.png]]",
+      "Chương 1",
+      "Kinh Trập",
+      "[[img:flourish:oebps/images/title-flourish.png]]",
+      "Mùng hai tháng hai, rồng ngẩng đầu.",
+    ]);
+    expect(stripped).toEqual([
+      "[[img:art:oebps/images/mountain.png]]",
+      "[[img:flourish:oebps/images/title-flourish.png]]",
+      "Mùng hai tháng hai, rồng ngẩng đầu.",
+    ]);
+  });
+});

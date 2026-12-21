@@ -33,7 +33,7 @@
    - Luôn trả về `Content-Type: audio/mpeg`, `Accept-Ranges: bytes`, `Content-Length`, và hỗ trợ HTTP `Range: bytes=start-end` (`206 Partial Content`) vì Safari/iOS AVPlayer thường gửi range request trước khi phát.
 3. **Sleep Timer an toàn cho iOS:**
    - Hỗ trợ `15`, `30`, `45`, `60` phút, `Hết chương hiện tại`, và số phút tùy chỉnh.
-   - 10 giây cuối giảm `audio.volume` dần trên Desktop/Android; trên iOS (nơi `audio.volume` chỉ đọc), không ngắt nguồn âm bằng Web Audio Graph gây chết chạy nền — hiển thị trạng thái đang hạ âm và dừng sạch khi đếm về `0`.
+   - 10 giây cuối giảm `audio.volume` dần trên trình duyệt Desktop; trên iOS (nơi `audio.volume` chỉ đọc), không ngắt nguồn âm bằng Web Audio Graph gây chết chạy nền — hiển thị trạng thái đang hạ âm và dừng sạch khi đếm về `0`.
 4. **Media Session API:**
    - Cập nhật `navigator.mediaSession.metadata` với ảnh bìa dạng **PNG DataURL** (tạo qua canvas từ bìa truyện hoặc fallback `/icons/icon-512.png`, vì iOS không hiển thị `image/svg+xml` trên màn hình khóa).
    - Gắn đầy đủ handler: `play`, `pause`, `previoustrack` (chương trước), `nexttrack` (chương sau), `seekbackward` (lùi 1 đoạn), `seekforward` (tiến 1 đoạn).

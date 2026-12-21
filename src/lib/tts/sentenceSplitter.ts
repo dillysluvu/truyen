@@ -1,4 +1,5 @@
 import type { TTSParagraphSpan, TTSSentence } from "@/types/novel";
+import { isChapterImageMarker } from "@/lib/reading/chapterImages";
 
 const MAX_SENTENCE_CHARS = 260;
 
@@ -86,7 +87,7 @@ export function splitVietnameseSentences(paragraphs: string[]): TTSSentence[] {
 
   for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
     const rawParagraph = paragraphs[pIdx];
-    if (!rawParagraph) continue;
+    if (!rawParagraph || isChapterImageMarker(rawParagraph)) continue;
 
     const normalized = rawParagraph.replace(/\s+/g, " ").trim();
     if (!normalized) continue;

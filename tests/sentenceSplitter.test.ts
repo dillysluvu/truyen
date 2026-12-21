@@ -346,3 +346,20 @@ describe("splitSwitchHeadChunk", () => {
     }
   });
 });
+
+describe("splitVietnameseSentences with chapter image markers", () => {
+  it("skips illustration markers while preserving paragraph indexes for TTS highlighting", () => {
+    const result = splitVietnameseSentences([
+      "[[img:art:oebps/images/mountain.png]]",
+      "Đoạn một câu một.",
+      "[[img:scene:oebps/images/scene-break.png]]",
+      "Đoạn ba câu một. Đoạn ba câu hai.",
+    ]);
+    expect(result.map((s) => s.text)).toEqual([
+      "Đoạn một câu một.",
+      "Đoạn ba câu một.",
+      "Đoạn ba câu hai.",
+    ]);
+    expect(result.map((s) => s.paragraphIndex)).toEqual([1, 3, 3]);
+  });
+});

@@ -300,6 +300,8 @@ export interface Novel {
   description: string;
   coverUrl: string; // Data URL (SVG or PNG) or /covers/... path
   coverAccent: string; // Hex accent for cards & fallback cover
+  /** Shared chapter illustrations keyed by EPUB path, referenced by [[img:role:key]] paragraphs */
+  images?: Record<string, string>;
   status: "ongoing" | "completed";
   chapterCount: number;
   sourceUrl?: string;
@@ -655,6 +657,8 @@ export interface ParsedImportResult {
   suggestedAuthor?: string;
   suggestedDescription?: string;
   suggestedCoverUrl?: string;
+  /** Shared chapter illustrations keyed by EPUB path */
+  images?: Record<string, string>;
   chapters: ParsedChapterInput[];
   removedSpamLines: number;
   sourceType: "txt" | "epub" | "json";

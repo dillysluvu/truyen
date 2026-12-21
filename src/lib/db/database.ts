@@ -1,6 +1,7 @@
 import Dexie, { type Table } from "dexie";
 import { SEED_CHAPTERS, SEED_NOVELS } from "@/data/seedNovels";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
+import { isChapterImageMarker } from "@/lib/reading/chapterImages";
 import {
   DEFAULT_READER_SETTINGS,
   DEFAULT_TTS_SETTINGS,
@@ -270,6 +271,7 @@ export async function saveSettings(
 
 function countWords(paragraphs: string[]): number {
   return paragraphs
+    .filter((paragraph) => !isChapterImageMarker(paragraph))
     .join(" ")
     .trim()
     .split(/\s+/)
@@ -314,7 +316,8 @@ export async function addNovelWithChapters(
 
 export async function appendChaptersToNovel(
   novelId: string,
-  chapters: ParsedChapterInput[]
+  chapters: ParsedChapterInput[],
+  images?: Record<string, string>
 ): Promise<number> {
   if (chapters.length === 0) return 0;
 
@@ -346,6 +349,9 @@ export async function appendChaptersToNovel(
     await db.novels.update(novelId, {
       chapterCount: existing.length + newChapters.length,
       updatedAt: now,
+      ...(images && Object.keys(images).length > 0
+        ? { images: { ...(novel.images ?? {}), ...images } }
+        : {}),
     });
 
     return newChapters.length;

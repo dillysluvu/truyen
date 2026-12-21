@@ -1,0 +1,22 @@
+# Needs the sample EPUB copied to this path (kept outside the repo snapshot):
+#   cp "Kiếm Lai - Phong Hỏa Hí Chư Hầu.epub" /tmp/opencode/bench-kiemlai.epub
+[[workload]]
+name = "epub-import"
+run = [
+  "node",
+  "--disable-warning=ExperimentalWarning",
+  "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+  "--experimental-loader",
+  "./scripts/alias-loader.mjs",
+  "./scripts/bench-import.mts",
+  "/tmp/opencode/bench-kiemlai.epub",
+]
+timeout = "120s"
+
+[checks]
+typecheck = ["npm", "run", "typecheck"]
+test = ["npm", "test"]
+
+[proof]
+runs = 3
+min_gain = "3%"

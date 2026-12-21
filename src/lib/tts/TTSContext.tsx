@@ -28,6 +28,7 @@ import {
   saveSettings,
 } from "@/lib/db/database";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
+import { stripChapterImageMarkers } from "@/lib/reading/chapterImages";
 import { getOfflineAudio, saveOfflineAudio } from "./offlineVault";
 import {
   groupSentencesForProTTS,
@@ -1613,7 +1614,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           const fullText = truncateAtWordBoundary(
             [
               chapter.title,
-              ...stripDuplicateChapterTitle(chapter.title, chapter.paragraphs),
+              ...stripChapterImageMarkers(
+                stripDuplicateChapterTitle(chapter.title, chapter.paragraphs)
+              ),
             ].join("\n\n"),
             1900
           );

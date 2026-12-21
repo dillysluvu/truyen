@@ -195,16 +195,7 @@ export function CommandPalette() {
         searchHaystack: foldVi("toan man hinh fullscreen f11 zen"),
         iconKind: "action",
         onSelect: closeAnd(async () => {
-          const tauri = (
-            window as unknown as {
-              __TAURI_INTERNALS__?: {
-                invoke: (cmd: string) => Promise<unknown>;
-              };
-            }
-          ).__TAURI_INTERNALS__;
-          if (tauri) {
-            await tauri.invoke("toggle_fullscreen").catch(() => {});
-          } else if (!document.fullscreenElement) {
+          if (!document.fullscreenElement) {
             await document.documentElement.requestFullscreen().catch(() => {});
           } else {
             await document.exitFullscreen().catch(() => {});

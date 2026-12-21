@@ -26,6 +26,13 @@ import {
 } from "@/lib/db/database";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import {
+  isChapterImageMarker,
+  parseChapterImageMarker,
+  resolveChapterOpening,
+  type ChapterOpening,
+  type ParsedChapterImageMarker,
+} from "@/lib/reading/chapterImages";
+import {
   useTTSReaderControls,
   useTTSReaderState,
 } from "@/lib/tts/TTSContext";
@@ -69,32 +76,215 @@ const FONT_CLASS_MAP: Record<ReaderFontId, string> = {
   "be-vietnam-pro": "font-reader-be-vietnam",
 };
 
+function splitChapterTitleForDisplay(rawTitle: string): {
+  label: string;
+  title: string;
+} {
+  const clean = rawTitle.replace(/\s+/g, " ").trim();
+  const chapterMatch = clean.match(
+    /^((?:(?:Quyển|Tập|Phần)\s*(?:thứ\s*)?\d+\s*[:.·–—-]\s*)?(?:Chương|Hồi|Tiết|Chapter)\s*(?:thứ\s*)?\d+)\s*[:.·–—-]\s*(.+)$/i
+  );
+  if (chapterMatch) {
+    return { label: chapterMatch[1].trim(), title: chapterMatch[2].trim() };
+  }
+  const chapterOnly = clean.match(
+    /^((?:(?:Quyển|Tập|Phần)\s*(?:thứ\s*)?\d+\s*[:.·–—-]\s*)?(?:Chương|Hồi|Tiết|Chapter)\s*(?:thứ\s*)?\d+)\s*$/i
+  );
+  if (chapterOnly) {
+    return { label: chapterOnly[1].trim(), title: "" };
+  }
+  const volumeMatch = clean.match(
+    /^((?:Quyển|Tập|Phần)\s*(?:thứ\s*)?\d+)\s*[:.·–—-]\s*(.+)$/i
+  );
+  if (volumeMatch) {
+    return { label: volumeMatch[1].trim(), title: volumeMatch[2].trim() };
+  }
+  return { label: "", title: clean };
+}
+
+function renderDropcapParagraph(text: string): React.ReactNode {
+  const match = text.match(/^([“"«]?)(\p{L})([\s\S]*)$/u);
+  if (!match) return text;
+  return (
+    <>
+      {match[1] && (
+        <span className="reader-dropcap-punct" aria-hidden="true">
+          {match[1]}
+        </span>
+      )}
+      <span className="reader-dropcap" aria-hidden="true">
+        {match[2]}
+      </span>
+      {match[3]}
+    </>
+  );
+}
+
+function ChapterOpeningImage({
+  marker,
+  images,
+  onOpenImage,
+  variant,
+}: {
+  marker: ParsedChapterImageMarker;
+  images?: Record<string, string>;
+  onOpenImage: (src: string, alt: string, isInk: boolean) => void;
+  variant: "art" | "flourish";
+}) {
+  const src = images?.[marker.key];
+  if (!src) return null;
+  const alt = marker.alt ?? "";
+  const img = (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={alt}
+      className="chapter-image__ink"
+      loading="eager"
+      decoding="async"
+      draggable={false}
+      onClick={() => onOpenImage(src, alt, true)}
+    />
+  );
+  if (variant === "flourish") {
+    return <span className="reader-chapter-flourish">{img}</span>;
+  }
+  return <div className="reader-chapter-art">{img}</div>;
+}
+
+function ChapterOpeningHeader({
+  chapter,
+  opening,
+  images,
+  onOpenImage,
+}: {
+  chapter: Chapter;
+  opening: ChapterOpening;
+  images?: Record<string, string>;
+  onOpenImage: (src: string, alt: string, isInk: boolean) => void;
+}) {
+  const { label, title } = splitChapterTitleForDisplay(chapter.title);
+  const { layout, art, flourish } = opening;
+  const labelEl = label ? (
+    <div className="reader-chapter-label">{label}</div>
+  ) : null;
+  const titleEl = title ? <h1 className="reader-chapter-title">{title}</h1> : null;
+  const artEl = art ? (
+    <ChapterOpeningImage
+      key={`art-${art.key}`}
+      marker={art}
+      images={images}
+      onOpenImage={onOpenImage}
+      variant="art"
+    />
+  ) : null;
+  const flourishEl = flourish ? (
+    <ChapterOpeningImage
+      key={`flourish-${flourish.key}`}
+      marker={flourish}
+      images={images}
+      onOpenImage={onOpenImage}
+      variant="flourish"
+    />
+  ) : null;
+
+  return (
+    <header className={`reader-chapter-head reader-chapter-head--${layout}`}>
+      {layout === "middle" ? (
+        <>
+          {labelEl}
+          {artEl}
+          {titleEl}
+          {flourishEl}
+        </>
+      ) : layout === "low" ? (
+        <>
+          {labelEl}
+          {flourishEl}
+          {titleEl}
+          {artEl}
+        </>
+      ) : (
+        <>
+          {artEl}
+          {labelEl}
+          {titleEl}
+          {flourishEl}
+        </>
+      )}
+    </header>
+  );
+}
+
 interface ChapterParagraphListProps {
   chapterId: string;
   paragraphs: string[];
+  novelImages?: Record<string, string>;
   bookmarkedParagraphSet: Set<number>;
   fontClassName: string;
   fontSize: number;
   lineHeight: number;
   paragraphSpacing: number;
+  openingMarkerCount: number;
+  bookLayout: boolean;
+  flowAroundHeader: boolean;
   articleRef: React.RefObject<HTMLElement | null>;
   registerParagraphRef: (idx: number, el: HTMLParagraphElement | null) => void;
   onStartTTSFromParagraph: (idx: number) => void;
   onDoubleTapParagraph: (idx: number) => void;
+  onOpenImage: (src: string, alt: string, isInk: boolean) => void;
+}
+
+function ChapterImageFigure({
+  marker,
+  images,
+  onOpenImage,
+  compact = false,
+}: {
+  marker: ParsedChapterImageMarker;
+  images?: Record<string, string>;
+  onOpenImage: (src: string, alt: string, isInk: boolean) => void;
+  compact?: boolean;
+}) {
+  const src = images?.[marker.key];
+  if (!src) return null;
+  const alt = marker.alt ?? "";
+  const isInk = marker.role !== "figure";
+  return (
+    <figure
+      className={`chapter-image chapter-image--${marker.role}${compact ? " chapter-image--compact" : ""}`}
+    >
+      <img
+        src={src}
+        alt={alt}
+        className={isInk ? "chapter-image__ink" : undefined}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onClick={() => onOpenImage(src, alt, isInk)}
+      />
+      {alt && marker.role === "figure" && <figcaption>{alt}</figcaption>}
+    </figure>
+  );
 }
 
 const ChapterParagraphList = React.memo(function ChapterParagraphList({
   chapterId,
   paragraphs,
+  novelImages,
   bookmarkedParagraphSet,
   fontClassName,
   fontSize,
   lineHeight,
   paragraphSpacing,
+  openingMarkerCount,
+  bookLayout,
+  flowAroundHeader,
   articleRef,
   registerParagraphRef,
   onStartTTSFromParagraph,
   onDoubleTapParagraph,
+  onOpenImage,
 }: ChapterParagraphListProps) {
   const lastTapRef = useRef<{
     idx: number;
@@ -229,39 +419,82 @@ const ChapterParagraphList = React.memo(function ChapterParagraphList({
     [onStartTTSFromParagraph]
   );
 
+  const bodySpacingEm = bookLayout
+    ? Math.min(paragraphSpacing * 0.25, 0.6)
+    : paragraphSpacing;
+
   return (
     <article
       ref={articleRef}
       onMouseDown={handleMouseDown}
       onDoubleClick={handleDoubleClick}
       onTouchEnd={handleTouchEnd}
-      className={`${fontClassName} select-text`}
+      className={`${fontClassName}${bookLayout ? " reader-book-prose" : ""} select-text`}
       style={{
         fontSize: `${fontSize}px`,
         lineHeight,
       }}
     >
       {paragraphs.map((paragraph, idx) => {
+        if (idx < openingMarkerCount) return null;
+
+        const imageMarker = parseChapterImageMarker(paragraph);
+        if (imageMarker) {
+          return (
+            <div
+              key={`${chapterId}-img-${idx}`}
+              style={{ marginBottom: bookLayout ? 0 : `${paragraphSpacing}em` }}
+            >
+              <ChapterImageFigure
+                marker={imageMarker}
+                images={novelImages}
+                onOpenImage={onOpenImage}
+              />
+            </div>
+          );
+        }
+
         const isBookmarked = bookmarkedParagraphSet.has(idx);
+        const isOpening = idx === openingMarkerCount;
+        const skipContainment =
+          bookLayout && flowAroundHeader && idx < openingMarkerCount + 10;
+        const wrapperClass = skipContainment
+          ? "group relative"
+          : "cv-paragraph group relative";
+        const paragraphClass = bookLayout
+          ? `reader-book-p${isOpening ? " reader-opening-para" : ""}${
+              idx === openingMarkerCount + 1 ? " reader-clear-float" : ""
+            }`
+          : "rounded-xl px-2 py-0.5";
 
         return (
           <div
             key={`${chapterId}-p-${idx}`}
-            className="cv-paragraph group relative"
-            style={{ marginBottom: `${paragraphSpacing}em` }}
+            className={wrapperClass}
+            style={{ marginBottom: `${bodySpacingEm}em` }}
           >
             <p
               ref={(el) => registerParagraphRef(idx, el)}
               data-paragraph-index={idx}
-              className="rounded-xl px-2 py-0.5"
-              style={{
-                backgroundColor: "transparent",
-                borderLeft: isBookmarked
-                  ? "3px solid var(--reader-accent)"
-                  : "3px solid transparent",
-              }}
+              className={paragraphClass}
+              style={
+                bookLayout
+                  ? {
+                      backgroundColor: isBookmarked
+                        ? "var(--reader-highlight-bg)"
+                        : "transparent",
+                    }
+                  : {
+                      backgroundColor: "transparent",
+                      borderLeft: isBookmarked
+                        ? "3px solid var(--reader-accent)"
+                        : "3px solid transparent",
+                    }
+              }
             >
-              {paragraph}
+              {bookLayout && isOpening
+                ? renderDropcapParagraph(paragraph)
+                : paragraph}
             </p>
 
             {/* Quick TTS listen-from-paragraph button on hover/focus */}
@@ -822,6 +1055,27 @@ export function ReaderShell({
     null
   );
   const [useSmoothedView, setUseSmoothedView] = useState<boolean>(false);
+  const [lightboxImage, setLightboxImage] = useState<{
+    src: string;
+    alt: string;
+    isInk: boolean;
+  } | null>(null);
+
+  const handleOpenImage = useCallback(
+    (src: string, alt: string, isInk: boolean) => {
+      setLightboxImage({ src, alt, isInk });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLightboxImage(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxImage]);
 
   const articleRef = useRef<HTMLElement | null>(null);
   const [currentPage, setCurrentPage] = useState(0);
@@ -832,7 +1086,6 @@ export function ReaderShell({
   const ttsParagraphIndexRef = useRef<number>(initialParaIndex);
   const scrollPercentRef = useRef<number>(initialScrollPct);
   const scrollProgressBarRef = useRef<HTMLDivElement | null>(null);
-  const scrollPercentTextRef = useRef<HTMLSpanElement | null>(null);
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoredScrollRef = useRef<boolean>(false);
@@ -890,6 +1143,19 @@ export function ReaderShell({
     return stripDuplicateChapterTitle(chapter.title, rawParagraphs);
   }, [chapter.paragraphs, chapter.title, smoothedParagraphs, useSmoothedView]);
 
+  const chapterOpening = useMemo(
+    () => resolveChapterOpening(displayedParagraphs),
+    [displayedParagraphs]
+  );
+  const isIllustratedBook = useMemo(
+    () => Boolean(novel.images && Object.keys(novel.images).length > 0),
+    [novel.images]
+  );
+  const bookLayout = isIllustratedBook || chapterOpening.count > 0;
+  const flowAroundHeader =
+    bookLayout &&
+    (chapterOpening.layout === "left" || chapterOpening.layout === "right");
+
   const pagedPages = useMemo(() => {
     const pages: Array<Array<{ text: string; idx: number }>> = [];
     let current: Array<{ text: string; idx: number }> = [];
@@ -897,7 +1163,8 @@ export function ReaderShell({
     const maxCharsPerPage = 1400;
 
     displayedParagraphs.forEach((text, idx) => {
-      const len = text.length;
+      if (idx < chapterOpening.count) return;
+      const len = isChapterImageMarker(text) ? 220 : text.length;
       if (current.length > 0 && charCount + len > maxCharsPerPage) {
         pages.push(current);
         current = [];
@@ -908,7 +1175,7 @@ export function ReaderShell({
     });
     if (current.length > 0) pages.push(current);
     return pages.length > 0 ? pages : [[]];
-  }, [displayedParagraphs]);
+  }, [displayedParagraphs, chapterOpening.count]);
 
   useEffect(() => {
     setCurrentPage(0);
@@ -1240,18 +1507,6 @@ export function ReaderShell({
   const handleToggleFullscreen = useCallback(async () => {
     if (typeof document === "undefined") return;
     try {
-      const tauri = (
-        window as unknown as {
-          __TAURI_INTERNALS__?: {
-            invoke: (cmd: string) => Promise<boolean>;
-          };
-        }
-      ).__TAURI_INTERNALS__;
-      if (tauri && typeof tauri.invoke === "function") {
-        const nextFs = await tauri.invoke("toggle_fullscreen");
-        setIsFullscreen(Boolean(nextFs));
-        return;
-      }
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
         setIsFullscreen(true);
@@ -1370,9 +1625,6 @@ export function ReaderShell({
 
       if (pct !== scrollPercentRef.current) {
         scrollPercentRef.current = pct;
-        if (scrollPercentTextRef.current) {
-          scrollPercentTextRef.current.textContent = `${pct}%`;
-        }
         scheduleProgressSave();
       }
     };
@@ -1772,7 +2024,7 @@ export function ReaderShell({
         {/* Reading Content */}
         <main
           onClick={handleContentAreaClick}
-          className="mx-auto w-full flex-1 pt-20 sm:pt-24"
+          className="mx-auto w-full flex-1 pt-20"
           style={{
             maxWidth: `${settings.contentWidth}px`,
             paddingLeft: `${settings.pageMargin}px`,
@@ -1780,77 +2032,18 @@ export function ReaderShell({
             paddingBottom: extraBottomPadding,
           }}
         >
-          {/* Chapter Opening Header (Fine-print editorial book typography) */}
-          <div className="mb-11 pt-5 text-center sm:mb-12 sm:pt-7">
+          <ChapterOpeningHeader
+            chapter={chapter}
+            opening={chapterOpening}
+            images={novel.images}
+            onOpenImage={handleOpenImage}
+          />
+          {useSmoothedView && smoothedParagraphs && (
             <div
-              className="mb-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs font-medium tabular-nums sm:text-[13px]"
-              style={{ color: "var(--reader-muted)" }}
+              className="mb-5 flex justify-center"
             >
-              <span>
-                Chương {chapter.index} / {chapters.length}
-              </span>
-              <span aria-hidden="true" className="opacity-50">
-                ·
-              </span>
-              <span>{chapter.wordCount.toLocaleString("vi-VN")} chữ</span>
-              <span aria-hidden="true" className="opacity-50">
-                ·
-              </span>
-              <span ref={scrollPercentTextRef}>{initialScrollPct}%</span>
-            </div>
-            <h1
-              className={`mx-auto max-w-2xl text-2xl font-bold leading-[1.3] tracking-[-0.015em] sm:text-[32px] sm:leading-[1.25] ${FONT_CLASS_MAP[settings.fontFamily]}`}
-            >
-              {chapter.title}
-            </h1>
-            {/* Bespoke minimalist editorial ornament */}
-            <div
-              className="mt-5 flex items-center justify-center gap-3.5"
-              aria-hidden="true"
-            >
-              <span
-                className="h-px w-14 sm:w-20"
-                style={{
-                  background:
-                    "linear-gradient(90deg, transparent, color-mix(in srgb, var(--reader-accent) 48%, transparent))",
-                }}
-              />
-              <svg
-                width="22"
-                height="14"
-                viewBox="0 0 24 14"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                style={{ color: "var(--reader-accent)", opacity: 0.55 }}
-              >
-                <path
-                  d="M12 11.5C9.6 9.9 6.6 9.3 3.2 9.7V3.2C6.6 2.8 9.6 3.5 12 5.2C14.4 3.5 17.4 2.8 20.8 3.2V9.7C17.4 9.3 14.4 9.9 12 11.5Z"
-                  stroke="currentColor"
-                  strokeWidth="1.25"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M12 5.2V11.5"
-                  stroke="currentColor"
-                  strokeWidth="1.15"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M12 0.8L13.4 2.2L12 3.6L10.6 2.2L12 0.8Z"
-                  fill="currentColor"
-                />
-              </svg>
-              <span
-                className="h-px w-14 sm:w-20"
-                style={{
-                  background:
-                    "linear-gradient(270deg, transparent, color-mix(in srgb, var(--reader-accent) 48%, transparent))",
-                }}
-              />
-            </div>
-            {useSmoothedView && smoothedParagraphs && (
               <div
-                className="mt-4 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold"
                 style={{
                   backgroundColor:
                     "var(--reader-accent-soft, var(--reader-highlight-bg))",
@@ -1862,35 +2055,75 @@ export function ReaderShell({
                 <Sparkles className="h-3.5 w-3.5" />
                 Đang hiển thị bản AI biên tập mượt
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Memoized Paragraphs (Zero re-renders on scroll / TTS / sleepTimer) */}
           {settings.readingMode === "paged" ? (
             <div className="relative">
               <div
-                className="min-h-[62vh] select-text"
+                className={`${FONT_CLASS_MAP[settings.fontFamily]} ${bookLayout ? "reader-book-prose " : ""}min-h-[62vh] select-text`}
                 style={{
                   fontSize: `${settings.fontSize}px`,
                   lineHeight: settings.lineHeight,
                 }}
               >
-                {(pagedPages[currentPage] ?? []).map(({ text, idx }) => (
-                  <p
-                    key={`${chapter.id}-paged-${idx}`}
-                    ref={(el) => registerParagraphRef(idx, el)}
-                    data-paragraph-index={idx}
-                    className={`${FONT_CLASS_MAP[settings.fontFamily]} rounded-xl px-2 py-0.5`}
-                    style={{
-                      marginBottom: `${settings.paragraphSpacing}em`,
-                      borderLeft: bookmarkedParagraphSet.has(idx)
-                        ? "3px solid var(--reader-accent)"
-                        : "3px solid transparent",
-                    }}
-                  >
-                    {text}
-                  </p>
-                ))}
+                {(pagedPages[currentPage] ?? []).map(({ text, idx }) => {
+                  const imageMarker = parseChapterImageMarker(text);
+                  if (imageMarker) {
+                    return (
+                      <div
+                        key={`${chapter.id}-paged-img-${idx}`}
+                        style={{
+                          marginBottom: bookLayout
+                            ? 0
+                            : `${settings.paragraphSpacing}em`,
+                        }}
+                      >
+                        <ChapterImageFigure
+                          marker={imageMarker}
+                          images={novel.images}
+                          onOpenImage={handleOpenImage}
+                          compact
+                        />
+                      </div>
+                    );
+                  }
+                  const isOpening = idx === chapterOpening.count;
+                  const isBookmarked = bookmarkedParagraphSet.has(idx);
+                  return (
+                    <p
+                      key={`${chapter.id}-paged-${idx}`}
+                      ref={(el) => registerParagraphRef(idx, el)}
+                      data-paragraph-index={idx}
+                      className={
+                        bookLayout
+                          ? `reader-book-p${isOpening ? " reader-opening-para" : ""}`
+                          : `${FONT_CLASS_MAP[settings.fontFamily]} rounded-xl px-2 py-0.5`
+                      }
+                      style={{
+                        marginBottom: bookLayout
+                          ? `${Math.min(settings.paragraphSpacing * 0.25, 0.6)}em`
+                          : `${settings.paragraphSpacing}em`,
+                        ...(bookLayout
+                          ? {
+                              backgroundColor: isBookmarked
+                                ? "var(--reader-highlight-bg)"
+                                : "transparent",
+                            }
+                          : {
+                              borderLeft: isBookmarked
+                                ? "3px solid var(--reader-accent)"
+                                : "3px solid transparent",
+                            }),
+                      }}
+                    >
+                      {bookLayout && isOpening
+                        ? renderDropcapParagraph(text)
+                        : text}
+                    </p>
+                  );
+                })}
               </div>
 
               {/* Left / Right tap zones */}
@@ -1951,15 +2184,20 @@ export function ReaderShell({
               <ChapterParagraphList
                 chapterId={chapter.id}
                 paragraphs={displayedParagraphs}
+                novelImages={novel.images}
                 bookmarkedParagraphSet={bookmarkedParagraphSet}
                 fontClassName={FONT_CLASS_MAP[settings.fontFamily]}
                 fontSize={settings.fontSize}
                 lineHeight={settings.lineHeight}
                 paragraphSpacing={settings.paragraphSpacing}
+                openingMarkerCount={chapterOpening.count}
+                bookLayout={bookLayout}
+                flowAroundHeader={flowAroundHeader}
                 articleRef={articleRef}
                 registerParagraphRef={registerParagraphRef}
                 onStartTTSFromParagraph={handleStartTTS}
                 onDoubleTapParagraph={handleDoubleTapParagraph}
+                onOpenImage={handleOpenImage}
               />
 
               {/* Floating Hands-Free Auto-Scroll Pill */}
@@ -2272,6 +2510,34 @@ export function ReaderShell({
             <Play className="h-3.5 w-3.5 shrink-0" />
             <span>Nghe từ đây</span>
           </button>
+        </div>
+      )}
+
+      {/* Illustration Lightbox */}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xem hình minh họa"
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/88 p-4 backdrop-blur-xs"
+        >
+          <div
+            className="max-h-[90dvh] max-w-[94vw] overflow-auto rounded-2xl p-4 shadow-2xl"
+            style={{ backgroundColor: "var(--reader-bg)" }}
+          >
+            <img
+              src={lightboxImage.src}
+              alt={lightboxImage.alt}
+              className={
+                lightboxImage.isInk
+                  ? "chapter-image__ink mx-auto max-h-[80dvh] max-w-full object-contain"
+                  : "mx-auto max-h-[80dvh] max-w-full object-contain"
+              }
+              style={{ width: "auto" }}
+              draggable={false}
+            />
+          </div>
         </div>
       )}
 

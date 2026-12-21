@@ -35,6 +35,10 @@ import {
   updateNovelMetadata,
 } from "@/lib/db/database";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
+import {
+  isChapterImageMarker,
+  stripChapterImageMarkers,
+} from "@/lib/reading/chapterImages";
 import type { Chapter, Novel } from "@/types/novel";
 
 const CHAPTER_HEADING_REGEX =
@@ -85,14 +89,15 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
   let duplicateTitleCount = 0;
 
   for (const ch of chapters) {
-    const words = ch.wordCount || countWordsInLines(ch.paragraphs);
+    const paragraphs = stripChapterImageMarkers(ch.paragraphs);
+    const words = ch.wordCount || countWordsInLines(paragraphs);
     const hasExplicitChapter = CHAPTER_HEADING_REGEX.test(ch.title.trim());
     const cleanedTitle = cleanHeadingForMatch(ch.title);
-    const firstPara = ch.paragraphs[0]?.trim() ?? "";
+    const firstPara = paragraphs[0]?.trim() ?? "";
 
     let reason: string | null = null;
 
-    if (ch.paragraphs.length === 0 || words === 0) {
+    if (paragraphs.length === 0 || words === 0) {
       reason = "Chương trống";
     } else if (
       !hasExplicitChapter &&
@@ -103,17 +108,17 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
       reason = "Trang mở đầu / mục lục / bản quyền";
     } else if (words < MIN_EPUB_CHAPTER_WORDS) {
       reason = `Quá ngắn (${words} từ < 25)`;
-    } else if (ch.paragraphs.length >= 3) {
+    } else if (paragraphs.length >= 3) {
       let tocEntries = 0;
       let narrativeLines = 0;
-      for (const line of ch.paragraphs) {
+      for (const line of paragraphs) {
         if (line.length <= 120 && TOC_ENTRY_LINE_REGEX.test(line.trim())) {
           tocEntries += 1;
         } else if (countWordsInLines([line]) >= 18) {
           narrativeLines += 1;
         }
       }
-      const ratio = tocEntries / ch.paragraphs.length;
+      const ratio = tocEntries / paragraphs.length;
       if (
         (tocEntries >= 2 && ratio >= 0.5 && narrativeLines === 0) ||
         (tocEntries >= 4 && ratio >= 0.5)
@@ -125,7 +130,7 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
     if (!reason) {
       let metaLines = 0;
       const nonMeta: string[] = [];
-      for (const line of ch.paragraphs) {
+      for (const line of paragraphs) {
         if (METADATA_LINE_REGEX.test(line.trim())) {
           metaLines += 1;
         } else {
@@ -136,7 +141,7 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
         const proseWords = countWordsInLines(nonMeta);
         if (
           (metaLines >= 2 &&
-            (proseWords < 40 || metaLines >= ch.paragraphs.length * 0.45)) ||
+            (proseWords < 40 || metaLines >= paragraphs.length * 0.45)) ||
           proseWords < MIN_EPUB_CHAPTER_WORDS
         ) {
           reason = "Trang thông tin / metadata";
@@ -149,7 +154,9 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
       !hasExplicitChapter &&
       VOLUME_DIVIDER_REGEX.test(ch.title.trim())
     ) {
-      const remainder = stripDuplicateChapterTitle(ch.title, ch.paragraphs);
+      const remainder = stripChapterImageMarkers(
+        stripDuplicateChapterTitle(ch.title, ch.paragraphs)
+      );
       if (countWordsInLines(remainder) < 40) {
         reason = "Trang phân cách quyển/phần";
       }
@@ -159,7 +166,10 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
       junk.push({ chapter: ch, reason });
     } else {
       const stripped = stripDuplicateChapterTitle(ch.title, ch.paragraphs);
-      if (stripped.length > 0 && stripped.length < ch.paragraphs.length) {
+      if (
+        stripChapterImageMarkers(stripped).length > 0 &&
+        stripped.length < ch.paragraphs.length
+      ) {
         duplicateTitleCount += 1;
       }
     }
@@ -490,6 +500,7 @@ function ManageNovelDialog({
       let firstMatchPara: string | null = null;
       let matchCount = 0;
       for (const para of ch.paragraphs) {
+        if (isChapterImageMarker(para)) continue;
         if (findMatchRange(para, trimmedQuery) !== null) {
           if (firstMatchPara === null) firstMatchPara = para;
           matchCount += 1;
