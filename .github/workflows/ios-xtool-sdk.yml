@@ -15,6 +15,11 @@ name: Build Darwin SDK cho xtool (macOS runner)
 # giữ 1 ngày và bạn tự chịu trách nhiệm về việc tuân thủ license.
 
 on:
+  push:
+    branches:
+      - xtool-sdk
+    paths:
+      - ".github/workflows/ios-xtool-sdk.yml"
   workflow_dispatch:
     inputs:
       xcode_version:
