@@ -1,0 +1,42 @@
+# xtool build configuration for Mặc Thanh (Linux/Windows, no Mac required).
+# Mirrors the XcodeGen project.yml targets so `xtool dev build --ipa` can
+# produce an unsigned .ipa. See scripts/xtool-build.sh for the full flow.
+
+version: 1
+bundleID: com.macthanh.app
+product: MacThanh
+
+infoPath: Info.xtool.plist
+entitlementsPath: MacThanh.entitlements
+iconPath: Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+
+resources:
+  # Bundled Vietnamese reader fonts (FontRegistrar reads them from the bundle root).
+  - Resources/Fonts/Literata-Regular.ttf
+  - Resources/Fonts/Literata-Italic.ttf
+  - Resources/Fonts/Literata-Medium.ttf
+  - Resources/Fonts/Literata-SemiBold.ttf
+  - Resources/Fonts/Literata-Bold.ttf
+  - Resources/Fonts/Lora-Regular.ttf
+  - Resources/Fonts/Lora-Italic.ttf
+  - Resources/Fonts/Lora-Medium.ttf
+  - Resources/Fonts/Lora-SemiBold.ttf
+  - Resources/Fonts/Lora-Bold.ttf
+  - Resources/Fonts/Merriweather-Regular.ttf
+  - Resources/Fonts/Merriweather-Italic.ttf
+  - Resources/Fonts/Merriweather-Bold.ttf
+  - Resources/Fonts/BeVietnamPro-Regular.ttf
+  - Resources/Fonts/BeVietnamPro-Medium.ttf
+  - Resources/Fonts/BeVietnamPro-SemiBold.ttf
+  - Resources/Fonts/BeVietnamPro-Bold.ttf
+  - PrivacyInfo.xcprivacy
+
+extensions:
+  - product: MacThanhWidgets
+    bundleID: com.macthanh.app.widgets
+    infoPath: Extensions/MacThanhWidgets/Info.xtool.plist
+    entitlementsPath: MacThanhWidgets.entitlements
+  - product: MacThanhShareExtension
+    bundleID: com.macthanh.app.share
+    infoPath: Extensions/ShareExtension/Info.xtool.plist
+    entitlementsPath: MacThanhShareExtension.entitlements

@@ -750,6 +750,8 @@ public struct NovelDTO: Identifiable, Codable, Sendable, Equatable {
     public var createdAt: Int64
     public var updatedAt: Int64
     public var sourceURL: String?
+    /// Illustration / ornament data URLs keyed by the marker key used in chapter paragraphs.
+    public var images: [String: String]?
 
     public init(
         id: String,
@@ -764,7 +766,8 @@ public struct NovelDTO: Identifiable, Codable, Sendable, Equatable {
         isSeeded: Bool? = nil,
         createdAt: Int64 = EpochMillis.now(),
         updatedAt: Int64 = EpochMillis.now(),
-        sourceURL: String? = nil
+        sourceURL: String? = nil,
+        images: [String: String]? = nil
     ) {
         self.id = id
         self.title = title
@@ -779,6 +782,7 @@ public struct NovelDTO: Identifiable, Codable, Sendable, Equatable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.sourceURL = sourceURL
+        self.images = images
     }
 }
 
@@ -1059,6 +1063,8 @@ public struct ParsedImportResult: Codable, Sendable, Equatable {
     public var chapters: [ParsedChapterInput]
     public var removedSpamLines: Int
     public var sourceType: ImportSourceType
+    /// Illustration / ornament data URLs keyed by the marker key used in chapter paragraphs.
+    public var images: [String: String]?
 
     public init(
         suggestedTitle: String,
@@ -1067,7 +1073,8 @@ public struct ParsedImportResult: Codable, Sendable, Equatable {
         suggestedCoverUrl: String? = nil,
         chapters: [ParsedChapterInput],
         removedSpamLines: Int,
-        sourceType: ImportSourceType
+        sourceType: ImportSourceType,
+        images: [String: String]? = nil
     ) {
         self.suggestedTitle = suggestedTitle
         self.suggestedAuthor = suggestedAuthor
@@ -1076,6 +1083,7 @@ public struct ParsedImportResult: Codable, Sendable, Equatable {
         self.chapters = chapters
         self.removedSpamLines = removedSpamLines
         self.sourceType = sourceType
+        self.images = images
     }
 }
 

@@ -461,7 +461,8 @@ public final class AppEnvironment {
             isSeeded: false,
             createdAt: now,
             updatedAt: now,
-            sourceURL: sourceURL
+            sourceURL: sourceURL,
+            images: parsed.images
         )
 
         let chapters = parsed.chapters.enumerated().map { offset, input in

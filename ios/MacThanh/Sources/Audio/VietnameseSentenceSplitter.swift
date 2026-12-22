@@ -40,6 +40,7 @@ public enum VietnameseSentenceSplitter: Sendable {
 
         for (pIdx, rawParagraph) in paragraphs.enumerated() {
             guard !rawParagraph.isEmpty else { continue }
+            if ChapterImageMarker.isMarker(rawParagraph) { continue }
             let normalized = collapseWhitespace(rawParagraph).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !normalized.isEmpty else { continue }
 

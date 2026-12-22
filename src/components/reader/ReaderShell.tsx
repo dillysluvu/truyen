@@ -27,7 +27,6 @@ import {
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import {
   isChapterImageMarker,
-  parseChapterImageMarker,
   resolveChapterOpening,
   type ChapterOpening,
   type ParsedChapterImageMarker,
@@ -47,6 +46,13 @@ import {
   ReaderSettingsSheet,
   type SettingsTab,
 } from "@/components/reader/ReaderSettingsSheet";
+import {
+  ChapterImageFigure,
+  ChapterOpeningHeader,
+  parseChapterImageMarker,
+  renderDropcapParagraph,
+} from "@/components/reader/ChapterImages";
+import { PagedChapter } from "@/components/reader/PagedChapter";
 import { TocDrawer } from "@/components/reader/TocDrawer";
 import { BookmarkDrawer } from "@/components/reader/BookmarkDrawer";
 import { AIAssistDrawer } from "@/components/reader/AIAssistDrawer";
@@ -76,146 +82,6 @@ const FONT_CLASS_MAP: Record<ReaderFontId, string> = {
   "be-vietnam-pro": "font-reader-be-vietnam",
 };
 
-function splitChapterTitleForDisplay(rawTitle: string): {
-  label: string;
-  title: string;
-} {
-  const clean = rawTitle.replace(/\s+/g, " ").trim();
-  const chapterMatch = clean.match(
-    /^((?:(?:Quyển|Tập|Phần)\s*(?:thứ\s*)?\d+\s*[:.·–—-]\s*)?(?:Chương|Hồi|Tiết|Chapter)\s*(?:thứ\s*)?\d+)\s*[:.·–—-]\s*(.+)$/i
-  );
-  if (chapterMatch) {
-    return { label: chapterMatch[1].trim(), title: chapterMatch[2].trim() };
-  }
-  const chapterOnly = clean.match(
-    /^((?:(?:Quyển|Tập|Phần)\s*(?:thứ\s*)?\d+\s*[:.·–—-]\s*)?(?:Chương|Hồi|Tiết|Chapter)\s*(?:thứ\s*)?\d+)\s*$/i
-  );
-  if (chapterOnly) {
-    return { label: chapterOnly[1].trim(), title: "" };
-  }
-  const volumeMatch = clean.match(
-    /^((?:Quyển|Tập|Phần)\s*(?:thứ\s*)?\d+)\s*[:.·–—-]\s*(.+)$/i
-  );
-  if (volumeMatch) {
-    return { label: volumeMatch[1].trim(), title: volumeMatch[2].trim() };
-  }
-  return { label: "", title: clean };
-}
-
-function renderDropcapParagraph(text: string): React.ReactNode {
-  const match = text.match(/^([“"«]?)(\p{L})([\s\S]*)$/u);
-  if (!match) return text;
-  return (
-    <>
-      {match[1] && (
-        <span className="reader-dropcap-punct" aria-hidden="true">
-          {match[1]}
-        </span>
-      )}
-      <span className="reader-dropcap" aria-hidden="true">
-        {match[2]}
-      </span>
-      {match[3]}
-    </>
-  );
-}
-
-function ChapterOpeningImage({
-  marker,
-  images,
-  onOpenImage,
-  variant,
-}: {
-  marker: ParsedChapterImageMarker;
-  images?: Record<string, string>;
-  onOpenImage: (src: string, alt: string, isInk: boolean) => void;
-  variant: "art" | "flourish";
-}) {
-  const src = images?.[marker.key];
-  if (!src) return null;
-  const alt = marker.alt ?? "";
-  const img = (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={alt}
-      className="chapter-image__ink"
-      loading="eager"
-      decoding="async"
-      draggable={false}
-      onClick={() => onOpenImage(src, alt, true)}
-    />
-  );
-  if (variant === "flourish") {
-    return <span className="reader-chapter-flourish">{img}</span>;
-  }
-  return <div className="reader-chapter-art">{img}</div>;
-}
-
-function ChapterOpeningHeader({
-  chapter,
-  opening,
-  images,
-  onOpenImage,
-}: {
-  chapter: Chapter;
-  opening: ChapterOpening;
-  images?: Record<string, string>;
-  onOpenImage: (src: string, alt: string, isInk: boolean) => void;
-}) {
-  const { label, title } = splitChapterTitleForDisplay(chapter.title);
-  const { layout, art, flourish } = opening;
-  const labelEl = label ? (
-    <div className="reader-chapter-label">{label}</div>
-  ) : null;
-  const titleEl = title ? <h1 className="reader-chapter-title">{title}</h1> : null;
-  const artEl = art ? (
-    <ChapterOpeningImage
-      key={`art-${art.key}`}
-      marker={art}
-      images={images}
-      onOpenImage={onOpenImage}
-      variant="art"
-    />
-  ) : null;
-  const flourishEl = flourish ? (
-    <ChapterOpeningImage
-      key={`flourish-${flourish.key}`}
-      marker={flourish}
-      images={images}
-      onOpenImage={onOpenImage}
-      variant="flourish"
-    />
-  ) : null;
-
-  return (
-    <header className={`reader-chapter-head reader-chapter-head--${layout}`}>
-      {layout === "middle" ? (
-        <>
-          {labelEl}
-          {artEl}
-          {titleEl}
-          {flourishEl}
-        </>
-      ) : layout === "low" ? (
-        <>
-          {labelEl}
-          {flourishEl}
-          {titleEl}
-          {artEl}
-        </>
-      ) : (
-        <>
-          {artEl}
-          {labelEl}
-          {titleEl}
-          {flourishEl}
-        </>
-      )}
-    </header>
-  );
-}
-
 interface ChapterParagraphListProps {
   chapterId: string;
   paragraphs: string[];
@@ -233,39 +99,6 @@ interface ChapterParagraphListProps {
   onStartTTSFromParagraph: (idx: number) => void;
   onDoubleTapParagraph: (idx: number) => void;
   onOpenImage: (src: string, alt: string, isInk: boolean) => void;
-}
-
-function ChapterImageFigure({
-  marker,
-  images,
-  onOpenImage,
-  compact = false,
-}: {
-  marker: ParsedChapterImageMarker;
-  images?: Record<string, string>;
-  onOpenImage: (src: string, alt: string, isInk: boolean) => void;
-  compact?: boolean;
-}) {
-  const src = images?.[marker.key];
-  if (!src) return null;
-  const alt = marker.alt ?? "";
-  const isInk = marker.role !== "figure";
-  return (
-    <figure
-      className={`chapter-image chapter-image--${marker.role}${compact ? " chapter-image--compact" : ""}`}
-    >
-      <img
-        src={src}
-        alt={alt}
-        className={isInk ? "chapter-image__ink" : undefined}
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        onClick={() => onOpenImage(src, alt, isInk)}
-      />
-      {alt && marker.role === "figure" && <figcaption>{alt}</figcaption>}
-    </figure>
-  );
 }
 
 const ChapterParagraphList = React.memo(function ChapterParagraphList({
@@ -1078,7 +911,6 @@ export function ReaderShell({
   }, [lightboxImage]);
 
   const articleRef = useRef<HTMLElement | null>(null);
-  const [currentPage, setCurrentPage] = useState(0);
   const [handsFreeScrolling, setHandsFreeScrolling] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const paragraphRefs = useRef<Map<number, HTMLParagraphElement>>(new Map());
@@ -1155,31 +987,6 @@ export function ReaderShell({
   const flowAroundHeader =
     bookLayout &&
     (chapterOpening.layout === "left" || chapterOpening.layout === "right");
-
-  const pagedPages = useMemo(() => {
-    const pages: Array<Array<{ text: string; idx: number }>> = [];
-    let current: Array<{ text: string; idx: number }> = [];
-    let charCount = 0;
-    const maxCharsPerPage = 1400;
-
-    displayedParagraphs.forEach((text, idx) => {
-      if (idx < chapterOpening.count) return;
-      const len = isChapterImageMarker(text) ? 220 : text.length;
-      if (current.length > 0 && charCount + len > maxCharsPerPage) {
-        pages.push(current);
-        current = [];
-        charCount = 0;
-      }
-      current.push({ text, idx });
-      charCount += len;
-    });
-    if (current.length > 0) pages.push(current);
-    return pages.length > 0 ? pages : [[]];
-  }, [displayedParagraphs, chapterOpening.count]);
-
-  useEffect(() => {
-    setCurrentPage(0);
-  }, [chapter.id]);
 
   useEffect(() => {
     if (settings.readingMode === "paged") {
@@ -2032,12 +1839,14 @@ export function ReaderShell({
             paddingBottom: extraBottomPadding,
           }}
         >
-          <ChapterOpeningHeader
-            chapter={chapter}
-            opening={chapterOpening}
-            images={novel.images}
-            onOpenImage={handleOpenImage}
-          />
+          {settings.readingMode !== "paged" && (
+            <ChapterOpeningHeader
+              chapter={chapter}
+              opening={chapterOpening}
+              images={novel.images}
+              onOpenImage={handleOpenImage}
+            />
+          )}
           {useSmoothedView && smoothedParagraphs && (
             <div
               className="mb-5 flex justify-center"
@@ -2060,125 +1869,24 @@ export function ReaderShell({
 
           {/* Memoized Paragraphs (Zero re-renders on scroll / TTS / sleepTimer) */}
           {settings.readingMode === "paged" ? (
-            <div className="relative">
-              <div
-                className={`${FONT_CLASS_MAP[settings.fontFamily]} ${bookLayout ? "reader-book-prose " : ""}min-h-[62vh] select-text`}
-                style={{
-                  fontSize: `${settings.fontSize}px`,
-                  lineHeight: settings.lineHeight,
-                }}
-              >
-                {(pagedPages[currentPage] ?? []).map(({ text, idx }) => {
-                  const imageMarker = parseChapterImageMarker(text);
-                  if (imageMarker) {
-                    return (
-                      <div
-                        key={`${chapter.id}-paged-img-${idx}`}
-                        style={{
-                          marginBottom: bookLayout
-                            ? 0
-                            : `${settings.paragraphSpacing}em`,
-                        }}
-                      >
-                        <ChapterImageFigure
-                          marker={imageMarker}
-                          images={novel.images}
-                          onOpenImage={handleOpenImage}
-                          compact
-                        />
-                      </div>
-                    );
-                  }
-                  const isOpening = idx === chapterOpening.count;
-                  const isBookmarked = bookmarkedParagraphSet.has(idx);
-                  return (
-                    <p
-                      key={`${chapter.id}-paged-${idx}`}
-                      ref={(el) => registerParagraphRef(idx, el)}
-                      data-paragraph-index={idx}
-                      className={
-                        bookLayout
-                          ? `reader-book-p${isOpening ? " reader-opening-para" : ""}`
-                          : `${FONT_CLASS_MAP[settings.fontFamily]} rounded-xl px-2 py-0.5`
-                      }
-                      style={{
-                        marginBottom: bookLayout
-                          ? `${Math.min(settings.paragraphSpacing * 0.25, 0.6)}em`
-                          : `${settings.paragraphSpacing}em`,
-                        ...(bookLayout
-                          ? {
-                              backgroundColor: isBookmarked
-                                ? "var(--reader-highlight-bg)"
-                                : "transparent",
-                            }
-                          : {
-                              borderLeft: isBookmarked
-                                ? "3px solid var(--reader-accent)"
-                                : "3px solid transparent",
-                            }),
-                      }}
-                    >
-                      {bookLayout && isOpening
-                        ? renderDropcapParagraph(text)
-                        : text}
-                    </p>
-                  );
-                })}
-              </div>
-
-              {/* Left / Right tap zones */}
-              <button
-                type="button"
-                aria-label="Trang trước"
-                disabled={currentPage <= 0}
-                onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
-                className="fixed inset-y-24 left-0 z-10 w-1/5 cursor-pointer bg-transparent disabled:pointer-events-none"
-              />
-              <button
-                type="button"
-                aria-label="Trang sau"
-                disabled={currentPage >= pagedPages.length - 1}
-                onClick={() =>
-                  setCurrentPage((p) => Math.min(pagedPages.length - 1, p + 1))
-                }
-                className="fixed inset-y-24 right-0 z-10 w-1/5 cursor-pointer bg-transparent disabled:pointer-events-none"
-              />
-
-              {/* Paged footer */}
-              <div
-                className="mt-8 flex items-center justify-between border-t pt-4 text-xs"
-                style={{
-                  borderColor: "var(--reader-border)",
-                  color: "var(--reader-muted)",
-                }}
-              >
-                <button
-                  type="button"
-                  disabled={currentPage <= 0}
-                  onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
-                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold disabled:opacity-40"
-                  style={{ borderColor: "var(--reader-border)" }}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                  <span>Trang trước</span>
-                </button>
-                <span className="font-mono font-semibold tabular-nums">
-                  Trang {currentPage + 1} / {pagedPages.length}
-                </span>
-                <button
-                  type="button"
-                  disabled={currentPage >= pagedPages.length - 1}
-                  onClick={() =>
-                    setCurrentPage((p) => Math.min(pagedPages.length - 1, p + 1))
-                  }
-                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-semibold disabled:opacity-40"
-                  style={{ borderColor: "var(--reader-border)" }}
-                >
-                  <span>Trang sau</span>
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
+            <PagedChapter
+              chapter={chapter}
+              paragraphs={displayedParagraphs}
+              images={novel.images}
+              bookmarkedParagraphSet={bookmarkedParagraphSet}
+              settings={settings}
+              bookLayout={bookLayout}
+              onOpenImage={handleOpenImage}
+              onPageParagraphChange={(idx) => {
+                currentParagraphIndexRef.current = idx;
+              }}
+              onRequestPrevChapter={() => {
+                if (hasPrevChapter) navigateToChapter(chapter.index - 1);
+              }}
+              onRequestNextChapter={() => {
+                if (hasNextChapter) navigateToChapter(chapter.index + 1);
+              }}
+            />
           ) : (
             <>
               <ChapterParagraphList

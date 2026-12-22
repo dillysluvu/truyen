@@ -66,6 +66,48 @@ open MacThanh.xcodeproj
 
 ---
 
+## 2b. Build `.ipa` trên Linux/Windows bằng xtool (không cần Mac)
+
+Ngoài CI macOS, dự án có sẵn cấu hình **xtool** (`Package.swift` + `xtool.yml` + 3 file `Info.xtool.plist`) để build `.ipa` không ký ngay trên Linux/Windows.
+
+### Chuẩn bị một lần
+1. **Swift 6.4+** (xtool yêu cầu):
+   ```bash
+   curl -O https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz
+   tar zxf swiftly-*.tar.gz && ./swiftly init --quiet-shell-followup
+   swiftly install 6.4.4
+   ```
+2. **xtool** (bản 1.26+):
+   ```bash
+   curl -fL https://github.com/xtool-org/xtool/releases/latest/download/xtool-$(uname -m).AppImage -o ~/.local/bin/xtool
+   chmod +x ~/.local/bin/xtool
+   ```
+3. **Xcode.xip** (bắt buộc — xtool cần iOS SDK nằm trong Xcode):
+   - Đăng nhập https://developer.apple.com/download/all/?q=Xcode (Apple ID miễn phí), tải `Xcode.xip` và đồng ý license.
+   - Cài SDK: `cd ios/MacThanh && bash scripts/xtool-build.sh --install-sdk ~/Downloads/Xcode_27.1.xip`
+   - Lưu ý: Apple's Xcode and Apple SDKs Agreement hạn chế dùng iOS SDK trên phần cứng không phải Apple; chỉ cài nếu bạn chấp nhận điều đó.
+
+### Build
+```bash
+cd ios/MacThanh
+bash scripts/xtool-build.sh              # → xtool/MacThanh.ipa (không ký)
+bash scripts/xtool-build.sh --sign       # ký luôn (cần đăng nhập Apple ID: xtool auth)
+```
+Script tự kiểm tra Swift/xtool/SDK/font, báo thiếu gì và dừng đúng chỗ.
+
+**Đã build thành công trên máy này** (Xcode_27.3.xip, Swift 6.4.4, xtool 1.26.0):
+`xtool/MacThanh.ipa` — 18 MB, arm64, đủ 2 extension (Widgets + Share), 17 font, PrivacyInfo.
+
+> Ghi chú kỹ thuật: xtool 1.26.0 ghim OpenAppleMacros v1.4.1 (thiếu macro SwiftData
+> `@Model`/`@Attribute`). Script tự tải v1.5.0 và thay `OpenAppleMacrosServer` trong
+> SDK (các file `.so` chỉ là stub 0 byte). Nếu bạn cài SDK mới, script tự vá lại.
+> `xtool-src/` chứa symlink để SwiftPM biên dịch extension cùng các file model dùng chung
+> (XcodeGen gộp chung module, SwiftPM thì không).
+
+> Ghi chú: `Package.swift`/`xtool.yml` phản chiếu `project.yml` (app + Widgets + Share Extension). Khi thêm file Swift mới, SwiftPM tự nhận theo thư mục nên không cần sửa `Package.swift`; khi thêm target mới thì cập nhật cả hai.
+
+---
+
 ## 3. Đổi `PRODUCT_BUNDLE_IDENTIFIER` khi tự ký bằng tài khoản Apple cá nhân
 
 Mặc định dự án dùng Bundle ID gốc `com.macthanh.app` và App Group `group.com.macthanh.app`. Nếu bạn build trực tiếp từ Xcode bằng tài khoản Apple ID cá nhân (Personal Team) hoặc muốn tránh trùng Bundle ID:

@@ -1,0 +1,1 @@
+../../Extensions/MacThanhWidgets/MacThanhLiveActivityWidget.swift

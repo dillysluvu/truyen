@@ -124,7 +124,8 @@ public enum VietnameseSpamStripper {
 
     public static func countWords(_ paragraphs: [String]) -> Int {
         paragraphs.reduce(0) { sum, paragraph in
-            sum + paragraph.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+            if ChapterImageMarker.isMarker(paragraph) { return sum }
+            return sum + paragraph.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
         }
     }
 

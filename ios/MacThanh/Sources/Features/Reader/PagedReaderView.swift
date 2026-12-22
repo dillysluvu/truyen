@@ -7,18 +7,54 @@ public struct PagedReaderView: View {
         public let id: String
         public let paragraphIndex: Int
         public let text: String
+        public let imageKey: String?
+        public let imageRole: ChapterImageRole?
+        public let imageAlt: String?
+        public let imageHeight: CGFloat
+        /// First paragraph of the chapter → drop cap, no indent.
+        public let isOpeningParagraph: Bool
+        /// Continuation of a paragraph split across pages → no indent.
+        public let isContinuation: Bool
+
+        public init(
+            id: String,
+            paragraphIndex: Int,
+            text: String,
+            imageKey: String? = nil,
+            imageRole: ChapterImageRole? = nil,
+            imageAlt: String? = nil,
+            imageHeight: CGFloat = 0,
+            isOpeningParagraph: Bool = false,
+            isContinuation: Bool = false
+        ) {
+            self.id = id
+            self.paragraphIndex = paragraphIndex
+            self.text = text
+            self.imageKey = imageKey
+            self.imageRole = imageRole
+            self.imageAlt = imageAlt
+            self.imageHeight = imageHeight
+            self.isOpeningParagraph = isOpeningParagraph
+            self.isContinuation = isContinuation
+        }
+
+        public var isImage: Bool { imageKey != nil }
     }
 
     public struct ReaderPage: Identifiable, Equatable {
         public let id: Int
         public let isTitlePage: Bool
         public let slices: [PageSlice]
+        public let openingArt: ChapterImageMarker?
+        public let openingFlourish: ChapterImageMarker?
     }
 
     public let novelTitle: String
     public let chapter: ChapterDTO
     public let settings: ReaderSettings
     public let palette: ReaderThemePalette
+    public let images: [String: String]?
+    public let curlController: PageCurlController
     public let initialParagraphIndex: Int?
     public let activeTTSParagraphIndex: Int?
     public let activeTTSSpannedParagraphs: Set<Int>
@@ -33,12 +69,15 @@ public struct PagedReaderView: View {
     @State private var currentPageIndex: Int = 0
     @State private var pages: [ReaderPage] = []
     @State private var lastLayoutKey: String = ""
+    @State private var imageCache: [String: UIImage] = [:]
 
     public init(
         novelTitle: String,
         chapter: ChapterDTO,
         settings: ReaderSettings,
         palette: ReaderThemePalette,
+        images: [String: String]? = nil,
+        curlController: PageCurlController = PageCurlController(),
         initialParagraphIndex: Int? = nil,
         activeTTSParagraphIndex: Int? = nil,
         activeTTSSpannedParagraphs: Set<Int> = [],
@@ -54,6 +93,8 @@ public struct PagedReaderView: View {
         self.chapter = chapter
         self.settings = settings
         self.palette = palette
+        self.images = images
+        self.curlController = curlController
         self.initialParagraphIndex = initialParagraphIndex
         self.activeTTSParagraphIndex = activeTTSParagraphIndex
         self.activeTTSSpannedParagraphs = activeTTSSpannedParagraphs
@@ -72,21 +113,26 @@ public struct PagedReaderView: View {
                 width: max(220, min(proxy.size.width, CGFloat(settings.contentWidth))),
                 height: max(260, proxy.size.height)
             )
-            let layoutKey = "\(chapter.id)|\(Int(safeSize.width))x\(Int(safeSize.height))|\(settings.fontFamily.rawValue)|\(settings.fontSize)|\(settings.lineHeight)|\(settings.paragraphSpacing)|\(settings.pageMargin)"
+            let layoutKey = "\(chapter.id)|\(Int(safeSize.width))x\(Int(safeSize.height))|\(settings.fontFamily.rawValue)|\(settings.fontSize)|\(settings.lineHeight)|\(settings.paragraphSpacing)|\(settings.pageMargin)|\(images?.count ?? 0)"
 
             ZStack(alignment: .bottom) {
+                palette.bg.ignoresSafeArea()
+
                 if pages.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    TabView(selection: $currentPageIndex) {
-                        ForEach(pages) { page in
-                            pageContentView(page, containerWidth: proxy.size.width)
-                                .tag(page.id)
-                        }
+                    PageCurlView(
+                        pageCount: pages.count,
+                        contentKey: layoutKey,
+                        currentPage: $currentPageIndex,
+                        controller: curlController,
+                        onReachStart: onRequestPreviousChapter,
+                        onReachEnd: onRequestNextChapter
+                    ) { index in
+                        pageContentView(pages[safe: index] ?? pages[0], containerWidth: proxy.size.width)
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
-                    .overlay(tapZonesOverlay(width: proxy.size.width))
+                    .ignoresSafeArea()
 
                     pageFooterBar
                 }
@@ -123,6 +169,13 @@ public struct PagedReaderView: View {
         VStack(alignment: .leading, spacing: paragraphSpacingPoints) {
             if page.isTitlePage {
                 VStack(alignment: .leading, spacing: 6) {
+                    if let art = page.openingArt, let image = resolveImage(key: art.key) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 208)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
                     Text(novelTitle)
                         .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
                         .foregroundStyle(palette.accent)
@@ -134,54 +187,24 @@ public struct PagedReaderView: View {
                             weight: .bold
                         ))
                         .foregroundStyle(palette.text)
+                    if let flourish = page.openingFlourish, let image = resolveImage(key: flourish.key) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 115)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
                     Divider().overlay(palette.border)
                 }
                 .padding(.bottom, 4)
             }
 
             ForEach(page.slices) { slice in
-                let isHighlighted = activeTTSSpannedParagraphs.contains(slice.paragraphIndex)
-                Text(slice.text)
-                    .font(FontRegistrar.font(for: settings.fontFamily, size: CGFloat(settings.fontSize)))
-                    .foregroundStyle(palette.text)
-                    .lineSpacing(lineSpacingPoints)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, isHighlighted ? 6 : 0)
-                    .padding(.horizontal, isHighlighted ? 10 : 0)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isHighlighted ? palette.highlightBg : Color.clear)
-                    )
-                    .overlay(alignment: .leading) {
-                        if isHighlighted {
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(palette.accent)
-                                .frame(width: 3)
-                                .padding(.vertical, 4)
-                        }
-                    }
-                    .contextMenu {
-                        Button {
-                            onSpeakParagraph(slice.paragraphIndex)
-                        } label: {
-                            Label("Nghe từ đoạn này", systemImage: "headphones")
-                        }
-                        Button {
-                            onBookmarkParagraph(slice.paragraphIndex)
-                        } label: {
-                            Label("Đánh dấu đoạn này", systemImage: "bookmark")
-                        }
-                        Button {
-                            onAskAIParagraph(String(slice.text.prefix(120)))
-                        } label: {
-                            Label("Hỏi Trợ lý AI", systemImage: "sparkles")
-                        }
-                        Button {
-                            UIPasteboard.general.string = slice.text
-                        } label: {
-                            Label("Sao chép đoạn", systemImage: "doc.on.doc")
-                        }
-                    }
+                if slice.isImage {
+                    imageSliceView(slice)
+                } else {
+                    textSliceView(slice)
+                }
             }
 
             Spacer(minLength: 0)
@@ -191,33 +214,109 @@ public struct PagedReaderView: View {
         .padding(.bottom, 54)
         .frame(maxWidth: min(containerWidth, CGFloat(settings.contentWidth)), maxHeight: .infinity, alignment: .topLeading)
         .frame(maxWidth: .infinity)
+        .background(palette.bg)
+        .contentShape(Rectangle())
+        // Tap zones are a simultaneous gesture on the page itself (not an
+        // overlay), so long-press selection, context menus and the page-curl
+        // pan gesture all keep working.
+        .simultaneousGesture(
+            SpatialTapGesture()
+                .onEnded { value in
+                    let x = value.location.x
+                    let width = max(containerWidth, 1)
+                    if x < width * 0.28 {
+                        curlController.previousPage()
+                    } else if x > width * 0.72 {
+                        curlController.nextPage()
+                    } else {
+                        onToggleChrome()
+                    }
+                }
+        )
     }
 
-    private func tapZonesOverlay(width: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            Color.clear
-                .frame(width: width * 0.25)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    goToPreviousPageOrChapter()
-                }
-
-            Color.clear
-                .frame(width: width * 0.50)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    onToggleChrome()
-                }
-
-            Color.clear
-                .frame(width: width * 0.25)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    goToNextPageOrChapter()
-                }
+    /// Applies book typography: drop cap on the chapter's first paragraph,
+    /// first-line indent on subsequent paragraphs, justified alignment.
+    private func formattedParagraph(_ slice: PageSlice) -> Text {
+        let baseFont = FontRegistrar.font(for: settings.fontFamily, size: CGFloat(settings.fontSize))
+        if slice.isOpeningParagraph, let first = slice.text.first {
+            let rest = String(slice.text.dropFirst())
+            let cap = Text(String(first))
+                .font(FontRegistrar.font(for: settings.fontFamily, size: CGFloat(settings.fontSize) * 2.1, weight: .semibold))
+                .foregroundStyle(palette.accent)
+            return cap + Text(rest).font(baseFont).foregroundStyle(palette.text)
         }
-        .padding(.top, 64)
-        .padding(.bottom, 48)
+        let indent = slice.isContinuation ? "" : "\u{2003}\u{2003}"
+        return Text(indent + slice.text).font(baseFont).foregroundStyle(palette.text)
+    }
+
+    @ViewBuilder
+    private func textSliceView(_ slice: PageSlice) -> some View {
+        let isHighlighted = activeTTSSpannedParagraphs.contains(slice.paragraphIndex)
+        formattedParagraph(slice)
+            .lineSpacing(lineSpacingPoints)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, isHighlighted ? 6 : 0)
+            .padding(.horizontal, isHighlighted ? 10 : 0)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isHighlighted ? palette.highlightBg : Color.clear)
+            )
+            .overlay(alignment: .leading) {
+                if isHighlighted {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(palette.accent)
+                        .frame(width: 3)
+                        .padding(.vertical, 4)
+                }
+            }
+            .contextMenu {
+                Button {
+                    onSpeakParagraph(slice.paragraphIndex)
+                } label: {
+                    Label("Nghe từ đoạn này", systemImage: "headphones")
+                }
+                Button {
+                    onBookmarkParagraph(slice.paragraphIndex)
+                } label: {
+                    Label("Đánh dấu đoạn này", systemImage: "bookmark")
+                }
+                Button {
+                    onAskAIParagraph(String(slice.text.prefix(120)))
+                } label: {
+                    Label("Hỏi Trợ lý AI", systemImage: "sparkles")
+                }
+                Button {
+                    UIPasteboard.general.string = slice.text
+                } label: {
+                    Label("Sao chép đoạn", systemImage: "doc.on.doc")
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func imageSliceView(_ slice: PageSlice) -> some View {
+        if let key = slice.imageKey,
+           let image = resolveImage(key: key) {
+            let role = slice.imageRole ?? .figure
+            let isInk = role != .figure
+            VStack(spacing: 4) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: imageWidth(for: role, containerWidth: nil), maxHeight: max(slice.imageHeight, 40))
+                    .opacity(isInk ? 0.92 : 1)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                if let alt = slice.imageAlt, !alt.isEmpty, role == .figure {
+                    Text(alt)
+                        .font(.caption2)
+                        .italic()
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, role == .flourish ? 2 : 6)
+        }
     }
 
     private var pageFooterBar: some View {
@@ -243,28 +342,6 @@ public struct PagedReaderView: View {
         .allowsHitTesting(false)
     }
 
-    private func goToPreviousPageOrChapter() {
-        if currentPageIndex > 0 {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            withAnimation(.easeInOut(duration: 0.2)) {
-                currentPageIndex -= 1
-            }
-        } else {
-            onRequestPreviousChapter()
-        }
-    }
-
-    private func goToNextPageOrChapter() {
-        if currentPageIndex + 1 < pages.count {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            withAnimation(.easeInOut(duration: 0.2)) {
-                currentPageIndex += 1
-            }
-        } else {
-            onRequestNextChapter()
-        }
-    }
-
     private var paragraphSpacingPoints: CGFloat {
         CGFloat(settings.fontSize * settings.paragraphSpacing * 0.85)
     }
@@ -276,6 +353,33 @@ public struct PagedReaderView: View {
     private func pageIndex(containing paragraphIndex: Int) -> Int? {
         pages.firstIndex { page in
             page.slices.contains { $0.paragraphIndex == paragraphIndex }
+        }
+    }
+
+    private func resolveImage(key: String) -> UIImage? {
+        if let cached = imageCache[key] { return cached }
+        guard let dataUrl = images?[key],
+              let commaIndex = dataUrl.firstIndex(of: ",") else {
+            return nil
+        }
+        let base64 = String(dataUrl[dataUrl.index(after: commaIndex)...])
+        guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
+              let image = UIImage(data: data) else {
+            return nil
+        }
+        imageCache[key] = image
+        return image
+    }
+
+    private func imageWidth(for role: ChapterImageRole, containerWidth: CGFloat?) -> CGFloat {
+        let base = CGFloat(settings.contentWidth) - CGFloat(settings.pageMargin * 2)
+        switch role {
+        case .art: return min(base * 0.5, 208)
+        case .flourish: return min(base * 0.38, 115)
+        case .scene: return min(max(base * 0.16, 58), 144)
+        case .ending: return min(base * 0.34, 176)
+        case .crest: return min(base * 0.48, 192)
+        case .figure: return min(base, 560)
         }
     }
 
@@ -293,7 +397,15 @@ public struct PagedReaderView: View {
             settings: settings,
             viewportSize: viewportSize,
             lineSpacing: lineSpacingPoints,
-            paragraphSpacing: paragraphSpacingPoints
+            paragraphSpacing: paragraphSpacingPoints,
+            imageHeightProvider: { marker in
+                guard let image = resolveImage(key: marker.key) else { return nil }
+                let width = imageWidth(for: marker.role, containerWidth: nil)
+                let aspect = image.size.width > 0 ? image.size.height / image.size.width : 1
+                let rawHeight = width * aspect
+                let maxHeight = max(120, (viewportSize.height - 140) * 0.62)
+                return min(rawHeight, maxHeight)
+            }
         )
         pages = computed
 
@@ -315,7 +427,8 @@ public struct PagedReaderView: View {
         settings: ReaderSettings,
         viewportSize: CGSize,
         lineSpacing: CGFloat,
-        paragraphSpacing: CGFloat
+        paragraphSpacing: CGFloat,
+        imageHeightProvider: (ChapterImageMarker) -> CGFloat?
     ) -> [ReaderPage] {
         let textWidth = max(160, viewportSize.width - CGFloat(settings.pageMargin * 2) - 8)
         let firstPageHeaderReserve: CGFloat = CGFloat(settings.fontSize + 4) * 2.8 + 44
@@ -330,13 +443,27 @@ public struct PagedReaderView: View {
         var usedHeight: CGFloat = 0
         var isFirstPage = true
 
+        // Leading art / flourish markers belong to the chapter heading, as in the EPUB.
+        var openingMarkers: [ChapterImageMarker] = []
+        var openingCount = 0
+        for raw in chapter.paragraphs {
+            guard let marker = ChapterImageMarker.parse(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { break }
+            if marker.role == .scene || marker.role == .ending || marker.role == .figure { break }
+            openingMarkers.append(marker)
+            openingCount += 1
+        }
+        let openingArt = openingMarkers.first { $0.role == .art || $0.role == .crest }
+        let openingFlourish = openingMarkers.first { $0.role == .flourish }
+
         func flushPage() {
             guard !currentSlices.isEmpty || isFirstPage else { return }
             builtPages.append(
                 ReaderPage(
                     id: builtPages.count,
                     isTitlePage: isFirstPage,
-                    slices: currentSlices
+                    slices: currentSlices,
+                    openingArt: isFirstPage ? openingArt : nil,
+                    openingFlourish: isFirstPage ? openingFlourish : nil
                 )
             )
             currentSlices = []
@@ -349,8 +476,32 @@ public struct PagedReaderView: View {
         }
 
         for (pIdx, rawParagraph) in chapter.paragraphs.enumerated() {
+            if pIdx < openingCount { continue }
             let trimmed = rawParagraph.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
+
+            // Illustration marker → image slice sized from the real bitmap.
+            if let marker = ChapterImageMarker.parse(trimmed) {
+                let imageHeight = imageHeightProvider(marker) ?? 0
+                guard imageHeight > 0 else { continue }
+                let needed = imageHeight + (currentSlices.isEmpty ? 0 : paragraphSpacing)
+                if availableHeightForCurrentPage() - usedHeight < needed && !currentSlices.isEmpty {
+                    flushPage()
+                }
+                currentSlices.append(
+                    PageSlice(
+                        id: "\(pIdx)-img",
+                        paragraphIndex: pIdx,
+                        text: "",
+                        imageKey: marker.key,
+                        imageRole: marker.role,
+                        imageAlt: marker.alt,
+                        imageHeight: imageHeight
+                    )
+                )
+                usedHeight += imageHeight + (currentSlices.count > 1 ? paragraphSpacing : 0)
+                continue
+            }
 
             var remaining = trimmed
             var partCounter = 0
@@ -363,24 +514,40 @@ public struct PagedReaderView: View {
                 }
 
                 let maxHeight = max(uiFont.lineHeight * 1.5, availableHeightForCurrentPage() - usedHeight - (currentSlices.isEmpty ? 0 : paragraphSpacing))
-                let fullMeasure = measureHeight(remaining, width: textWidth, font: uiFont, paragraphStyle: paragraphStyle)
 
+                let isFirstParagraph = pIdx == openingCount
+                // First chunk of a body paragraph carries a two-em first-line
+                // indent, so measure with it to avoid a line overflowing the page.
+                let indentPrefix = (partCounter == 0 && !isFirstParagraph) ? "\u{2003}\u{2003}" : ""
+                let fullMeasure = measureHeight(indentPrefix + remaining, width: textWidth, font: uiFont, paragraphStyle: paragraphStyle)
                 if fullMeasure <= maxHeight {
                     currentSlices.append(
-                        PageSlice(id: "\(pIdx)-\(partCounter)", paragraphIndex: pIdx, text: remaining)
+                        PageSlice(
+                            id: "\(pIdx)-\(partCounter)",
+                            paragraphIndex: pIdx,
+                            text: remaining,
+                            isOpeningParagraph: isFirstParagraph && partCounter == 0,
+                            isContinuation: partCounter > 0
+                        )
                     )
                     usedHeight += fullMeasure + (currentSlices.count > 1 ? paragraphSpacing : 0)
                     remaining = ""
                 } else {
+                    let measured = indentPrefix + remaining
                     let splitIndex = findFittingPrefixIndex(
-                        in: remaining,
+                        in: measured,
                         width: textWidth,
                         maxHeight: maxHeight,
                         font: uiFont,
                         paragraphStyle: paragraphStyle
                     )
-                    let chunk = String(remaining[..<splitIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
-                    let tail = String(remaining[splitIndex...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let measuredChunk = String(measured[..<splitIndex])
+                    let chunk = measuredChunk
+                        .dropFirst(indentPrefix.count)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let consumed = measuredChunk.count - indentPrefix.count
+                    let tail = String(remaining.dropFirst(max(0, consumed)))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
 
                     if chunk.isEmpty {
                         if !currentSlices.isEmpty {
@@ -394,7 +561,13 @@ public struct PagedReaderView: View {
                         }
                     } else {
                         currentSlices.append(
-                            PageSlice(id: "\(pIdx)-\(partCounter)", paragraphIndex: pIdx, text: chunk)
+                            PageSlice(
+                                id: "\(pIdx)-\(partCounter)",
+                                paragraphIndex: pIdx,
+                                text: chunk,
+                                isOpeningParagraph: isFirstParagraph && partCounter == 0,
+                                isContinuation: partCounter > 0
+                            )
                         )
                         partCounter += 1
                         remaining = tail
@@ -471,5 +644,11 @@ public struct PagedReaderView: View {
         }
 
         return text.index(text.startIndex, offsetBy: adjusted)
+    }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }

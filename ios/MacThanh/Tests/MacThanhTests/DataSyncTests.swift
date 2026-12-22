@@ -671,6 +671,91 @@ final class DataSyncTests: XCTestCase {
         )
     }
 
+    func testEPUBExtractsIllustrationsAsMarkers() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacThanhEPUBImageTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let metaInfDir = tempDir.appendingPathComponent("META-INF", isDirectory: true)
+        let oebpsDir = tempDir.appendingPathComponent("OEBPS", isDirectory: true)
+        try FileManager.default.createDirectory(at: metaInfDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: oebpsDir, withIntermediateDirectories: true)
+
+        let containerXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+          <rootfiles>
+            <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+          </rootfiles>
+        </container>
+        """
+        let opfXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
+          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:title>Truyện Có Hình</dc:title>
+            <dc:creator>Tác Giả</dc:creator>
+          </metadata>
+          <manifest>
+            <item id="ch1" href="c0001.xhtml" media-type="application/xhtml+xml"/>
+            <item id="art" href="mountain.png" media-type="image/png"/>
+          </manifest>
+          <spine>
+            <itemref idref="ch1"/>
+          </spine>
+        </package>
+        """
+        let chapterXHTML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <html xmlns="http://www.w3.org/1999/xhtml">
+          <head><title>Chương 1: Mở Đầu</title></head>
+          <body>
+            <div class="head high"><img class="art" src="mountain.png" alt=""/><div class="label">Chương 1</div><h1>Mở Đầu</h1><img class="flourish-inline" src="title-flourish.png" alt=""/></div>
+            <p>Trời hôm ấy mưa rất lớn, nước chảy thành từng dòng trên mái ngói cũ kỹ của ngôi nhà.</p>
+            <div class="scene-break" aria-hidden="true"><img class="scene-ornament" src="scene-break.png" alt=""/></div>
+            <p>Trần Bình An ngồi trên bậc thềm, nhìn ra con ngõ nhỏ vắng lặng dưới cơn mưa chiều.</p>
+          </body>
+        </html>
+        """
+
+        try Data(containerXML.utf8).write(to: metaInfDir.appendingPathComponent("container.xml"))
+        try Data(opfXML.utf8).write(to: oebpsDir.appendingPathComponent("content.opf"))
+        try Data(chapterXHTML.utf8).write(to: oebpsDir.appendingPathComponent("c0001.xhtml"))
+
+        // Minimal 1x1 PNG bytes
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let pngData = Data(base64Encoded: pngBase64)!
+        try pngData.write(to: oebpsDir.appendingPathComponent("mountain.png"))
+        try pngData.write(to: oebpsDir.appendingPathComponent("title-flourish.png"))
+        try pngData.write(to: oebpsDir.appendingPathComponent("scene-break.png"))
+
+        let epubURL = tempDir.appendingPathComponent("CoHinh.epub")
+        let archive = try Archive(url: epubURL, accessMode: .create)
+        try archive.addEntry(with: "META-INF/container.xml", relativeTo: tempDir)
+        try archive.addEntry(with: "OEBPS/content.opf", relativeTo: tempDir)
+        try archive.addEntry(with: "OEBPS/c0001.xhtml", relativeTo: tempDir)
+        try archive.addEntry(with: "OEBPS/mountain.png", relativeTo: tempDir)
+        try archive.addEntry(with: "OEBPS/title-flourish.png", relativeTo: tempDir)
+        try archive.addEntry(with: "OEBPS/scene-break.png", relativeTo: tempDir)
+
+        let parsed = try EPUBNovelImporter().parse(fileURL: epubURL, fileName: "CoHinh.epub")
+        XCTAssertEqual(parsed.chapters.count, 1)
+
+        let images = parsed.images ?? [:]
+        XCTAssertNotNil(images["oebps/mountain.png"])
+        XCTAssertNotNil(images["oebps/scene-break.png"])
+        XCTAssertTrue(images["oebps/mountain.png"]?.hasPrefix("data:image/png;base64,") == true)
+
+        let paragraphs = parsed.chapters[0].paragraphs
+        let markers = paragraphs.compactMap { ChapterImageMarker.parse($0) }
+        XCTAssertTrue(markers.contains { $0.role == .art && $0.key == "oebps/mountain.png" })
+        XCTAssertTrue(markers.contains { $0.role == .scene && $0.key == "oebps/scene-break.png" })
+        // Markers must be standalone paragraphs, never glued to prose.
+        XCTAssertFalse(paragraphs.contains { $0.contains("[[img:") && !ChapterImageMarker.isMarker($0) })
+        XCTAssertTrue(paragraphs.contains { $0.contains("Trần Bình An ngồi trên bậc thềm") })
+    }
+
     func testSwiftDataUniqueSlugAndAppendChaptersAndFallbackContainer() async throws {
         // Persistent fallback container should open cleanly even without App Group entitlement
         let persistentContainer = try MacThanhModelContainer.create(inMemory: false)

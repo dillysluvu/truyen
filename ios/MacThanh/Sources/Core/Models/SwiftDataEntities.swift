@@ -16,6 +16,7 @@ public final class NovelEntity {
     public var createdAt: Int64
     public var updatedAt: Int64
     public var sourceURL: String?
+    public var images: [String: String]?
 
     public init(
         id: String,
@@ -30,7 +31,8 @@ public final class NovelEntity {
         isSeeded: Bool = false,
         createdAt: Int64 = EpochMillis.now(),
         updatedAt: Int64 = EpochMillis.now(),
-        sourceURL: String? = nil
+        sourceURL: String? = nil,
+        images: [String: String]? = nil
     ) {
         self.id = id
         self.title = title
@@ -45,6 +47,7 @@ public final class NovelEntity {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.sourceURL = sourceURL
+        self.images = images
     }
 
     public func toDTO() -> NovelDTO {
@@ -61,7 +64,8 @@ public final class NovelEntity {
             isSeeded: isSeeded ? true : nil,
             createdAt: createdAt,
             updatedAt: updatedAt,
-            sourceURL: sourceURL
+            sourceURL: sourceURL,
+            images: images
         )
     }
 
@@ -79,7 +83,8 @@ public final class NovelEntity {
             isSeeded: dto.isSeeded ?? false,
             createdAt: dto.createdAt,
             updatedAt: dto.updatedAt,
-            sourceURL: dto.sourceURL
+            sourceURL: dto.sourceURL,
+            images: dto.images
         )
     }
 
@@ -96,6 +101,9 @@ public final class NovelEntity {
         createdAt = dto.createdAt
         updatedAt = dto.updatedAt
         sourceURL = dto.sourceURL
+        if let incoming = dto.images, !incoming.isEmpty {
+            images = incoming
+        }
     }
 }
 

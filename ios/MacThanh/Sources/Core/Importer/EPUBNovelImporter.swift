@@ -343,6 +343,8 @@ public struct EPUBNovelImporter: Sendable {
 
         var chapters: [ParsedChapterInput] = []
         var totalRemovedSpam = 0
+        var novelImages: [String: String] = [:]
+        var imageDataCache: [String: String?] = [:]
 
         func extractChapters(
             from items: [SpineCandidate],
@@ -374,7 +376,14 @@ public struct EPUBNovelImporter: Sendable {
                         return
                     }
 
-                    let parsedPage = parseXHTMLPage(data: htmlData, html: html)
+                    let htmlWithImages = injectImageMarkers(
+                        into: html,
+                        htmlPath: spineItem.path,
+                        source: source,
+                        images: &novelImages,
+                        cache: &imageDataCache
+                    )
+                    let parsedPage = parseXHTMLPage(data: Data(htmlWithImages.utf8), html: htmlWithImages)
                     let stripResult = VietnameseSpamStripper.stripSpamLines(parsedPage.lines)
                     let rawParagraphs = VietnameseSpamStripper.splitParagraphs(stripResult.cleaned)
                     let tocLabel = tocLabelByPath[lowerPath]
@@ -382,7 +391,7 @@ public struct EPUBNovelImporter: Sendable {
                     if !ignoreExclusions && isNonChapterEpubPage(
                         parsed: parsedPage,
                         tocLabel: tocLabel,
-                        cleanedParagraphs: rawParagraphs,
+                        cleanedParagraphs: rawParagraphs.filter { !ChapterImageMarker.isMarker($0) },
                         suggestedTitle: suggestedTitle,
                         suggestedAuthor: suggestedAuthor
                     ) {
@@ -407,8 +416,9 @@ public struct EPUBNovelImporter: Sendable {
                         resolvedTitle,
                         paragraphs: rawParagraphs
                     )
+                    let textOnlyParagraphs = paragraphs.filter { !ChapterImageMarker.isMarker($0) }
                     let wordCount = VietnameseSpamStripper.countWords(paragraphs)
-                    if paragraphs.isEmpty || wordCount < minWords {
+                    if textOnlyParagraphs.isEmpty || wordCount < minWords {
                         return
                     }
 
@@ -494,7 +504,8 @@ public struct EPUBNovelImporter: Sendable {
             suggestedCoverUrl: suggestedCoverUrl,
             chapters: chapters,
             removedSpamLines: totalRemovedSpam,
-            sourceType: .epub
+            sourceType: .epub,
+            images: novelImages.isEmpty ? nil : novelImages
         )
     }
 
@@ -911,11 +922,212 @@ public struct EPUBNovelImporter: Sendable {
         let anchorTextLength: Int
     }
 
+    // MARK: - EPUB Illustration Extraction
+
+    private static let imgTagRegex = compile(#"<(img|image)\b([^>]*?)/?>"#)
+    private static let imgAttrRegex = compile(#"([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*["']([^"']*)["']"#)
+    private static let headDivOpenRegex = compile(#"<div\b[^>]*\bclass=["'][^"']*\bhead\b[^"']*["'][^>]*>"#)
+    private static let headLayoutTokenRegex = compile(#"\b(high|left|middle|right|low)\b"#)
+
+    /// Replaces `<img>` / `<svg image>` tags with `[[img:role~layout:key|alt]]`
+    /// marker lines and stores each unique image once as a data URL.
+    private func injectImageMarkers(
+        into html: String,
+        htmlPath: String,
+        source: EPUBContentSource,
+        images: inout [String: String],
+        cache: inout [String: String?]
+    ) -> String {
+        let fullRange = NSRange(html.startIndex..<html.endIndex, in: html)
+        let matches = Self.imgTagRegex.matches(in: html, options: [], range: fullRange)
+        guard !matches.isEmpty else { return html }
+
+        let htmlDir = parentDirectory(of: htmlPath)
+        var out = ""
+        out.reserveCapacity(html.count + matches.count * 40)
+        var cursor = html.startIndex
+
+        for match in matches {
+            guard let tagRange = Range(match.range, in: html) else { continue }
+            out += html[cursor..<tagRange.lowerBound]
+
+            let attrs = parseImageTagAttributes(String(html[tagRange]))
+            let rawSrc = (attrs["src"] ?? attrs["xlink:href"] ?? attrs["href"] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let isRemote = rawSrc.hasPrefix("http://") || rawSrc.hasPrefix("https://") || rawSrc.hasPrefix("//")
+            if rawSrc.isEmpty || isRemote {
+                cursor = tagRange.upperBound
+                continue
+            }
+
+            let headLayout = enclosingHeadLayout(in: html, before: tagRange.lowerBound)
+            let className = attrs["class"] ?? ""
+
+            var key: String?
+            var dataUrl: String?
+
+            if rawSrc.lowercased().hasPrefix("data:image/") {
+                let inlineKey = "inline-\(htmlPath.lowercased())-\(html.distance(from: html.startIndex, to: tagRange.lowerBound))"
+                key = inlineKey
+                dataUrl = rawSrc
+            } else {
+                let cleanSrc = rawSrc
+                    .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? rawSrc
+                let withoutQuery = cleanSrc
+                    .split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? cleanSrc
+                let resolved = resolveZipPath(baseDir: htmlDir, href: withoutQuery)
+                let cacheKey = resolved.lowercased()
+                if let cached = cache[cacheKey] {
+                    dataUrl = cached
+                } else {
+                    var loaded: String?
+                    if let data = source.readDataIfPresent(path: resolved), !data.isEmpty {
+                        let mime = inferImageMimeType(path: resolved, declaredMediaType: nil)
+                        loaded = "data:\(mime);base64,\(data.base64EncodedString())"
+                    }
+                    cache[cacheKey] = loaded
+                    dataUrl = loaded
+                }
+                key = cacheKey
+            }
+
+            if let key, let dataUrl, !dataUrl.isEmpty {
+                images[key] = dataUrl
+                let role = resolveChapterImageRole(className: className, src: rawSrc)
+                let alt = (attrs["alt"] ?? "")
+                    .replacingOccurrences(of: "]", with: " ")
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .replacingOccurrences(of: "&", with: "&amp;")
+                    .replacingOccurrences(of: "<", with: "&lt;")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let layoutSuffix: String
+                if let headLayout, headLayout != "high", role == .art || role == .flourish {
+                    layoutSuffix = "~\(headLayout)"
+                } else {
+                    layoutSuffix = ""
+                }
+                let altSuffix = alt.isEmpty ? "" : "|\(alt)"
+                out += "\n[[img:\(role.rawValue)\(layoutSuffix):\(key)\(altSuffix)]]\n"
+            }
+
+            cursor = tagRange.upperBound
+        }
+        out += html[cursor...]
+        return out
+    }
+
+    private func parseImageTagAttributes(_ tag: String) -> [String: String] {
+        var result: [String: String] = [:]
+        let fullRange = NSRange(tag.startIndex..<tag.endIndex, in: tag)
+        for match in Self.imgAttrRegex.matches(in: tag, options: [], range: fullRange) {
+            guard let nameRange = Range(match.range(at: 1), in: tag),
+                  let valueRange = Range(match.range(at: 2), in: tag) else { continue }
+            let name = String(tag[nameRange]).lowercased()
+            if result[name] == nil {
+                result[name] = String(tag[valueRange])
+            }
+        }
+        return result
+    }
+
+    private func enclosingHeadLayout(in html: String, before position: String.Index) -> String? {
+        let prefix = String(html[html.startIndex..<position])
+        let range = NSRange(prefix.startIndex..<prefix.endIndex, in: prefix)
+        guard let last = Self.headDivOpenRegex.matches(in: prefix, options: [], range: range).last,
+              let classRange = Range(last.range, in: prefix) else {
+            return nil
+        }
+        let tag = String(prefix[classRange])
+        guard let classMatch = tag.range(of: #"class=["']([^"']*)["']"#, options: .regularExpression) else {
+            return nil
+        }
+        let classValue = String(tag[classMatch])
+        let classRangeNS = NSRange(classValue.startIndex..<classValue.endIndex, in: classValue)
+        guard let token = Self.headLayoutTokenRegex.firstMatch(in: classValue, options: [], range: classRangeNS),
+              let tokenRange = Range(token.range(at: 1), in: classValue) else {
+            return nil
+        }
+        return String(classValue[tokenRange]).lowercased()
+    }
+
+    private func resolveChapterImageRole(className: String, src: String) -> ChapterImageRole {
+        let hint = "\(className) \(src)".lowercased()
+        if hint.range(of: #"(?:^|[-_\s/])(?:cover|bia)(?:[-_.\s]|$)"#, options: .regularExpression) != nil {
+            return .figure
+        }
+        if hint.range(of: #"(?:scene|break|divider|separator|ornament-scene)"#, options: .regularExpression) != nil {
+            if hint.contains("flourish") { return .flourish }
+            return .scene
+        }
+        if hint.range(of: #"(?:ending|tail-piece|end-piece|the-end)"#, options: .regularExpression) != nil {
+            return .ending
+        }
+        if hint.range(of: #"(?:flourish|inline-ornament)"#, options: .regularExpression) != nil {
+            return .flourish
+        }
+        if hint.range(of: #"(?:crest|emblem|badge|coat)"#, options: .regularExpression) != nil {
+            return .crest
+        }
+        if hint.range(of: #"(?:^|[-_\s/])(?:art|head|header|illustration)(?:[-_.\s]|$)"#, options: .regularExpression) != nil {
+            return .art
+        }
+        return .figure
+    }
+
+    private static let imageMarkerInlineRegex = try! NSRegularExpression(
+        pattern: #"\[\[img:[^\]]+\]\]"#
+    )
+
+    /// Splits a line so each `[[img:...]]` marker becomes its own paragraph.
+    private func splitImageMarkers(in line: String) -> [String] {
+        guard line.contains("[[img:") else { return [line] }
+        let ns = line as NSString
+        let matches = Self.imageMarkerInlineRegex.matches(
+            in: line,
+            options: [],
+            range: NSRange(location: 0, length: ns.length)
+        )
+        guard !matches.isEmpty else { return [line] }
+        var out: [String] = []
+        var cursor = 0
+        for match in matches {
+            if match.range.location > cursor {
+                let before = ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !before.isEmpty { out.append(before) }
+            }
+            out.append(ns.substring(with: match.range))
+            cursor = match.range.location + match.range.length
+        }
+        if cursor < ns.length {
+            let tail = ns.substring(with: NSRange(location: cursor, length: ns.length - cursor))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !tail.isEmpty { out.append(tail) }
+        }
+        return out
+    }
+
     private func parseXHTMLPage(data: Data, html: String) -> ParsedHTMLPage {
         let delegate = XHTMLPageParserDelegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
-        if parser.parse(), !delegate.lines.isEmpty {
+        var parsed = parser.parse() && !delegate.lines.isEmpty
+        if parsed {
+            let markerCount = delegate.lines.filter { $0.contains("[[img:") }.count
+            if markerCount > 0 {
+                let expected = Self.imgTagRegex.numberOfMatches(
+                    in: html,
+                    options: [],
+                    range: NSRange(html.startIndex..<html.endIndex, in: html)
+                )
+                // XMLParser drops placeholder text if a marker sits inside a
+                // malformed/unknown element; fall back to the regex parser.
+                if markerCount < expected {
+                    parsed = false
+                }
+            }
+        }
+        if parsed {
             return ParsedHTMLPage(
                 headingTitle: delegate.resolvedHeadingTitle,
                 headTitle: delegate.headTitle,
@@ -965,10 +1177,11 @@ public struct EPUBNovelImporter: Sendable {
         let plainText = decodeXMLEntities(
             VietnameseSpamStripper.replacingMatches(Self.htmlTagRegex, in: withBreaks, with: "")
         )
-        let lines = plainText
+        let rawLines = plainText
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { collapseWhitespace(String($0)) }
             .filter { !$0.isEmpty }
+        let lines = rawLines.flatMap { splitImageMarkers(in: $0) }
 
         var anchorCount = 0
         var anchorTextLength = 0
@@ -1842,12 +2055,41 @@ public struct EPUBNovelImporter: Sendable {
             }
         }
 
+        private static let imageMarkerRegex = try! NSRegularExpression(
+            pattern: #"\[\[img:[^\]]+\]\]"#
+        )
+
         private func flushCurrentLine() {
             let cleaned = VietnameseSpamStripper.collapseWhitespace(currentLineBuffer)
-            if !cleaned.isEmpty {
-                lines.append(cleaned)
-            }
             currentLineBuffer = ""
+            guard !cleaned.isEmpty else { return }
+            guard cleaned.contains("[[img:") else {
+                lines.append(cleaned)
+                return
+            }
+            // Emit illustration markers as their own paragraph slots so the
+            // reader can render them as figures instead of inline text.
+            let ns = cleaned as NSString
+            let matches = Self.imageMarkerRegex.matches(
+                in: cleaned,
+                options: [],
+                range: NSRange(location: 0, length: ns.length)
+            )
+            var cursor = 0
+            for match in matches {
+                if match.range.location > cursor {
+                    let before = ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !before.isEmpty { lines.append(before) }
+                }
+                lines.append(ns.substring(with: match.range))
+                cursor = match.range.location + match.range.length
+            }
+            if cursor < ns.length {
+                let tail = ns.substring(with: NSRange(location: cursor, length: ns.length - cursor))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tail.isEmpty { lines.append(tail) }
+            }
         }
     }
 

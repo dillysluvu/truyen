@@ -1,0 +1,91 @@
+name: Build Mặc Thanh iOS bằng xtool (Linux)
+
+# Build .ipa không ký ngay trên runner Linux, không cần Mac.
+# Cần secret XCODE_XIP_URL (link tải Xcode.xip từ Apple Developer) — nếu chưa có,
+# workflow tự bỏ qua và in hướng dẫn.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios/MacThanh/Sources/**"
+      - "ios/MacThanh/Extensions/**"
+      - "ios/MacThanh/Resources/**"
+      - "ios/MacThanh/Package.swift"
+      - "ios/MacThanh/xtool.yml"
+      - "ios/MacThanh/Info.xtool.plist"
+      - "ios/MacThanh/scripts/xtool-build.sh"
+      - ".github/workflows/ios-xtool.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa-xtool:
+    name: Build IPA (Linux + xtool)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for Xcode.xip secret
+        id: xcode
+        env:
+          XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
+        run: |
+          if [ -z "${XCODE_XIP_URL}" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Chưa cấu hình secret XCODE_XIP_URL — bỏ qua build xtool. Xem ios/MacThanh/README.md mục 2b."
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Swift 6.4 toolchain
+        if: steps.xcode.outputs.available == 'true'
+        run: |
+          curl -fL "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz" -o swiftly.tar.gz
+          tar zxf swiftly.tar.gz
+          ./swiftly init --platform ubuntu24.04 --skip-install --no-modify-profile --assume-yes
+          export PATH="$HOME/.local/share/swiftly/bin:$PATH"
+          swiftly install 6.4.4 --assume-yes
+          echo "$HOME/.local/share/swiftly/bin" >> "$GITHUB_PATH"
+
+      - name: Install xtool
+        if: steps.xcode.outputs.available == 'true'
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fL "https://github.com/xtool-org/xtool/releases/latest/download/xtool-$(uname -m).AppImage" -o "$HOME/.local/bin/xtool"
+          chmod +x "$HOME/.local/bin/xtool"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch Vietnamese fonts
+        if: steps.xcode.outputs.available == 'true'
+        run: bash ios/MacThanh/scripts/fetch_fonts.sh
+
+      - name: Download and install Darwin SDK
+        if: steps.xcode.outputs.available == 'true'
+        env:
+          XCODE_XIP_URL: ${{ secrets.XCODE_XIP_URL }}
+        run: |
+          curl -fL "${XCODE_XIP_URL}" -o "$RUNNER_TEMP/Xcode.xip"
+          cd ios/MacThanh
+          bash scripts/xtool-build.sh --install-sdk "$RUNNER_TEMP/Xcode.xip"
+          rm -f "$RUNNER_TEMP/Xcode.xip"
+
+      - name: Build unsigned IPA
+        if: steps.xcode.outputs.available == 'true'
+        run: |
+          cd ios/MacThanh
+          xtool dev build --configuration release --ipa
+
+      - name: Upload IPA artifact
+        if: steps.xcode.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacThanh-xtool-ipa
+          path: ios/MacThanh/xtool/*.ipa
+          if-no-files-found: error

@@ -31,6 +31,7 @@ public struct ReaderView: View {
     @State private var dragStartBrightness: CGFloat?
 
     @State private var volumeObserver = VolumeButtonObserver()
+    @State private var pagedCurlController = PageCurlController()
     @State private var autoScrollController = AutoScrollController()
     @State private var scrollProxyRef: ScrollViewProxy?
     @State private var isCheckingUpdates: Bool = false
@@ -243,6 +244,8 @@ public struct ReaderView: View {
                 chapter: chapter,
                 settings: settings,
                 palette: palette,
+                images: novel?.images,
+                curlController: pagedCurlController,
                 initialParagraphIndex: visibleParagraphIndex,
                 activeTTSParagraphIndex: activeTTSParagraphIndex,
                 activeTTSSpannedParagraphs: activeTTSSpannedParagraphs,
@@ -262,7 +265,10 @@ public struct ReaderView: View {
                     showAISheet = true
                 },
                 onVisibleParagraphChanged: { paragraphIdx in
+                    guard paragraphIdx != visibleParagraphIndex else { return }
                     visibleParagraphIndex = paragraphIdx
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    Task { await persistProgress() }
                 },
                 onRequestPreviousChapter: {
                     if chapter.index > 1 {
@@ -285,15 +291,24 @@ public struct ReaderView: View {
                         ForEach(Array(chapter.paragraphs.enumerated()), id: \.offset) { index, paragraph in
                             let isHighlighted = activeTTSSpannedParagraphs.contains(index)
 
-                            paragraphRow(
-                                index: index,
-                                text: paragraph,
-                                isHighlighted: isHighlighted,
-                                chapter: chapter
-                            )
-                            .id(index)
-                            .onAppear {
-                                visibleParagraphIndex = index
+                            if let marker = ChapterImageMarker.parse(paragraph) {
+                                chapterImageRow(marker: marker)
+                                    .id(index)
+                                    .onAppear {
+                                        visibleParagraphIndex = index
+                                    }
+                            } else {
+                                paragraphRow(
+                                    index: index,
+                                    text: paragraph,
+                                    isHighlighted: isHighlighted,
+                                    chapter: chapter,
+                                    isOpening: index == firstBodyParagraphIndex(chapter)
+                                )
+                                .id(index)
+                                .onAppear {
+                                    visibleParagraphIndex = index
+                                }
                             }
                         }
 
@@ -335,6 +350,57 @@ public struct ReaderView: View {
         }
     }
 
+    private func imageMaxWidth(for role: ChapterImageRole) -> CGFloat {
+        switch role {
+        case .art: return 208
+        case .flourish: return 115
+        case .scene: return 144
+        case .ending: return 176
+        case .crest: return 192
+        case .figure: return 560
+        }
+    }
+
+    @ViewBuilder
+    private func chapterImageRow(marker: ChapterImageMarker) -> some View {
+        if let dataUrl = novel?.images?[marker.key],
+           let commaIndex = dataUrl.firstIndex(of: ","),
+           let data = Data(base64Encoded: String(dataUrl[dataUrl.index(after: commaIndex)...]), options: .ignoreUnknownCharacters),
+           let image = UIImage(data: data) {
+            let isInk = marker.role != .figure
+            let maxWidth = imageMaxWidth(for: marker.role)
+            VStack(spacing: 4) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: maxWidth)
+                    .opacity(isInk ? 0.92 : 1)
+                if let alt = marker.alt, !alt.isEmpty, marker.role == .figure {
+                    Text(alt)
+                        .font(.caption2)
+                        .italic()
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, marker.role == .flourish ? 2 : 6)
+        }
+    }
+
+    /// Index of the first prose paragraph (skipping leading illustration markers).
+    private func firstBodyParagraphIndex(_ chapter: ChapterDTO) -> Int {
+        for (idx, raw) in chapter.paragraphs.enumerated() {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            if let marker = ChapterImageMarker.parse(trimmed) {
+                if marker.role == .scene || marker.role == .ending || marker.role == .figure { return idx }
+                continue
+            }
+            return idx
+        }
+        return 0
+    }
+
     private func chapterHeader(_ chapter: ChapterDTO) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(novel?.title ?? "")
@@ -361,15 +427,30 @@ public struct ReaderView: View {
         .padding(.bottom, 8)
     }
 
+    /// Book-style paragraph text: drop cap on the chapter's first body
+    /// paragraph, first-line indent on the rest, justified alignment.
+    private func formattedScrollParagraph(text: String, isOpening: Bool) -> Text {
+        let baseFont = FontRegistrar.font(for: settings.fontFamily, size: CGFloat(settings.fontSize))
+        if isOpening, let first = text.first {
+            let rest = String(text.dropFirst())
+            return Text(String(first))
+                .font(FontRegistrar.font(for: settings.fontFamily, size: CGFloat(settings.fontSize) * 2.1, weight: .semibold))
+                .foregroundStyle(palette.accent)
+                + Text(rest).font(baseFont).foregroundStyle(palette.text)
+        }
+        return Text("\u{2003}\u{2003}" + text)
+            .font(baseFont)
+            .foregroundStyle(palette.text)
+    }
+
     private func paragraphRow(
         index: Int,
         text: String,
         isHighlighted: Bool,
-        chapter: ChapterDTO
+        chapter: ChapterDTO,
+        isOpening: Bool = false
     ) -> some View {
-        Text(text)
-            .font(FontRegistrar.font(for: settings.fontFamily, size: CGFloat(settings.fontSize)))
-            .foregroundStyle(palette.text)
+        formattedScrollParagraph(text: text, isOpening: isOpening)
             .lineSpacing(lineSpacingPoints)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, isHighlighted ? 8 : 2)
@@ -896,9 +977,10 @@ public struct ReaderView: View {
     }
 
     private func addQuickBookmark(chapter: ChapterDTO, paragraphIndex: Int) async {
-        let excerpt = chapter.paragraphs.indices.contains(paragraphIndex)
+        let rawExcerpt = chapter.paragraphs.indices.contains(paragraphIndex)
             ? String(chapter.paragraphs[paragraphIndex].prefix(120))
             : ""
+        let excerpt = ChapterImageMarker.isMarker(rawExcerpt) ? "" : rawExcerpt
         let bookmark = BookmarkDTO(
             novelId: novelId,
             chapterIndex: chapter.index,
@@ -923,6 +1005,10 @@ public struct ReaderView: View {
         if shouldObserve {
             volumeObserver.onVolumeDown = { [self] in
                 guard let chapter = currentChapter else { return }
+                if settings.readingMode == .paged {
+                    pagedCurlController.nextPage()
+                    return
+                }
                 let nextParagraph = min(visibleParagraphIndex + 3, max(chapter.paragraphs.count - 1, 0))
                 if nextParagraph == visibleParagraphIndex, chapter.index < chapters.count {
                     Task { await openChapter(index: chapter.index + 1, scrollToParagraph: 0) }
@@ -935,6 +1021,10 @@ public struct ReaderView: View {
             }
             volumeObserver.onVolumeUp = { [self] in
                 guard let chapter = currentChapter else { return }
+                if settings.readingMode == .paged {
+                    pagedCurlController.previousPage()
+                    return
+                }
                 let prevParagraph = max(visibleParagraphIndex - 3, 0)
                 if visibleParagraphIndex == 0, chapter.index > 1 {
                     Task { await openChapter(index: chapter.index - 1, scrollToParagraph: 0) }

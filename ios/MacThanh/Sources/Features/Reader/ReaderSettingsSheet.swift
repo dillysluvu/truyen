@@ -322,7 +322,12 @@ public struct ReaderSettingsSheet: View {
             Toggle("Vuốt dọc cạnh trái chỉnh độ sáng", isOn: $brightnessGestureEnabled)
                 .tint(palette.accent)
 
-            Toggle("Nút âm lượng cuộn đoạn (khi không phát audio)", isOn: $volumePageTurnEnabled)
+            Toggle(
+                settings.readingMode == .paged
+                    ? "Nút âm lượng lật trang (khi không phát audio)"
+                    : "Nút âm lượng cuộn đoạn (khi không phát audio)",
+                isOn: $volumePageTurnEnabled
+            )
                 .tint(palette.accent)
         }
         .listRowBackground(palette.surface)
