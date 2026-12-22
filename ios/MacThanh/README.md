@@ -93,6 +93,13 @@ cd ios/MacThanh
 bash scripts/xtool-build.sh              # → xtool/MacThanh.ipa (không ký)
 bash scripts/xtool-build.sh --sign       # ký luôn (cần đăng nhập Apple ID: xtool auth)
 ```
+
+> Đăng nhập Apple ID: `xtool auth login` → chọn `1` (Password) → nhập Apple ID + mật khẩu → mã 2FA.
+> Nếu Apple từ chối gửi SMS (lỗi HTTP 500 / mã -28248), bản xtool đã vá trên máy này
+> (`~/.local/bin/xtool`, build từ 1.26.0 + PR #508) sẽ tự chuyển sang xác thực qua thiết bị
+> tin cậy. Khi đó mở https://account.apple.com, đăng nhập cùng Apple ID để nhận mã trên
+> iPhone/iPad, rồi nhập mã đó vào prompt `Code:` của xtool (xem discussion #368 của xtool).
+> Bản gốc được giữ tại `~/.local/bin/xtool.bak-1.26.0`.
 Script tự kiểm tra Swift/xtool/SDK/font, báo thiếu gì và dừng đúng chỗ.
 
 **Đã build thành công trên máy này** (Xcode_27.3.xip, Swift 6.4.4, xtool 1.26.0):
