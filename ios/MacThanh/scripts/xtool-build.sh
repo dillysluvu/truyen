@@ -174,6 +174,22 @@ for arg in "$@"; do
   esac
 done
 
+# Signing needs an Apple ID login (xtool auth login). Check before a long build.
+if [ -n "$SIGN_FLAG" ]; then
+  if ! xtool auth status 2>&1 | grep -q "Logged in"; then
+    cat >&2 <<'MSG'
+ERROR: --sign cần đăng nhập Apple ID trước.
+
+Chạy lệnh sau trong terminal của bạn (nhập Apple ID + mật khẩu, rồi mã 2FA):
+    xtool auth login
+
+Sau khi thấy "Logged in." thì chạy lại:
+    bash scripts/xtool-build.sh --sign
+MSG
+    exit 3
+  fi
+fi
+
 echo "Building MacThanh (${CONFIG})..."
 xtool dev build --configuration "${CONFIG}" --ipa ${SIGN_FLAG}
 
