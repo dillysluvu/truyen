@@ -1,0 +1,70 @@
+name: Build Darwin SDK cho xtool (macOS runner)
+
+# Dựng Darwin Swift SDK (darwin.xtoolsdk) từ Xcode có sẵn trên runner macOS,
+# để dùng xtool trên Linux mà không cần tự tải Xcode.xip.
+#
+# Cách dùng:
+#   1. Chạy workflow này (Actions → Run workflow)
+#   2. Tải artifact "darwin-sdk-xtool-1.26.0" về máy Linux
+#   3. Giải nén và cài:
+#        tar -xf darwin.xtoolsdk.tar.zst
+#        cd ios/MacThanh && bash scripts/xtool-build.sh --install-sdk /path/to/darwin.xtoolsdk
+#
+# Lưu ý bản quyền: SDK chứa phần mềm của Apple. Apple's Xcode and Apple SDKs
+# Agreement hạn chế dùng iOS SDK trên phần cứng không phải Apple. Artifact chỉ
+# giữ 1 ngày và bạn tự chịu trách nhiệm về việc tuân thủ license.
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode_version:
+        description: "Xcode trên runner (/Applications/Xcode_<version>.app)"
+        default: "26.6"
+        required: true
+      xtool_version:
+        description: "Phiên bản xtool (phải khớp bản đang cài trên máy Linux)"
+        default: "1.26.0"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-sdk:
+    name: Build darwin.xtoolsdk (xtool ${{ inputs.xtool_version }})
+    runs-on: macos-26-arm64
+    timeout-minutes: 60
+
+    steps:
+      - name: Show Xcode on runner
+        run: |
+          ls -d /Applications/Xcode*.app
+          "/Applications/Xcode_${{ inputs.xcode_version }}.app/Contents/Developer/usr/bin/xcodebuild" -version
+
+      - name: Download xtool (macOS build)
+        run: |
+          curl -fsSL -o xtool.app.zip \
+            "https://github.com/xtool-org/xtool/releases/download/${{ inputs.xtool_version }}/xtool.app.zip"
+          unzip -q xtool.app.zip
+          ./xtool.app/Contents/Resources/bin/xtool --version
+
+      - name: Build slim SDK for an x86_64 Linux host
+        run: |
+          ./xtool.app/Contents/Resources/bin/xtool sdk build \
+            "/Applications/Xcode_${{ inputs.xcode_version }}.app" out --arch x86_64
+          cat out/darwin.xtoolsdk/darwin-sdk-version.txt
+          du -sh out/darwin.xtoolsdk
+
+      - name: Pack SDK
+        run: |
+          tar -C out -cf darwin.xtoolsdk.tar darwin.xtoolsdk
+          ls -lh darwin.xtoolsdk.tar
+
+      - name: Upload SDK artifact (1 ngày)
+        uses: actions/upload-artifact@v4
+        with:
+          name: darwin-sdk-xtool-${{ inputs.xtool_version }}
+          path: darwin.xtoolsdk.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
