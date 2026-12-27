@@ -3,13 +3,14 @@ import SwiftUI
 import UIKit
 
 public struct PagedReaderView: View {
-    public struct PageSlice: Identifiable, Equatable {
+    public struct PageSlice: Identifiable, Equatable, Sendable {
         public let id: String
         public let paragraphIndex: Int
         public let text: String
         public let imageKey: String?
         public let imageRole: ChapterImageRole?
         public let imageAlt: String?
+        public let imageLayout: String?
         public let imageHeight: CGFloat
         /// First paragraph of the chapter → drop cap, no indent.
         public let isOpeningParagraph: Bool
@@ -23,6 +24,7 @@ public struct PagedReaderView: View {
             imageKey: String? = nil,
             imageRole: ChapterImageRole? = nil,
             imageAlt: String? = nil,
+            imageLayout: String? = nil,
             imageHeight: CGFloat = 0,
             isOpeningParagraph: Bool = false,
             isContinuation: Bool = false
@@ -33,6 +35,7 @@ public struct PagedReaderView: View {
             self.imageKey = imageKey
             self.imageRole = imageRole
             self.imageAlt = imageAlt
+            self.imageLayout = imageLayout
             self.imageHeight = imageHeight
             self.isOpeningParagraph = isOpeningParagraph
             self.isContinuation = isContinuation
@@ -41,7 +44,7 @@ public struct PagedReaderView: View {
         public var isImage: Bool { imageKey != nil }
     }
 
-    public struct ReaderPage: Identifiable, Equatable {
+    public struct ReaderPage: Identifiable, Equatable, Sendable {
         public let id: Int
         public let isTitlePage: Bool
         public let slices: [PageSlice]
@@ -54,6 +57,9 @@ public struct PagedReaderView: View {
     public let settings: ReaderSettings
     public let palette: ReaderThemePalette
     public let images: [String: String]?
+    public let imageCache: ChapterImageCache
+    public let previousChapter: ChapterDTO?
+    public let nextChapter: ChapterDTO?
     public let curlController: PageCurlController
     public let initialParagraphIndex: Int?
     public let activeTTSParagraphIndex: Int?
@@ -69,7 +75,7 @@ public struct PagedReaderView: View {
     @State private var currentPageIndex: Int = 0
     @State private var pages: [ReaderPage] = []
     @State private var lastLayoutKey: String = ""
-    @State private var imageCache: [String: UIImage] = [:]
+    @State private var paginationGate = PaginationGate()
 
     public init(
         novelTitle: String,
@@ -77,6 +83,9 @@ public struct PagedReaderView: View {
         settings: ReaderSettings,
         palette: ReaderThemePalette,
         images: [String: String]? = nil,
+        imageCache: ChapterImageCache = ChapterImageCache(),
+        previousChapter: ChapterDTO? = nil,
+        nextChapter: ChapterDTO? = nil,
         curlController: PageCurlController = PageCurlController(),
         initialParagraphIndex: Int? = nil,
         activeTTSParagraphIndex: Int? = nil,
@@ -94,6 +103,9 @@ public struct PagedReaderView: View {
         self.settings = settings
         self.palette = palette
         self.images = images
+        self.imageCache = imageCache
+        self.previousChapter = previousChapter
+        self.nextChapter = nextChapter
         self.curlController = curlController
         self.initialParagraphIndex = initialParagraphIndex
         self.activeTTSParagraphIndex = activeTTSParagraphIndex
@@ -113,7 +125,14 @@ public struct PagedReaderView: View {
                 width: max(220, min(proxy.size.width, CGFloat(settings.contentWidth))),
                 height: max(260, proxy.size.height)
             )
-            let layoutKey = "\(chapter.id)|\(Int(safeSize.width))x\(Int(safeSize.height))|\(settings.fontFamily.rawValue)|\(settings.fontSize)|\(settings.lineHeight)|\(settings.paragraphSpacing)|\(settings.pageMargin)|\(images?.count ?? 0)"
+            let layoutKey = Self.makeLayoutKey(
+                chapterId: chapter.id,
+                viewportSize: safeSize,
+                settings: settings,
+                imageCount: images?.count ?? 0
+            )
+            let ttsKey = activeTTSSpannedParagraphs.sorted().map(String.init).joined(separator: ",")
+            let pageContentKey = "\(layoutKey)|\(palette.id)"
 
             ZStack(alignment: .bottom) {
                 palette.bg.ignoresSafeArea()
@@ -124,7 +143,8 @@ public struct PagedReaderView: View {
                 } else {
                     PageCurlView(
                         pageCount: pages.count,
-                        contentKey: layoutKey,
+                        contentKey: pageContentKey,
+                        highlightKey: ttsKey,
                         currentPage: $currentPageIndex,
                         controller: curlController,
                         onReachStart: onRequestPreviousChapter,
@@ -157,46 +177,89 @@ public struct PagedReaderView: View {
             .onChange(of: activeTTSParagraphIndex) { _, newParagraph in
                 guard settings.tts.autoScroll, let newParagraph else { return }
                 if let targetPage = pageIndex(containing: newParagraph), targetPage != currentPageIndex {
-                    withAnimation(.easeInOut(duration: 0.28)) {
-                        currentPageIndex = targetPage
-                    }
+                    curlController.goToPage(targetPage)
                 }
             }
         }
     }
 
+    @ViewBuilder
+    private func titleArtView(_ art: ChapterImageMarker) -> some View {
+        if let image = resolveImage(key: art.key) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: Self.imageWidth(for: art.role, settings: settings, layout: art.layout))
+        }
+    }
+
+    @ViewBuilder
+    private func titleFlourishView(_ flourish: ChapterImageMarker) -> some View {
+        if let image = resolveImage(key: flourish.key) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: Self.imageWidth(for: .flourish, settings: settings))
+        }
+    }
+
+    @ViewBuilder
+    private func titleHeadingViews(centered: Bool) -> some View {
+        Text(novelTitle)
+            .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
+            .foregroundStyle(palette.accent)
+            .textCase(.uppercase)
+        Text(chapter.title)
+            .font(FontRegistrar.font(
+                for: settings.fontFamily,
+                size: CGFloat(settings.fontSize + 4),
+                weight: .bold
+            ))
+            .foregroundStyle(palette.text)
+            .multilineTextAlignment(centered ? .center : .leading)
+    }
+
     private func pageContentView(_ page: ReaderPage, containerWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: paragraphSpacingPoints) {
             if page.isTitlePage {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let art = page.openingArt, let image = resolveImage(key: art.key) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: 208)
-                            .frame(maxWidth: .infinity, alignment: .center)
+                let headLayout = page.openingArt?.layout ?? page.openingFlourish?.layout
+                let isLeft = headLayout == "left"
+                let isRight = headLayout == "right"
+                if isLeft || isRight {
+                    HStack(alignment: .top, spacing: 12) {
+                        if isLeft, let art = page.openingArt {
+                            titleArtView(art)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            titleHeadingViews(centered: false)
+                            if let flourish = page.openingFlourish {
+                                titleFlourishView(flourish)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if isRight, let art = page.openingArt {
+                            titleArtView(art)
+                        }
                     }
-                    Text(novelTitle)
-                        .font(FontRegistrar.font(for: .beVietnamPro, size: 12, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                        .textCase(.uppercase)
-                    Text(chapter.title)
-                        .font(FontRegistrar.font(
-                            for: settings.fontFamily,
-                            size: CGFloat(settings.fontSize + 4),
-                            weight: .bold
-                        ))
-                        .foregroundStyle(palette.text)
-                    if let flourish = page.openingFlourish, let image = resolveImage(key: flourish.key) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: 115)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
                     Divider().overlay(palette.border)
+                } else {
+                    VStack(alignment: .center, spacing: 6) {
+                        if let art = page.openingArt {
+                            titleArtView(art)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                        titleHeadingViews(centered: true)
+                        if let flourish = page.openingFlourish {
+                            titleFlourishView(flourish)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                        Divider().overlay(palette.border)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.bottom, 4)
                 }
-                .padding(.bottom, 4)
             }
 
             ForEach(page.slices) { slice in
@@ -299,13 +362,11 @@ public struct PagedReaderView: View {
         if let key = slice.imageKey,
            let image = resolveImage(key: key) {
             let role = slice.imageRole ?? .figure
-            let isInk = role != .figure
             VStack(spacing: 4) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
-                    .frame(maxWidth: imageWidth(for: role, containerWidth: nil), maxHeight: max(slice.imageHeight, 40))
-                    .opacity(isInk ? 0.92 : 1)
+                    .frame(maxWidth: Self.imageWidth(for: role, settings: settings, layout: slice.imageLayout), maxHeight: max(slice.imageHeight, 40))
                     .frame(maxWidth: .infinity, alignment: .center)
                 if let alt = slice.imageAlt, !alt.isEmpty, role == .figure {
                     Text(alt)
@@ -357,30 +418,43 @@ public struct PagedReaderView: View {
     }
 
     private func resolveImage(key: String) -> UIImage? {
-        if let cached = imageCache[key] { return cached }
-        guard let dataUrl = images?[key],
-              let commaIndex = dataUrl.firstIndex(of: ",") else {
-            return nil
-        }
-        let base64 = String(dataUrl[dataUrl.index(after: commaIndex)...])
-        guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
-              let image = UIImage(data: data) else {
-            return nil
-        }
-        imageCache[key] = image
-        return image
+        imageCache.image(for: key, in: images)
     }
 
-    private func imageWidth(for role: ChapterImageRole, containerWidth: CGFloat?) -> CGFloat {
-        let base = CGFloat(settings.contentWidth) - CGFloat(settings.pageMargin * 2)
+    /// Matches the source EPUB's responsive ornament proportions (art 50%,
+    /// flourish 7.2em, scene 16%, ending 34%, crest 38%) at full opacity.
+    nonisolated static func imageWidth(
+        for role: ChapterImageRole,
+        settings: ReaderSettings,
+        layout: String? = nil
+    ) -> CGFloat {
+        let textWidth = max(160, CGFloat(settings.contentWidth) - CGFloat(settings.pageMargin * 2) - 8)
+        let fontSize = CGFloat(settings.fontSize)
         switch role {
-        case .art: return min(base * 0.5, 208)
-        case .flourish: return min(base * 0.38, 115)
-        case .scene: return min(max(base * 0.16, 58), 144)
-        case .ending: return min(base * 0.34, 176)
-        case .crest: return min(base * 0.48, 192)
-        case .figure: return min(base, 560)
+        case .art:
+            let ratio: CGFloat
+            switch layout {
+            case "left": ratio = 0.27
+            case "right": ratio = 0.32
+            case "middle", "low": ratio = 0.4
+            default: ratio = 0.5
+            }
+            return min(textWidth * ratio, fontSize * 13)
+        case .flourish: return min(textWidth * 0.38, fontSize * 7.2)
+        case .scene: return textWidth * 0.16
+        case .ending: return min(textWidth * 0.34, fontSize * 11)
+        case .crest: return textWidth * 0.38
+        case .figure: return textWidth
         }
+    }
+
+    private static func makeLayoutKey(
+        chapterId: String,
+        viewportSize: CGSize,
+        settings: ReaderSettings,
+        imageCount: Int
+    ) -> String {
+        "\(chapterId)|\(Int(viewportSize.width))x\(Int(viewportSize.height))|\(settings.fontFamily.rawValue)|\(settings.fontSize)|\(settings.lineHeight)|\(settings.paragraphSpacing)|\(settings.pageMargin)|\(settings.contentWidth)|\(imageCount)"
     }
 
     private func rebuildPagesIfNeeded(layoutKey: String, viewportSize: CGSize, jumpToInitial: Bool) {
@@ -392,23 +466,58 @@ public struct PagedReaderView: View {
             : nil
 
         lastLayoutKey = layoutKey
-        let computed = Self.paginate(
-            chapter: chapter,
-            settings: settings,
-            viewportSize: viewportSize,
-            lineSpacing: lineSpacingPoints,
-            paragraphSpacing: paragraphSpacingPoints,
-            imageHeightProvider: { marker in
-                guard let image = resolveImage(key: marker.key) else { return nil }
-                let width = imageWidth(for: marker.role, containerWidth: nil)
-                let aspect = image.size.width > 0 ? image.size.height / image.size.width : 1
-                let rawHeight = width * aspect
-                let maxHeight = max(120, (viewportSize.height - 140) * 0.62)
-                return min(rawHeight, maxHeight)
-            }
-        )
-        pages = computed
+        if jumpToInitial {
+            pages = []
+        }
 
+        let requestID = UUID()
+        paginationGate.id = requestID
+
+        if let cached = PaginationCache.shared.pages(for: layoutKey) {
+            applyPages(cached, jumpToInitial: jumpToInitial, previousParagraph: previousParagraph)
+            prewarmAdjacentChapters(layoutKey: layoutKey, viewportSize: viewportSize)
+            return
+        }
+
+        let chapter = self.chapter
+        let settings = self.settings
+        let images = self.images
+        let imageCache = self.imageCache
+        let lineSpacing = lineSpacingPoints
+        let paragraphSpacing = paragraphSpacingPoints
+        let initialParagraph = initialParagraphIndex
+        let gate = paginationGate
+
+        Task { @MainActor in
+            let computed = await Task.detached(priority: .userInitiated) {
+                Self.computePages(
+                    chapter: chapter,
+                    settings: settings,
+                    viewportSize: viewportSize,
+                    lineSpacing: lineSpacing,
+                    paragraphSpacing: paragraphSpacing,
+                    images: images,
+                    imageCache: imageCache
+                )
+            }.value
+            guard gate.id == requestID else { return }
+            PaginationCache.shared.store(computed, for: layoutKey)
+            pages = computed
+            if jumpToInitial, let targetParagraph = initialParagraph,
+               let matchedPage = computed.firstIndex(where: { $0.slices.contains(where: { $0.paragraphIndex == targetParagraph }) }) {
+                currentPageIndex = matchedPage
+            } else if let prev = previousParagraph,
+                      let matchedPage = computed.firstIndex(where: { $0.slices.contains(where: { $0.paragraphIndex == prev }) }) {
+                currentPageIndex = matchedPage
+            } else {
+                currentPageIndex = 0
+            }
+            prewarmAdjacentChapters(layoutKey: layoutKey, viewportSize: viewportSize)
+        }
+    }
+
+    private func applyPages(_ computed: [ReaderPage], jumpToInitial: Bool, previousParagraph: Int?) {
+        pages = computed
         if jumpToInitial, let targetParagraph = initialParagraphIndex,
            let matchedPage = computed.firstIndex(where: { $0.slices.contains(where: { $0.paragraphIndex == targetParagraph }) }) {
             currentPageIndex = matchedPage
@@ -420,9 +529,81 @@ public struct PagedReaderView: View {
         }
     }
 
+    nonisolated private static func computePages(
+        chapter: ChapterDTO,
+        settings: ReaderSettings,
+        viewportSize: CGSize,
+        lineSpacing: CGFloat,
+        paragraphSpacing: CGFloat,
+        images: [String: String]?,
+        imageCache: ChapterImageCache
+    ) -> [ReaderPage] {
+        // Decode only this chapter's illustrations off the main thread so page
+        // turns and chapter heads never hitch on base64/image decoding.
+        var chapterImageKeys = Set<String>()
+        for raw in chapter.paragraphs {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let marker = ChapterImageMarker.parse(trimmed) {
+                chapterImageKeys.insert(marker.key)
+            }
+        }
+        if !chapterImageKeys.isEmpty {
+            imageCache.preload(images?.filter { chapterImageKeys.contains($0.key) })
+        }
+        return paginate(
+            chapter: chapter,
+            settings: settings,
+            viewportSize: viewportSize,
+            lineSpacing: lineSpacing,
+            paragraphSpacing: paragraphSpacing,
+            imageHeightProvider: { marker in
+                guard let image = imageCache.image(for: marker.key, in: images) else { return nil }
+                let width = imageWidth(for: marker.role, settings: settings, layout: marker.layout)
+                let aspect = image.size.width > 0 ? image.size.height / image.size.width : 1
+                let rawHeight = width * aspect
+                let maxHeight = max(120, (viewportSize.height - 140) * 0.62)
+                return min(rawHeight, maxHeight)
+            }
+        )
+    }
+
+    private func prewarmAdjacentChapters(layoutKey: String, viewportSize: CGSize) {
+        let chapters = [previousChapter, nextChapter].compactMap { $0 }
+        guard !chapters.isEmpty else { return }
+
+        let settings = self.settings
+        let images = self.images
+        let imageCache = self.imageCache
+        let lineSpacing = lineSpacingPoints
+        let paragraphSpacing = paragraphSpacingPoints
+        let imageCount = images?.count ?? 0
+
+        for neighbor in chapters {
+            let key = Self.makeLayoutKey(
+                chapterId: neighbor.id,
+                viewportSize: viewportSize,
+                settings: settings,
+                imageCount: imageCount
+            )
+            guard PaginationCache.shared.pages(for: key) == nil else { continue }
+            Task.detached(priority: .utility) {
+                let computed = Self.computePages(
+                    chapter: neighbor,
+                    settings: settings,
+                    viewportSize: viewportSize,
+                    lineSpacing: lineSpacing,
+                    paragraphSpacing: paragraphSpacing,
+                    images: images,
+                    imageCache: imageCache
+                )
+                PaginationCache.shared.store(computed, for: key)
+            }
+        }
+    }
+
     // MARK: - CoreText / NSAttributedString Pagination
 
-    private static func paginate(
+    nonisolated private static func paginate(
         chapter: ChapterDTO,
         settings: ReaderSettings,
         viewportSize: CGSize,
@@ -496,6 +677,7 @@ public struct PagedReaderView: View {
                         imageKey: marker.key,
                         imageRole: marker.role,
                         imageAlt: marker.alt,
+                        imageLayout: marker.layout,
                         imageHeight: imageHeight
                     )
                 )
@@ -584,11 +766,11 @@ public struct PagedReaderView: View {
         return builtPages
     }
 
-    private static func resolveUIFont(fontId: ReaderFontId, size: CGFloat) -> UIFont {
+    nonisolated private static func resolveUIFont(fontId: ReaderFontId, size: CGFloat) -> UIFont {
         FontRegistrar.uiFont(for: fontId, size: size)
     }
 
-    private static func measureHeight(
+    nonisolated private static func measureHeight(
         _ text: String,
         width: CGFloat,
         font: UIFont,
@@ -606,7 +788,7 @@ public struct PagedReaderView: View {
         return ceil(rect.height)
     }
 
-    private static func findFittingPrefixIndex(
+    nonisolated private static func findFittingPrefixIndex(
         in text: String,
         width: CGFloat,
         maxHeight: CGFloat,
@@ -644,6 +826,38 @@ public struct PagedReaderView: View {
         }
 
         return text.index(text.startIndex, offsetBy: adjusted)
+    }
+}
+
+private final class PaginationGate {
+    var id = UUID()
+}
+
+private final class PaginationCache: @unchecked Sendable {
+    static let shared = PaginationCache()
+
+    private let lock = NSLock()
+    private var entries: [String: [PagedReaderView.ReaderPage]] = [:]
+    private var order: [String] = []
+    private let limit = 10
+
+    func pages(for key: String) -> [PagedReaderView.ReaderPage]? {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[key]
+    }
+
+    func store(_ pages: [PagedReaderView.ReaderPage], for key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if entries[key] == nil {
+            order.append(key)
+        }
+        entries[key] = pages
+        while order.count > limit {
+            let oldest = order.removeFirst()
+            entries.removeValue(forKey: oldest)
+        }
     }
 }
 

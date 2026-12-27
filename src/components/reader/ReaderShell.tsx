@@ -882,6 +882,10 @@ export function ReaderShell({
   // Snapshot for BookmarkDrawer (only updated when drawer opens to avoid re-renders on scroll)
   const [bookmarkParaIndex, setBookmarkParaIndex] =
     useState<number>(initialParaIndex);
+  const [pagedJump, setPagedJump] = useState<{
+    paragraphIndex: number;
+    nonce: number;
+  }>({ paragraphIndex: initialParaIndex, nonce: 0 });
 
   // AI smoothed convert view state
   const [smoothedParagraphs, setSmoothedParagraphs] = useState<string[] | null>(
@@ -974,6 +978,28 @@ export function ReaderShell({
         : chapter.paragraphs;
     return stripDuplicateChapterTitle(chapter.title, rawParagraphs);
   }, [chapter.paragraphs, chapter.title, smoothedParagraphs, useSmoothedView]);
+
+  const handlePagedParagraphChange = useCallback(
+    (idx: number) => {
+      currentParagraphIndexRef.current = idx;
+      if (progressTimerRef.current) clearTimeout(progressTimerRef.current);
+      progressTimerRef.current = setTimeout(() => {
+        progressTimerRef.current = null;
+        const total = Math.max(displayedParagraphs.length, 1);
+        saveProgress({
+          novelId: novel.id,
+          chapterIndex: chapter.index,
+          paragraphIndex: currentParagraphIndexRef.current,
+          scrollPercent: Math.min(
+            100,
+            Math.max(0, Math.round(((currentParagraphIndexRef.current + 1) / total) * 100))
+          ),
+          lastReadAt: Date.now(),
+        }).catch(() => {});
+      }, 500);
+    },
+    [novel.id, chapter.index, displayedParagraphs.length]
+  );
 
   const chapterOpening = useMemo(
     () => resolveChapterOpening(displayedParagraphs),
@@ -1615,6 +1641,10 @@ export function ReaderShell({
       }).then(() => navigateToChapter(targetChapterIdx));
       return;
     }
+    if (settings.readingMode === "paged") {
+      setPagedJump((prev) => ({ paragraphIndex: paraIdx, nonce: prev.nonce + 1 }));
+      return;
+    }
     const el = paragraphRefs.current.get(paraIdx);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1876,10 +1906,10 @@ export function ReaderShell({
               bookmarkedParagraphSet={bookmarkedParagraphSet}
               settings={settings}
               bookLayout={bookLayout}
+              initialParagraphIndex={pagedJump.paragraphIndex}
+              jumpNonce={pagedJump.nonce}
               onOpenImage={handleOpenImage}
-              onPageParagraphChange={(idx) => {
-                currentParagraphIndexRef.current = idx;
-              }}
+              onPageParagraphChange={handlePagedParagraphChange}
               onRequestPrevChapter={() => {
                 if (hasPrevChapter) navigateToChapter(chapter.index - 1);
               }}

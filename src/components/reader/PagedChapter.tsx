@@ -19,6 +19,17 @@ const FONT_CLASS_MAP: Record<ReaderFontId, string> = {
   "be-vietnam-pro": "font-reader-be-vietnam",
 };
 
+function pageIndexForParagraph(firstByPage: number[], paragraphIndex: number): number {
+  let page = 0;
+  for (let i = 0; i < firstByPage.length; i++) {
+    const first = firstByPage[i];
+    if (first === undefined) continue;
+    if (first <= paragraphIndex) page = i;
+    else break;
+  }
+  return page;
+}
+
 interface PagedChapterProps {
   chapter: Chapter;
   paragraphs: string[];
@@ -26,6 +37,8 @@ interface PagedChapterProps {
   bookmarkedParagraphSet: Set<number>;
   settings: ReaderSettings;
   bookLayout: boolean;
+  initialParagraphIndex?: number;
+  jumpNonce?: number;
   onOpenImage: OpenImageHandler;
   onPageParagraphChange: (paragraphIndex: number) => void;
   onRequestPrevChapter: () => void;
@@ -45,6 +58,8 @@ export function PagedChapter({
   bookmarkedParagraphSet,
   settings,
   bookLayout,
+  initialParagraphIndex,
+  jumpNonce,
   onOpenImage,
   onPageParagraphChange,
   onRequestPrevChapter,
@@ -55,7 +70,15 @@ export function PagedChapter({
   const [metrics, setMetrics] = useState({ width: 0, height: 0 });
   const [pageCount, setPageCount] = useState(1);
   const [currentPage, setCurrentPage] = useState(0);
-  const [paragraphPages, setParagraphPages] = useState<Map<number, number>>(new Map());
+  const [firstParagraphByPage, setFirstParagraphByPage] = useState<number[]>([]);
+  const [dragOffset, setDragOffset] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const lastHandledJumpRef = useRef<{
+    chapterId: string;
+    paragraph: number;
+    nonce: number;
+  } | null>(null);
 
   const opening = useMemo(() => resolveChapterOpening(paragraphs), [paragraphs]);
   const fontClassName = FONT_CLASS_MAP[settings.fontFamily];
@@ -91,17 +114,51 @@ export function PagedChapter({
     const total = Math.max(1, Math.round(content.scrollWidth / width));
     setPageCount(total);
 
-    const map = new Map<number, number>();
+    const firstByPage: number[] = new Array(total);
     const nodes = content.querySelectorAll<HTMLElement>("[data-paragraph-index]");
     nodes.forEach((node) => {
       const idx = Number(node.getAttribute("data-paragraph-index"));
       if (!Number.isFinite(idx)) return;
       const left = node.offsetLeft;
       const page = Math.max(0, Math.min(total - 1, Math.floor(left / width)));
-      if (!map.has(idx)) map.set(idx, page);
+      if (firstByPage[page] === undefined || idx < firstByPage[page]) {
+        firstByPage[page] = idx;
+      }
     });
-    setParagraphPages(map);
-    setCurrentPage((p) => Math.max(0, Math.min(total - 1, p)));
+    setFirstParagraphByPage((prev) =>
+      prev.length === firstByPage.length &&
+      prev.every((value, i) => value === firstByPage[i])
+        ? prev
+        : firstByPage
+    );
+    const jumpParagraph = initialParagraphIndex ?? 0;
+    const jumpSeq = jumpNonce ?? 0;
+    const prevJump = lastHandledJumpRef.current;
+    const isInitialMount = prevJump === null;
+    const chapterChanged = prevJump !== null && prevJump.chapterId !== chapter.id;
+    const jumpChanged =
+      prevJump !== null &&
+      (prevJump.paragraph !== jumpParagraph || prevJump.nonce !== jumpSeq);
+
+    if (isInitialMount || chapterChanged || jumpChanged) {
+      lastHandledJumpRef.current = {
+        chapterId: chapter.id,
+        paragraph: jumpParagraph,
+        nonce: jumpSeq,
+      };
+      if (jumpChanged || jumpParagraph > 0) {
+        setCurrentPage(
+          Math.max(
+            0,
+            Math.min(total - 1, pageIndexForParagraph(firstByPage, jumpParagraph))
+          )
+        );
+      } else {
+        setCurrentPage(0);
+      }
+    } else {
+      setCurrentPage((p) => Math.max(0, Math.min(total - 1, p)));
+    }
   }, [
     metrics.width,
     metrics.height,
@@ -114,10 +171,11 @@ export function PagedChapter({
     settings.contentWidth,
     settings.pageMargin,
     bookLayout,
+    initialParagraphIndex,
+    jumpNonce,
   ]);
 
-  // Reset to page 1 when the chapter changes (adjusting state during render,
-  // the pattern React recommends over a setState-in-effect).
+  // Reset to page 1 when the chapter changes (adjusting state during render).
   const [lastChapterId, setLastChapterId] = useState(chapter.id);
   if (lastChapterId !== chapter.id) {
     setLastChapterId(chapter.id);
@@ -153,13 +211,9 @@ export function PagedChapter({
 
   // Report the first paragraph on the visible page so progress + bookmarks stay accurate.
   useEffect(() => {
-    if (paragraphPages.size === 0) return;
-    let best: number | null = null;
-    for (const [idx, page] of paragraphPages) {
-      if (page === currentPage && (best === null || idx < best)) best = idx;
-    }
-    if (best !== null) onPageParagraphChange(best);
-  }, [currentPage, paragraphPages, onPageParagraphChange]);
+    const idx = firstParagraphByPage[currentPage];
+    if (idx !== undefined) onPageParagraphChange(idx);
+  }, [currentPage, firstParagraphByPage, onPageParagraphChange]);
 
   // Keyboard: arrows turn pages (chapter boundary falls through to chapter change).
   useEffect(() => {
@@ -175,11 +229,16 @@ export function PagedChapter({
       ) {
         return;
       }
-      if (e.key === "ArrowLeft") {
+      if (e.key === "ArrowLeft" || e.key === "PageUp") {
         e.preventDefault();
         e.stopPropagation();
         prevPage();
-      } else if (e.key === "ArrowRight") {
+      } else if (e.key === "ArrowRight" || e.key === "PageDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        nextPage();
+      } else if (e.key === " " || e.code === "Space") {
+        if (target?.closest("button, a, [role='button']")) return;
         e.preventDefault();
         e.stopPropagation();
         nextPage();
@@ -189,133 +248,233 @@ export function PagedChapter({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [nextPage, prevPage]);
 
-  // Touch swipe left/right turns pages.
-  const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  // Touch: follow the finger horizontally and snap to the page on release.
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    t: number;
+    axis: "x" | "y" | null;
+  } | null>(null);
+  const suppressClickUntilRef = useRef(0);
+  const wheelAccumRef = useRef(0);
+  const wheelLastRef = useRef(0);
+  const wheelLockUntilRef = useRef(0);
+
   const handleTouchStart = (e: React.TouchEvent) => {
     const t = e.touches[0];
     if (!t) return;
-    touchStartRef.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+    touchStartRef.current = { x: t.clientX, y: t.clientY, t: Date.now(), axis: null };
+    wheelAccumRef.current = 0;
   };
-  const handleTouchEnd = (e: React.TouchEvent) => {
+
+  const handleTouchMove = (e: React.TouchEvent) => {
     const start = touchStartRef.current;
-    touchStartRef.current = null;
-    if (!start) return;
-    const t = e.changedTouches[0];
-    if (!t) return;
+    const t = e.touches[0];
+    if (!start || !t) return;
     const dx = t.clientX - start.x;
     const dy = t.clientY - start.y;
-    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (!start.axis) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      start.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? "x" : "y";
+    }
+    if (start.axis !== "x") return;
+    const atStart = currentPage <= 0 && dx > 0;
+    const atEnd = currentPage >= pageCount - 1 && dx < 0;
+    setIsDragging(true);
+    setDragOffset(atStart || atEnd ? dx * 0.25 : dx);
+  };
+
+  const finishTouch = (e: React.TouchEvent, cancelled: boolean) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    const t = e.changedTouches[0];
+    if (!start || !t) {
+      setIsDragging(false);
+      setDragOffset(0);
+      return;
+    }
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    const elapsed = Math.max(Date.now() - start.t, 1);
+    const horizontal = start.axis === "x";
+    const validSwipe =
+      horizontal || (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4);
+    const width = metrics.width || 1;
+    const threshold = Math.min(72, width * 0.18);
+    const flick = Math.abs(dx / elapsed) > 0.45 && Math.abs(dx) > 28;
+    const passed = !cancelled && validSwipe && (Math.abs(dx) >= threshold || flick);
+
+    if (horizontal) suppressClickUntilRef.current = Date.now() + 350;
+    setIsDragging(false);
+    setDragOffset(0);
+    if (!passed) return;
     if (dx < 0) nextPage();
     else prevPage();
   };
 
-  const translateX = -currentPage * metrics.width;
+  const handleWheel = (e: React.WheelEvent) => {
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || Math.abs(e.deltaX) < 1) return;
+    const now = Date.now();
+    if (now < wheelLockUntilRef.current) return;
+    if (now - wheelLastRef.current > 250) wheelAccumRef.current = 0;
+    wheelLastRef.current = now;
+    wheelAccumRef.current += e.deltaX;
+    if (Math.abs(wheelAccumRef.current) < 60) return;
+    const dx = wheelAccumRef.current;
+    wheelAccumRef.current = 0;
+    wheelLockUntilRef.current = now + 350;
+    if (dx > 0) nextPage();
+    else prevPage();
+  };
+
+  const handleTapPrev = () => {
+    if (Date.now() < suppressClickUntilRef.current) return;
+    prevPage();
+  };
+  const handleTapNext = () => {
+    if (Date.now() < suppressClickUntilRef.current) return;
+    nextPage();
+  };
+
+  const chapterContent = useMemo(
+    () => (
+      <>
+        <div style={{ breakInside: "avoid" }}>
+          <ChapterOpeningHeader
+            chapter={chapter}
+            opening={opening}
+            images={images}
+            onOpenImage={onOpenImage}
+          />
+        </div>
+
+        {paragraphs.map((paragraph, idx) => {
+          if (idx < opening.count) return null;
+          const imageMarker = parseChapterImageMarker(paragraph);
+          if (imageMarker) {
+            return (
+              <div
+                key={`${chapter.id}-paged-img-${idx}`}
+                style={{
+                  breakInside: "avoid",
+                  marginBottom: bookLayout ? 0 : `${settings.paragraphSpacing}em`,
+                }}
+              >
+                <ChapterImageFigure
+                  marker={imageMarker}
+                  images={images}
+                  onOpenImage={onOpenImage}
+                />
+              </div>
+            );
+          }
+          const isOpening = idx === opening.count;
+          const isBookmarked = bookmarkedParagraphSet.has(idx);
+          return (
+            <p
+              key={`${chapter.id}-paged-${idx}`}
+              data-paragraph-index={idx}
+              className={
+                bookLayout
+                  ? `reader-book-p${isOpening ? " reader-opening-para" : ""}`
+                  : "rounded-xl px-2 py-0.5"
+              }
+              style={{
+                breakInside: "avoid",
+                marginBottom: bookLayout
+                  ? `${Math.min(settings.paragraphSpacing * 0.25, 0.6)}em`
+                  : `${settings.paragraphSpacing}em`,
+                ...(bookLayout
+                  ? {
+                      backgroundColor: isBookmarked
+                        ? "var(--reader-highlight-bg)"
+                        : "transparent",
+                    }
+                  : {
+                      borderLeft: isBookmarked
+                        ? "3px solid var(--reader-accent)"
+                        : "3px solid transparent",
+                    }),
+              }}
+            >
+              {bookLayout && isOpening
+                ? renderDropcapParagraph(paragraph)
+                : paragraph}
+            </p>
+          );
+        })}
+      </>
+    ),
+    [
+      chapter,
+      opening,
+      images,
+      paragraphs,
+      bookLayout,
+      settings.paragraphSpacing,
+      bookmarkedParagraphSet,
+      onOpenImage,
+    ]
+  );
+
+  const translateX = -currentPage * metrics.width + dragOffset;
 
   return (
     <div className="relative">
       <div
-        ref={viewportRef}
-        className="relative w-full overflow-hidden"
-        style={{ height: "calc(100dvh - 252px)", minHeight: "320px" }}
+        className="relative"
+        style={{ touchAction: "pan-y" }}
         onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={(e) => finishTouch(e, false)}
+        onTouchCancel={(e) => finishTouch(e, true)}
+        onWheel={handleWheel}
+        onClickCapture={(e) => {
+          if (Date.now() < suppressClickUntilRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
       >
         <div
-          ref={contentRef}
-          className={`${fontClassName}${bookLayout ? " reader-book-prose" : ""} select-text`}
-          style={{
-            height: "100%",
-            width: metrics.width > 0 ? `${metrics.width}px` : "100%",
-            columnWidth: metrics.width > 0 ? `${metrics.width}px` : undefined,
-            columnGap: 0,
-            columnFill: "auto",
-            fontSize: `${settings.fontSize}px`,
-            lineHeight: settings.lineHeight,
-            transform: `translate3d(${translateX}px, 0, 0)`,
-            transition: "transform 220ms ease",
-            willChange: "transform",
-          }}
+          ref={viewportRef}
+          className="relative w-full overflow-hidden"
+          style={{ height: "calc(100dvh - 252px)", minHeight: "320px" }}
         >
-          <div style={{ breakInside: "avoid" }}>
-            <ChapterOpeningHeader
-              chapter={chapter}
-              opening={opening}
-              images={images}
-              onOpenImage={onOpenImage}
-            />
+          <div
+            ref={contentRef}
+            className={`${fontClassName}${bookLayout ? " reader-book-prose" : ""} select-text`}
+            style={{
+              height: "100%",
+              width: metrics.width > 0 ? `${metrics.width}px` : "100%",
+              columnWidth: metrics.width > 0 ? `${metrics.width}px` : undefined,
+              columnGap: 0,
+              columnFill: "auto",
+              fontSize: `${settings.fontSize}px`,
+              lineHeight: settings.lineHeight,
+              transform: `translate3d(${translateX}px, 0, 0)`,
+              transition: isDragging ? "none" : "transform 220ms ease",
+              willChange: "transform",
+            }}
+          >
+            {chapterContent}
           </div>
-
-          {paragraphs.map((paragraph, idx) => {
-            if (idx < opening.count) return null;
-            const imageMarker = parseChapterImageMarker(paragraph);
-            if (imageMarker) {
-              return (
-                <div
-                  key={`${chapter.id}-paged-img-${idx}`}
-                  style={{
-                    breakInside: "avoid",
-                    marginBottom: bookLayout ? 0 : `${settings.paragraphSpacing}em`,
-                  }}
-                >
-                  <ChapterImageFigure
-                    marker={imageMarker}
-                    images={images}
-                    onOpenImage={onOpenImage}
-                  />
-                </div>
-              );
-            }
-            const isOpening = idx === opening.count;
-            const isBookmarked = bookmarkedParagraphSet.has(idx);
-            return (
-              <p
-                key={`${chapter.id}-paged-${idx}`}
-                data-paragraph-index={idx}
-                className={
-                  bookLayout
-                    ? `reader-book-p${isOpening ? " reader-opening-para" : ""}`
-                    : "rounded-xl px-2 py-0.5"
-                }
-                style={{
-                  breakInside: "avoid",
-                  marginBottom: bookLayout
-                    ? `${Math.min(settings.paragraphSpacing * 0.25, 0.6)}em`
-                    : `${settings.paragraphSpacing}em`,
-                  ...(bookLayout
-                    ? {
-                        backgroundColor: isBookmarked
-                          ? "var(--reader-highlight-bg)"
-                          : "transparent",
-                      }
-                    : {
-                        borderLeft: isBookmarked
-                          ? "3px solid var(--reader-accent)"
-                          : "3px solid transparent",
-                      }),
-                }}
-              >
-                {bookLayout && isOpening
-                  ? renderDropcapParagraph(paragraph)
-                  : paragraph}
-              </p>
-            );
-          })}
         </div>
-      </div>
 
-      {/* Tap zones: left/right turn pages, center toggles chrome via bubbling */}
-      <button
-        type="button"
-        aria-label="Trang trước"
-        onClick={prevPage}
-        className="absolute inset-y-0 left-0 z-10 w-[22%] cursor-pointer bg-transparent"
-      />
-      <button
-        type="button"
-        aria-label="Trang sau"
-        onClick={nextPage}
-        className="absolute inset-y-0 right-0 z-10 w-[22%] cursor-pointer bg-transparent"
-      />
+        {/* Tap zones: left/right turn pages, center toggles chrome via bubbling */}
+        <button
+          type="button"
+          aria-label="Trang trước"
+          onClick={handleTapPrev}
+          className="absolute inset-y-0 left-0 z-10 w-[22%] cursor-pointer bg-transparent"
+        />
+        <button
+          type="button"
+          aria-label="Trang sau"
+          onClick={handleTapNext}
+          className="absolute inset-y-0 right-0 z-10 w-[22%] cursor-pointer bg-transparent"
+        />
+      </div>
 
       <div
         className="mt-4 flex items-center justify-between border-t pt-3 text-xs"

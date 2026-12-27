@@ -32,6 +32,8 @@ public struct ReaderView: View {
 
     @State private var volumeObserver = VolumeButtonObserver()
     @State private var pagedCurlController = PageCurlController()
+    @State private var chapterImageCache = ChapterImageCache()
+    @State private var progressDebounceTask: Task<Void, Never>?
     @State private var autoScrollController = AutoScrollController()
     @State private var scrollProxyRef: ScrollViewProxy?
     @State private var isCheckingUpdates: Bool = false
@@ -135,6 +137,8 @@ public struct ReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             volumeObserver.stop()
             autoScrollController.pause()
+            progressDebounceTask?.cancel()
+            progressDebounceTask = nil
             Task {
                 await persistProgress()
                 await environment.syncWidgetSnapshot()
@@ -149,6 +153,8 @@ public struct ReaderView: View {
         .onChange(of: settings.readingMode) { _, newMode in
             if newMode == .paged {
                 autoScrollController.pause()
+            } else if let chapter = currentChapter {
+                preloadChapterImages(chapter)
             }
         }
         .onChange(of: volumePageTurnEnabled) { _, _ in
@@ -239,12 +245,17 @@ public struct ReaderView: View {
     @ViewBuilder
     private func readingSurface(chapter: ChapterDTO) -> some View {
         if settings.readingMode == .paged {
+            let previousChapter = chapters.first(where: { $0.index == chapter.index - 1 })
+            let nextChapter = chapters.first(where: { $0.index == chapter.index + 1 })
             PagedReaderView(
                 novelTitle: novel?.title ?? "",
                 chapter: chapter,
                 settings: settings,
                 palette: palette,
                 images: novel?.images,
+                imageCache: chapterImageCache,
+                previousChapter: previousChapter,
+                nextChapter: nextChapter,
                 curlController: pagedCurlController,
                 initialParagraphIndex: visibleParagraphIndex,
                 activeTTSParagraphIndex: activeTTSParagraphIndex,
@@ -268,7 +279,7 @@ public struct ReaderView: View {
                     guard paragraphIdx != visibleParagraphIndex else { return }
                     visibleParagraphIndex = paragraphIdx
                     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                    Task { await persistProgress() }
+                    schedulePersistProgress()
                 },
                 onRequestPreviousChapter: {
                     if chapter.index > 1 {
@@ -295,7 +306,9 @@ public struct ReaderView: View {
                                 chapterImageRow(marker: marker)
                                     .id(index)
                                     .onAppear {
+                                        guard visibleParagraphIndex != index else { return }
                                         visibleParagraphIndex = index
+                                        schedulePersistProgress()
                                     }
                             } else {
                                 paragraphRow(
@@ -307,7 +320,9 @@ public struct ReaderView: View {
                                 )
                                 .id(index)
                                 .onAppear {
+                                    guard visibleParagraphIndex != index else { return }
                                     visibleParagraphIndex = index
+                                    schedulePersistProgress()
                                 }
                             }
                         }
@@ -350,31 +365,19 @@ public struct ReaderView: View {
         }
     }
 
-    private func imageMaxWidth(for role: ChapterImageRole) -> CGFloat {
-        switch role {
-        case .art: return 208
-        case .flourish: return 115
-        case .scene: return 144
-        case .ending: return 176
-        case .crest: return 192
-        case .figure: return 560
-        }
-    }
-
     @ViewBuilder
     private func chapterImageRow(marker: ChapterImageMarker) -> some View {
-        if let dataUrl = novel?.images?[marker.key],
-           let commaIndex = dataUrl.firstIndex(of: ","),
-           let data = Data(base64Encoded: String(dataUrl[dataUrl.index(after: commaIndex)...]), options: .ignoreUnknownCharacters),
-           let image = UIImage(data: data) {
-            let isInk = marker.role != .figure
-            let maxWidth = imageMaxWidth(for: marker.role)
+        if let image = chapterImageCache.image(for: marker.key, in: novel?.images) {
+            let maxWidth = PagedReaderView.imageWidth(
+                for: marker.role,
+                settings: settings,
+                layout: marker.layout
+            )
             VStack(spacing: 4) {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: maxWidth)
-                    .opacity(isInk ? 0.92 : 1)
                 if let alt = marker.alt, !alt.isEmpty, marker.role == .figure {
                     Text(alt)
                         .font(.caption2)
@@ -901,9 +904,10 @@ public struct ReaderView: View {
         scrollToParagraph: Int? = nil,
         persistCurrent: Bool = true
     ) async {
-        if persistCurrent {
-            await persistProgress()
-        }
+        progressDebounceTask?.cancel()
+        progressDebounceTask = nil
+        let previousChapter = persistCurrent ? currentChapter : nil
+        let previousParagraph = activeTTSParagraphIndex ?? visibleParagraphIndex
 
         var target = chapters.first(where: { $0.index == index })
         if target == nil {
@@ -916,6 +920,9 @@ public struct ReaderView: View {
         guard let target else { return }
         currentChapter = target
         visibleParagraphIndex = scrollToParagraph ?? 0
+        if settings.readingMode == .scroll {
+            preloadChapterImages(target)
+        }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
         if let scrollTarget = scrollToParagraph {
@@ -924,16 +931,50 @@ public struct ReaderView: View {
             }
         }
 
-        await persistProgress()
-        await environment.refreshLibrary()
-        await environment.syncWidgetSnapshot()
+        let newParagraph = activeTTSParagraphIndex ?? scrollToParagraph ?? 0
+        Task { @MainActor in
+            if let previousChapter {
+                await saveProgress(chapter: previousChapter, paragraphIndex: previousParagraph)
+            }
+            await saveProgress(chapter: target, paragraphIndex: newParagraph)
+            await environment.refreshLibrary()
+            await environment.syncWidgetSnapshot()
+        }
+    }
+
+    private func schedulePersistProgress() {
+        progressDebounceTask?.cancel()
+        progressDebounceTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            await persistProgress()
+        }
+    }
+
+    private func preloadChapterImages(_ chapter: ChapterDTO) {
+        guard let allImages = novel?.images, !allImages.isEmpty else { return }
+        var keys = Set<String>()
+        for raw in chapter.paragraphs {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let marker = ChapterImageMarker.parse(trimmed) {
+                keys.insert(marker.key)
+            }
+        }
+        guard !keys.isEmpty else { return }
+        let subset = allImages.filter { keys.contains($0.key) }
+        let cache = chapterImageCache
+        Task.detached(priority: .utility) { cache.preload(subset) }
     }
 
     private func persistProgress() async {
         guard let chapter = currentChapter else { return }
+        let paragraphIndex = activeTTSParagraphIndex ?? visibleParagraphIndex
+        await saveProgress(chapter: chapter, paragraphIndex: paragraphIndex)
+    }
+
+    private func saveProgress(chapter: ChapterDTO, paragraphIndex: Int) async {
         let totalParagraphs = max(chapter.paragraphs.count, 1)
-        let activeIdx = activeTTSParagraphIndex ?? visibleParagraphIndex
-        let clampedIdx = min(max(activeIdx, 0), totalParagraphs - 1)
+        let clampedIdx = min(max(paragraphIndex, 0), totalParagraphs - 1)
         let percent = Double(clampedIdx + 1) / Double(totalParagraphs) * 100.0
 
         let progress = ReadingProgressDTO(
