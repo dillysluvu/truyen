@@ -11,6 +11,11 @@ entitlementsPath: MacThanh.entitlements
 iconPath: Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
 
 resources:
+  # Pre-sized iOS app icons for SpringBoard & sideloaders (xtool lacks actool).
+  - xtool-assets/AppIcon60x60@2x.png
+  - xtool-assets/AppIcon60x60@3x.png
+  - xtool-assets/AppIcon76x76@2x~ipad.png
+  - xtool-assets/AppIcon83.5x83.5@2x~ipad.png
   # Bundled Vietnamese reader fonts (FontRegistrar reads them from the bundle root).
   - Resources/Fonts/Literata-Regular.ttf
   - Resources/Fonts/Literata-Italic.ttf

@@ -190,8 +190,69 @@ MSG
   fi
 fi
 
+ensure_xtool_icons() {
+  local src="Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+  local out_dir="xtool-assets"
+  local need_gen=0
+  for f in \
+    "${out_dir}/AppIcon60x60@2x.png" \
+    "${out_dir}/AppIcon60x60@3x.png" \
+    "${out_dir}/AppIcon76x76@2x~ipad.png" \
+    "${out_dir}/AppIcon83.5x83.5@2x~ipad.png"; do
+    if [ ! -s "$f" ] || [ "$src" -nt "$f" ]; then
+      need_gen=1
+      break
+    fi
+  done
+  if [ "$need_gen" -eq 1 ]; then
+    echo "Generating pre-sized iOS app icons in ${out_dir}/ ..."
+    python3 - "$src" "$out_dir" <<'PY'
+import sys
+from pathlib import Path
+from PIL import Image
+
+src = Path(sys.argv[1])
+out_dir = Path(sys.argv[2])
+out_dir.mkdir(parents=True, exist_ok=True)
+img = Image.open(src).convert("RGB")
+for name, size in {
+    "AppIcon60x60@2x.png": (120, 120),
+    "AppIcon60x60@3x.png": (180, 180),
+    "AppIcon76x76@2x~ipad.png": (152, 152),
+    "AppIcon83.5x83.5@2x~ipad.png": (167, 167),
+}.items():
+    img.resize(size, Image.Resampling.LANCZOS).convert("RGB").save(
+        out_dir / name, format="PNG", optimize=True
+    )
+PY
+  fi
+}
+
+ensure_xtool_icons
+
 echo "Building MacThanh (${CONFIG})..."
 xtool dev build --configuration "${CONFIG}" --ipa ${SIGN_FLAG}
+
+if [ -f "xtool/MacThanh.ipa" ]; then
+  python3 - "xtool/MacThanh.ipa" <<'PY'
+import plistlib, sys, zipfile
+
+ipa = sys.argv[1]
+required_icons = [
+    "Payload/MacThanh.app/AppIcon60x60@2x.png",
+    "Payload/MacThanh.app/AppIcon60x60@3x.png",
+    "Payload/MacThanh.app/AppIcon76x76@2x~ipad.png",
+    "Payload/MacThanh.app/AppIcon83.5x83.5@2x~ipad.png",
+]
+with zipfile.ZipFile(ipa) as z:
+    names = set(z.namelist())
+    for icon in required_icons:
+        assert icon in names and z.getinfo(icon).file_size > 0, f"Missing icon in {ipa}: {icon}"
+    pl = plistlib.loads(z.read("Payload/MacThanh.app/Info.plist"))
+    assert pl.get("CFBundleIcons"), f"Missing CFBundleIcons in {ipa} Info.plist"
+    print(f"Verified icons & CFBundleIcons in {ipa}")
+PY
+fi
 
 echo
 echo "Done. Output:"

@@ -13,6 +13,7 @@ on:
       - "ios/MacThanh/Sources/**"
       - "ios/MacThanh/Extensions/**"
       - "ios/MacThanh/Resources/**"
+      - "ios/MacThanh/xtool-assets/**"
       - "ios/MacThanh/Package.swift"
       - "ios/MacThanh/xtool.yml"
       - "ios/MacThanh/Info.xtool.plist"

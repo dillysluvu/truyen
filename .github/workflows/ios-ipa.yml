@@ -212,6 +212,21 @@ jobs:
                   assert ver == expected_ver, f"{path}: version {ver} != {expected_ver}"
                   assert bld == expected_bld, f"{path}: build {bld} != {expected_bld}"
                   assert commit == expected_sha, f"{path}: commit {commit} != {expected_sha}"
+                  for icon_entry in [
+                      "Payload/MacThanh.app/Assets.car",
+                      "Payload/MacThanh.app/AppIcon60x60@2x.png",
+                      "Payload/MacThanh.app/AppIcon76x76@2x~ipad.png",
+                  ]:
+                      assert icon_entry in z.namelist() and z.getinfo(icon_entry).file_size > 0, (
+                          f"{path}: missing or empty {icon_entry}"
+                      )
+                  primary_icon = plist.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {})
+                  assert primary_icon.get("CFBundleIconName") == "AppIcon", (
+                      f"{path}: CFBundleIconName != AppIcon ({primary_icon})"
+                  )
+                  assert bool(primary_icon.get("CFBundleIconFiles")), (
+                      f"{path}: CFBundleIconFiles missing ({primary_icon})"
+                  )
                   appex = [n for n in z.namelist() if ".appex/" in n]
                   if allow_appex:
                       assert len(appex) > 0, f"{path}: expected extensions in full IPA"
@@ -292,7 +307,7 @@ jobs:
               if len(deduped) >= 10:
                   break
 
-          icon_url = f"https://raw.githubusercontent.com/{repo}/main/public/icons/icon-512.png"
+          icon_url = f"https://raw.githubusercontent.com/{repo}/main/ios/MacThanh/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
           source = {
               "name": "Mặc Thanh — Thư Các Hiện Đại",
               "subtitle": "Đọc truyện & Sách nói AI tiếng Việt",
