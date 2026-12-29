@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   build-ipa:
-    name: Build Unsigned IPAs & Publish Release
+    name: Build Unsigned IPA & Publish Release
     runs-on: macos-latest
     timeout-minutes: 20
 
@@ -41,8 +41,7 @@ jobs:
               f.puts "APP_VERSION=#{ver}"
               f.puts "APP_BUILD=#{bld}"
               f.puts "SHORT_SHA=#{short_sha}"
-              f.puts "IPA_FULL=MacThanh-v#{ver}-b#{bld}-full.ipa"
-              f.puts "IPA_SIDELOAD=MacThanh-v#{ver}-b#{bld}-sideload.ipa"
+              f.puts "IPA_FILE=MacThanh-v#{ver}-b#{bld}.ipa"
               f.puts "RELEASE_TAG=ios-v#{ver}-b#{bld}"
             end
             puts "Version: v#{ver} (Build #{bld}, #{short_sha})"
@@ -169,7 +168,7 @@ jobs:
             DEBUG_INFORMATION_FORMAT=dwarf \
             build
 
-      - name: Package versioned Full & Sideload IPAs
+      - name: Package versioned Full IPA
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/MacThanh.app"
           if [[ ! -d "${APP_PATH}" ]]; then
@@ -177,21 +176,13 @@ jobs:
             exit 1
           fi
 
-          rm -rf ipa_staging_full ipa_staging_sideload "${IPA_FULL}" "${IPA_SIDELOAD}"
+          rm -rf ipa_staging "${IPA_FILE}"
 
-          mkdir -p ipa_staging_full/Payload
-          ditto "${APP_PATH}" "ipa_staging_full/Payload/MacThanh.app"
+          mkdir -p ipa_staging/Payload
+          ditto "${APP_PATH}" "ipa_staging/Payload/MacThanh.app"
           (
-            cd ipa_staging_full
-            zip -qry "../${IPA_FULL}" Payload
-          )
-
-          mkdir -p ipa_staging_sideload/Payload
-          ditto "${APP_PATH}" "ipa_staging_sideload/Payload/MacThanh.app"
-          rm -rf "ipa_staging_sideload/Payload/MacThanh.app/PlugIns"
-          (
-            cd ipa_staging_sideload
-            zip -qry "../${IPA_SIDELOAD}" Payload
+            cd ipa_staging
+            zip -qry "../${IPA_FILE}" Payload
           )
 
           python3 - <<'PY'
@@ -200,55 +191,44 @@ jobs:
           expected_ver = os.environ["APP_VERSION"]
           expected_bld = os.environ["APP_BUILD"]
           expected_sha = os.environ["SHORT_SHA"]
-          ipa_full = os.environ["IPA_FULL"]
-          ipa_sideload = os.environ["IPA_SIDELOAD"]
+          ipa_file = os.environ["IPA_FILE"]
 
-          for path, allow_appex in [(ipa_full, True), (ipa_sideload, False)]:
-              with zipfile.ZipFile(path) as z:
-                  plist = plistlib.loads(z.read("Payload/MacThanh.app/Info.plist"))
-                  ver = str(plist.get("CFBundleShortVersionString", ""))
-                  bld = str(plist.get("CFBundleVersion", ""))
-                  commit = str(plist.get("MacThanhBuildCommit", ""))
-                  assert ver == expected_ver, f"{path}: version {ver} != {expected_ver}"
-                  assert bld == expected_bld, f"{path}: build {bld} != {expected_bld}"
-                  assert commit == expected_sha, f"{path}: commit {commit} != {expected_sha}"
-                  for icon_entry in [
-                      "Payload/MacThanh.app/Assets.car",
-                      "Payload/MacThanh.app/AppIcon60x60@2x.png",
-                      "Payload/MacThanh.app/AppIcon76x76@2x~ipad.png",
-                  ]:
-                      assert icon_entry in z.namelist() and z.getinfo(icon_entry).file_size > 0, (
-                          f"{path}: missing or empty {icon_entry}"
-                      )
-                  primary_icon = plist.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {})
-                  assert primary_icon.get("CFBundleIconName") == "AppIcon", (
-                      f"{path}: CFBundleIconName != AppIcon ({primary_icon})"
+          with zipfile.ZipFile(ipa_file) as z:
+              names = set(z.namelist())
+              plist = plistlib.loads(z.read("Payload/MacThanh.app/Info.plist"))
+              ver = str(plist.get("CFBundleShortVersionString", ""))
+              bld = str(plist.get("CFBundleVersion", ""))
+              commit = str(plist.get("MacThanhBuildCommit", ""))
+              assert ver == expected_ver, f"{ipa_file}: version {ver} != {expected_ver}"
+              assert bld == expected_bld, f"{ipa_file}: build {bld} != {expected_bld}"
+              assert commit == expected_sha, f"{ipa_file}: commit {commit} != {expected_sha}"
+              for icon_entry in [
+                  "Payload/MacThanh.app/Assets.car",
+                  "Payload/MacThanh.app/AppIcon60x60@2x.png",
+                  "Payload/MacThanh.app/AppIcon76x76@2x~ipad.png",
+              ]:
+                  assert icon_entry in names and z.getinfo(icon_entry).file_size > 0, (
+                      f"{ipa_file}: missing or empty {icon_entry}"
                   )
-                  assert bool(primary_icon.get("CFBundleIconFiles")), (
-                      f"{path}: CFBundleIconFiles missing ({primary_icon})"
-                  )
-                  appex = [n for n in z.namelist() if ".appex/" in n]
-                  if allow_appex:
-                      assert len(appex) > 0, f"{path}: expected extensions in full IPA"
-                  else:
-                      assert len(appex) == 0, f"{path}: unexpected extensions in sideload IPA: {appex}"
-                  print(f"Verified {path}: v{ver} (Build {bld}, {commit}), appex_entries={len(appex)}")
+              primary_icon = plist.get("CFBundleIcons", {}).get("CFBundlePrimaryIcon", {})
+              assert primary_icon.get("CFBundleIconName") == "AppIcon", (
+                  f"{ipa_file}: CFBundleIconName != AppIcon ({primary_icon})"
+              )
+              assert bool(primary_icon.get("CFBundleIconFiles")), (
+                  f"{ipa_file}: CFBundleIconFiles missing ({primary_icon})"
+              )
+              appex = [n for n in names if ".appex/" in n]
+              assert len(appex) > 0, f"{ipa_file}: expected extensions in full IPA"
+              print(f"Verified {ipa_file}: v{ver} (Build {bld}, {commit}), appex_entries={len(appex)}")
           PY
 
-          ls -lh "${IPA_SIDELOAD}" "${IPA_FULL}"
+          ls -lh "${IPA_FILE}"
 
-      - name: Upload Sideload IPA artifact
+      - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.IPA_SIDELOAD }}
-          path: ${{ env.IPA_SIDELOAD }}
-          if-no-files-found: error
-
-      - name: Upload Full IPA artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.IPA_FULL }}
-          path: ${{ env.IPA_FULL }}
+          name: ${{ env.IPA_FILE }}
+          path: ${{ env.IPA_FILE }}
           if-no-files-found: error
 
       - name: Generate altstore-source.json
@@ -265,10 +245,10 @@ jobs:
           ver = os.environ["APP_VERSION"]
           bld = os.environ["APP_BUILD"]
           short_sha = os.environ["SHORT_SHA"]
-          ipa_sideload = os.environ["IPA_SIDELOAD"]
+          ipa_file = os.environ["IPA_FILE"]
           release_tag = os.environ["RELEASE_TAG"]
 
-          ipa_size = Path(ipa_sideload).stat().st_size
+          ipa_size = Path(ipa_file).stat().st_size
           now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
           commit_subject = subprocess.check_output(
               ["git", "log", "-1", "--pretty=%s"], text=True
@@ -279,7 +259,7 @@ jobs:
               "buildVersion": bld,
               "date": now_iso,
               "localizedDescription": f"Build {bld} ({short_sha}): {commit_subject}",
-              "downloadURL": f"https://github.com/{repo}/releases/download/{release_tag}/{ipa_sideload}",
+              "downloadURL": f"https://github.com/{repo}/releases/download/{release_tag}/{ipa_file}",
               "size": ipa_size,
               "minOSVersion": "17.0",
           }
@@ -311,7 +291,7 @@ jobs:
           source = {
               "name": "Mặc Thanh — Thư Các Hiện Đại",
               "subtitle": "Đọc truyện & Sách nói AI tiếng Việt",
-              "description": "Nguồn cập nhật chính thức cho ứng dụng Mặc Thanh iOS (bản Sideload nhẹ 1 App ID cho SideStore, AltStore, Feather, LiveContainer).",
+              "description": "Nguồn cập nhật chính thức cho ứng dụng Mặc Thanh iOS (bản đầy đủ gồm Widget & Share Extension cho SideStore, AltStore, Feather, TrollStore).",
               "identifier": "com.macthanh.source",
               "iconURL": icon_url,
               "headerURL": icon_url,
@@ -355,8 +335,7 @@ jobs:
           NOTES=$(cat <<EOF
           Mặc Thanh iOS **v${APP_VERSION} (Build ${APP_BUILD})** · commit \`${SHORT_SHA}\`
 
-          - **${IPA_SIDELOAD}**: Khuyên dùng cho **SideStore / AltStore / LiveContainer / ESign / Feather** (đã gỡ Widget & Share Extension để chỉ tốn 1 App ID và tránh lỗi cài đặt).
-          - **${IPA_FULL}**: Bản đầy đủ gồm Widget & Share Extension (dành cho tài khoản Developer trả phí hoặc TrollStore).
+          - **${IPA_FILE}**: Bản đầy đủ duy nhất gồm **Widget & Share Extension**. Khi cài qua **SideStore / AltStore**, bạn có thể chọn *Keep App Extensions* hoặc *Remove App Extensions* ngay trong ứng dụng tùy giới hạn App ID.
           - **Nguồn cập nhật SideStore / AltStore / Feather**: \`https://github.com/${{ github.repository }}/releases/download/ios-latest/altstore-source.json\`
 
           Thay đổi gần nhất: ${COMMIT_MSG}
@@ -364,10 +343,13 @@ jobs:
           )
 
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_TAG}" "${IPA_SIDELOAD}" "${IPA_FULL}" --clobber
+            for legacy_asset in "MacThanh-v${APP_VERSION}-b${APP_BUILD}-sideload.ipa" "MacThanh-v${APP_VERSION}-b${APP_BUILD}-full.ipa"; do
+              gh release delete-asset "${RELEASE_TAG}" "${legacy_asset}" --yes 2>/dev/null || true
+            done
+            gh release upload "${RELEASE_TAG}" "${IPA_FILE}" --clobber
             gh release edit "${RELEASE_TAG}" --title "Mặc Thanh iOS v${APP_VERSION} (Build ${APP_BUILD})" --notes "${NOTES}"
           else
-            gh release create "${RELEASE_TAG}" "${IPA_SIDELOAD}" "${IPA_FULL}" \
+            gh release create "${RELEASE_TAG}" "${IPA_FILE}" \
               --title "Mặc Thanh iOS v${APP_VERSION} (Build ${APP_BUILD})" \
               --notes "${NOTES}"
           fi
@@ -377,18 +359,20 @@ jobs:
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -f ios-latest HEAD
             git push -f origin ios-latest
-            gh release upload ios-latest altstore-source.json "${IPA_SIDELOAD}" "${IPA_FULL}" --clobber
+            while IFS= read -r old_asset; do
+              [ -n "${old_asset}" ] && gh release delete-asset ios-latest "${old_asset}" --yes || true
+            done < <(gh release view ios-latest --json assets --jq '.assets[].name | select(endswith(".ipa"))')
+            gh release upload ios-latest altstore-source.json "${IPA_FILE}" --clobber
             gh release edit ios-latest --title "Mặc Thanh iOS Latest — v${APP_VERSION} (Build ${APP_BUILD})" --notes "${NOTES}"
           else
-            gh release create ios-latest altstore-source.json "${IPA_SIDELOAD}" "${IPA_FULL}" \
+            gh release create ios-latest altstore-source.json "${IPA_FILE}" \
               --title "Mặc Thanh iOS Latest — v${APP_VERSION} (Build ${APP_BUILD})" \
               --notes "${NOTES}"
           fi
 
-      - name: Attach IPAs to v* tag Release
+      - name: Attach IPA to v* tag Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            ${{ env.IPA_SIDELOAD }}
-            ${{ env.IPA_FULL }}
+            ${{ env.IPA_FILE }}
