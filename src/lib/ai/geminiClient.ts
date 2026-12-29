@@ -1,36 +1,93 @@
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
-import type { AIRequestPayload, AIResponsePayload } from "@/types/novel";
+import { createHash } from "node:crypto";
+import { GoogleGenAI } from "@google/genai";
+import type {
+  AIRequestPayload,
+  AIResponsePayload,
+  CharacterLoreCategory,
+  CharacterLoreEntry,
+} from "@/types/novel";
 
-const MODEL_CANDIDATES: Array<{
+type InteractionThinkingLevel = "low" | "medium" | "high";
+
+interface ModelCandidate {
   model: string;
-  thinkingLevel: ThinkingLevel;
+  defaultThinking: InteractionThinkingLevel;
+  heavyThinking: InteractionThinkingLevel;
   timeoutMs: number;
   maxAttempts: number;
-}> = [
+}
+
+const MODEL_CANDIDATES: ModelCandidate[] = [
+  {
+    model: "gemini-4-neon",
+    defaultThinking: "medium",
+    heavyThinking: "high",
+    timeoutMs: 22_000,
+    maxAttempts: 1,
+  },
+  {
+    model: "gemini-4-argon",
+    defaultThinking: "medium",
+    heavyThinking: "medium",
+    timeoutMs: 18_000,
+    maxAttempts: 1,
+  },
   {
     model: "gemini-4-hydrogen",
-    thinkingLevel: ThinkingLevel.MEDIUM,
-    timeoutMs: 18_000,
+    defaultThinking: "medium",
+    heavyThinking: "medium",
+    timeoutMs: 16_000,
     maxAttempts: 2,
   },
   {
-    model: "gemini-3.8-flash",
-    thinkingLevel: ThinkingLevel.LOW,
-    timeoutMs: 38_000,
+    model: "gemini-3.5-flash-lite",
+    defaultThinking: "low",
+    heavyThinking: "low",
+    timeoutMs: 12_000,
     maxAttempts: 2,
   },
 ];
 
 // Keep the whole fallback chain inside the 60s route limit.
 const REQUEST_BUDGET_MS = 56_000;
-const RETRY_DELAY_MS = 400;
+const RETRY_DELAY_MS = 350;
+const MODEL_COOLDOWN_MS = 5 * 60 * 1000;
+
+const modelCooldownUntil = new Map<string, number>();
+
+export function clearGeminiModelCooldowns(): void {
+  modelCooldownUntil.clear();
+}
+
+function hashApiKey(apiKey: string): string {
+  return createHash("sha256").update(apiKey).digest("hex").slice(0, 12);
+}
 
 function getErrorStatus(err: unknown): number | undefined {
   if (!err || typeof err !== "object") return undefined;
-  const candidate = err as { status?: unknown; statusCode?: unknown };
+  const candidate = err as {
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
+  };
   if (typeof candidate.status === "number") return candidate.status;
   if (typeof candidate.statusCode === "number") return candidate.statusCode;
+  if (typeof candidate.code === "number") return candidate.code;
   return undefined;
+}
+
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  return "";
+}
+
+function isInvalidApiKeyError(status: number | undefined, message: string): boolean {
+  if (status === 401) return true;
+  if ((status === 400 || status === 403) && /api[_ -]?key|unauthenticated|invalid key/i.test(message)) {
+    return true;
+  }
+  return false;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -80,6 +137,89 @@ function buildPrompt(payload: AIRequestPayload): string {
         "Hãy biên tập lại đoạn văn convert thô bên dưới thành tiếng Việt văn học mượt mà, tự nhiên, giàu nhịp điệu, giữ nguyên 100% cốt truyện, tên nhân vật và thuật ngữ Hán-Việt. Không thêm bình luận ngoài lề, chỉ trả về văn bản đã biên tập:",
         payload.content.slice(0, 10000),
       ].join("\n\n");
+
+    case "extract-lore": {
+      const maxChapter = Math.max(1, Math.floor(payload.maxChapterIndex ?? 1));
+      return [
+        "Bạn là chuyên gia phân tích hồ sơ nhân vật, cảnh giới tu luyện và thế lực trong tiểu thuyết tiên hiệp, huyền huyễn, kiếm hiệp và kỳ ảo.",
+        `${novelContext}${chapterContext}`,
+        `CHỈ dựa vào các đoạn trích dưới đây (tính đến tối đa Chương ${maxChapter}; tuyệt đối không suy diễn hoặc tiết lộ nội dung chương sau).`,
+        "Trả về DUY NHẤT một mảng JSON hợp lệ (không bọc markdown ```json), mỗi phần tử có cấu trúc:",
+        `[{"name": "Tên thực thể", "aliases": ["Biệt danh"], "category": "character|realm|faction", "role": "Vai trò ngắn gọn", "realmOrTitle": "Cảnh giới/danh hiệu hiện tại", "summary": "Mô tả 1-2 câu chỉ dựa trên các chương đã đọc", "firstSeenChapterIndex": ${maxChapter}}]`,
+        payload.content.slice(0, 24000),
+      ].join("\n\n");
+    }
+  }
+}
+
+function normalizeLoreCategory(raw: unknown, role: string): CharacterLoreCategory {
+  if (raw === "character" || raw === "realm" || raw === "faction") {
+    return raw;
+  }
+  const folded = role
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase();
+  if (/canh gioi|tu vi|cap bac|realm/.test(folded)) return "realm";
+  if (/the luc|tong mon|gia toc|bang phai|mon phai|faction/.test(folded)) {
+    return "faction";
+  }
+  return "character";
+}
+
+function parseJsonLore(
+  rawText: string,
+  maxChapterIndex: number
+): Array<Omit<CharacterLoreEntry, "id" | "novelId" | "updatedAt">> | undefined {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+
+  const arrayMatch = cleaned.match(/\[[\s\S]*\]/);
+  const jsonText = arrayMatch ? arrayMatch[0] : cleaned;
+  const safeMax = Math.max(1, Math.floor(maxChapterIndex));
+
+  try {
+    const parsed = JSON.parse(jsonText) as unknown;
+    if (!Array.isArray(parsed)) return undefined;
+
+    const results: Array<Omit<CharacterLoreEntry, "id" | "novelId" | "updatedAt">> = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const name = typeof rec.name === "string" ? rec.name.trim() : "";
+      if (!name) continue;
+      const role = typeof rec.role === "string" ? rec.role.trim() : "Nhân vật";
+      const summary = typeof rec.summary === "string" ? rec.summary.trim() : "";
+      const rawIdx = Number(rec.firstSeenChapterIndex);
+      const firstSeenChapterIndex =
+        Number.isFinite(rawIdx) && rawIdx >= 1
+          ? Math.min(safeMax, Math.floor(rawIdx))
+          : safeMax;
+
+      results.push({
+        name,
+        aliases: Array.isArray(rec.aliases)
+          ? rec.aliases
+              .filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+              .map((a) => a.trim())
+              .slice(0, 6)
+          : [],
+        category: normalizeLoreCategory(rec.category, role),
+        role: role || "Nhân vật",
+        realmOrTitle:
+          typeof rec.realmOrTitle === "string" && rec.realmOrTitle.trim()
+            ? rec.realmOrTitle.trim()
+            : undefined,
+        summary,
+        firstSeenChapterIndex,
+      });
+    }
+    return results;
+  } catch {
+    return undefined;
   }
 }
 
@@ -116,22 +256,30 @@ export async function runGeminiAction(
   apiKey: string,
   payload: AIRequestPayload
 ): Promise<AIResponsePayload> {
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      // Fallback/retry is handled below within a single deadline budget.
-      retryOptions: { attempts: 1 },
-    },
-  });
+  const ai = new GoogleGenAI({ apiKey });
   const prompt = buildPrompt(payload);
   const deadline = Date.now() + REQUEST_BUDGET_MS;
+  const keyHash = hashApiKey(apiKey);
+  const isHeavyTask =
+    payload.action === "smooth-convert" || payload.action === "extract-lore";
 
   let rawText = "";
+  let modelUsed = "";
   let lastError: unknown = null;
   let hardStop = false;
 
   for (const candidate of MODEL_CANDIDATES) {
     if (hardStop) break;
+
+    const cooldownKey = `${candidate.model}|${keyHash}`;
+    const cooldownUntil = modelCooldownUntil.get(cooldownKey) ?? 0;
+    if (cooldownUntil > Date.now()) {
+      continue;
+    }
+
+    const thinkingLevel = isHeavyTask
+      ? candidate.heavyThinking
+      : candidate.defaultThinking;
 
     for (let attempt = 1; attempt <= candidate.maxAttempts; attempt++) {
       const remainingMs = deadline - Date.now();
@@ -141,20 +289,23 @@ export async function runGeminiAction(
       const startedAt = Date.now();
 
       try {
-        const response = await ai.models.generateContent({
-          model: candidate.model,
-          contents: prompt,
-          config: {
-            thinkingConfig: {
-              thinkingLevel: candidate.thinkingLevel,
-            },
-            httpOptions: {
-              timeout: timeoutMs,
+        const interaction = await ai.interactions.create(
+          {
+            model: candidate.model,
+            input: prompt,
+            store: false,
+            generation_config: {
+              thinking_level: thinkingLevel,
             },
           },
-        });
-        rawText = response.text?.trim() ?? "";
+          {
+            timeout_ms: timeoutMs,
+            retries: { strategy: "none" },
+          }
+        );
+        rawText = interaction.output_text?.trim() ?? "";
         if (rawText) {
+          modelUsed = candidate.model;
           lastError = null;
           break;
         }
@@ -164,8 +315,21 @@ export async function runGeminiAction(
       } catch (err) {
         lastError = err;
         const status = getErrorStatus(err);
-        if (status === 400 || status === 401 || status === 403) {
+        const msg = getErrorMessage(err);
+
+        if (isInvalidApiKeyError(status, msg)) {
           hardStop = true;
+          break;
+        }
+
+        // Cool down models that hit quota / tier / availability restrictions
+        if (
+          status === 429 ||
+          status === 404 ||
+          status === 403 ||
+          /RESOURCE_EXHAUSTED|quota|not found|not supported|permission/i.test(msg)
+        ) {
+          modelCooldownUntil.set(cooldownKey, Date.now() + MODEL_COOLDOWN_MS);
           break;
         }
 
@@ -173,7 +337,6 @@ export async function runGeminiAction(
         const isFastFailure = elapsedMs < 5_000;
         const isRetryableStatus =
           status === 408 ||
-          status === 429 ||
           status === 500 ||
           status === 502 ||
           status === 503 ||
@@ -214,6 +377,7 @@ export async function runGeminiAction(
         ok: false,
         action: payload.action,
         result: rawText,
+        modelUsed,
         error: "AI trả về dữ liệu metadata chưa đúng định dạng JSON.",
       };
     }
@@ -222,6 +386,28 @@ export async function runGeminiAction(
       action: payload.action,
       result: metadata.description,
       metadata,
+      modelUsed,
+    };
+  }
+
+  if (payload.action === "extract-lore") {
+    const maxChapterIndex = Math.max(1, Math.floor(payload.maxChapterIndex ?? 1));
+    const lore = parseJsonLore(rawText, maxChapterIndex);
+    if (!lore) {
+      return {
+        ok: false,
+        action: payload.action,
+        result: rawText,
+        modelUsed,
+        error: "AI trả về dữ liệu Sổ tay nhân vật chưa đúng định dạng JSON.",
+      };
+    }
+    return {
+      ok: true,
+      action: payload.action,
+      result: rawText,
+      lore,
+      modelUsed,
     };
   }
 
@@ -229,5 +415,6 @@ export async function runGeminiAction(
     ok: true,
     action: payload.action,
     result: rawText,
+    modelUsed,
   };
 }

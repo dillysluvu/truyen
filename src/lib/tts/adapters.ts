@@ -18,6 +18,7 @@ export interface ExternalTTSAdapterConfig {
 
 export interface EdgeTTSExtraOptions {
   geminiApiKey?: string;
+  googleCloudApiKey?: string;
   azureSpeechKey?: string;
   azureSpeechRegion?: string;
   onResponseHeaders?: (headers: Headers) => void;
@@ -39,6 +40,9 @@ export class EdgeTTSAdapter implements TTSAdapter {
     if (extra?.geminiApiKey?.trim()) {
       headers["x-gemini-api-key"] = extra.geminiApiKey.trim();
     }
+    if (extra?.googleCloudApiKey?.trim()) {
+      headers["x-google-tts-key"] = extra.googleCloudApiKey.trim();
+    }
     if (extra?.azureSpeechKey?.trim()) {
       headers["x-azure-speech-key"] = extra.azureSpeechKey.trim();
     }
@@ -55,6 +59,8 @@ export class EdgeTTSAdapter implements TTSAdapter {
         rate: settings.rate,
         pitch: settings.pitch,
         style: settings.narrationStyle ?? "natural",
+        dialogue: Boolean(settings.dialogueMode),
+        geminiModel: settings.geminiModelMode ?? "auto",
       }),
       signal,
     });

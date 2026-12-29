@@ -16,6 +16,7 @@ import {
   VIETNAMESE_NEURAL_VOICES,
   type Chapter,
   type Novel,
+  type PronunciationRule,
   type ReaderSettings,
   type SleepTimerState,
   type TTSSentence,
@@ -23,13 +24,14 @@ import {
 } from "@/types/novel";
 import {
   getChapter,
+  getPronunciationRules,
   getSettings,
   saveProgress,
   saveSettings,
 } from "@/lib/db/database";
+import { scheduleAutoSync } from "@/lib/db/autoSync";
+import { applyPronunciationRules } from "./pronunciation";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
-import { stripChapterImageMarkers } from "@/lib/reading/chapterImages";
-import { getOfflineAudio, saveOfflineAudio } from "./offlineVault";
 import {
   groupSentencesForProTTS,
   groupSentencesForTTS,
@@ -155,22 +157,31 @@ function isClientSideRateVoice(voiceId: string): boolean {
   return engine === "gemini" || engine === "tiktok";
 }
 
-function buildChunksForChapter(chapter: Chapter, voiceId: string): TTSSentence[] {
+function buildChunksForChapter(
+  chapter: Chapter,
+  voiceId: string,
+  pronunciationRules: PronunciationRule[] = []
+): TTSSentence[] {
   const cleanParagraphs = stripDuplicateChapterTitle(
     chapter.title,
     chapter.paragraphs
   );
   const base = splitVietnameseSentences(cleanParagraphs);
   const engine = getVoiceEngine(voiceId);
-  if (engine === "gemini") {
-    return groupSentencesForProTTS(base, 780, 200);
-  }
-  if (engine === "tiktok") {
-    // Keep each chunk <= ~185 VN chars (~250 UTF-8 bytes) so it fits cleanly
-    // inside TikTok's 300 UTF-8 byte single-request limit with zero sub-splits.
-    return groupSentencesForTTS(base, 185, 140);
-  }
-  return groupSentencesForTTS(base, 260, 160);
+  const grouped =
+    engine === "gemini"
+      ? groupSentencesForProTTS(base, 780, 200)
+      : engine === "tiktok"
+        ? // Keep each chunk <= ~185 VN chars (~250 UTF-8 bytes) so it fits cleanly
+          // inside TikTok's 300 UTF-8 byte single-request limit with zero sub-splits.
+          groupSentencesForTTS(base, 185, 140)
+        : groupSentencesForTTS(base, 260, 160);
+
+  if (pronunciationRules.length === 0) return grouped;
+  return grouped.map((chunk) => ({
+    ...chunk,
+    text: applyPronunciationRules(chunk.text, pronunciationRules, chapter.novelId),
+  }));
 }
 
 function findChunkIndexForParagraph(
@@ -352,17 +363,32 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const geminiApiKeyRef = useRef<string>("");
+  const googleCloudApiKeyRef = useRef<string>("");
   const azureSpeechKeyRef = useRef<string>("");
   const azureSpeechRegionRef = useRef<string>("southeastasia");
+  const pronunciationRulesRef = useRef<PronunciationRule[]>([]);
 
-  // Load persisted TTS settings & optional Gemini/Azure keys from IndexedDB
+  // Load persisted TTS settings, optional API keys, and pronunciation rules from IndexedDB
   useEffect(() => {
     let mounted = true;
+    const reloadRules = () => {
+      getPronunciationRules()
+        .then((rules) => {
+          if (!mounted) return;
+          pronunciationRulesRef.current = rules;
+          audioEngine.clearPendingPrefetches();
+        })
+        .catch(() => {});
+    };
+    reloadRules();
+
     getSettings()
       .then((readerSettings) => {
         if (!mounted || !readerSettings) return;
         geminiApiKeyRef.current = readerSettings.geminiApiKey ?? "";
         audioEngine.setGeminiApiKey(geminiApiKeyRef.current);
+        googleCloudApiKeyRef.current = readerSettings.googleCloudApiKey ?? "";
+        audioEngine.setGoogleCloudApiKey(googleCloudApiKeyRef.current);
         azureSpeechKeyRef.current = readerSettings.azureSpeechKey ?? "";
         azureSpeechRegionRef.current =
           readerSettings.azureSpeechRegion ?? "southeastasia";
@@ -397,6 +423,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       if (!detail) return;
       geminiApiKeyRef.current = detail.geminiApiKey ?? "";
       audioEngine.setGeminiApiKey(geminiApiKeyRef.current);
+      googleCloudApiKeyRef.current = detail.googleCloudApiKey ?? "";
+      audioEngine.setGoogleCloudApiKey(googleCloudApiKeyRef.current);
       azureSpeechKeyRef.current = detail.azureSpeechKey ?? "";
       azureSpeechRegionRef.current =
         detail.azureSpeechRegion ?? "southeastasia";
@@ -420,9 +448,11 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     };
 
     window.addEventListener("truyenam:settings-updated", onSettingsUpdated);
+    window.addEventListener("truyenam:pronunciation-updated", reloadRules);
     return () => {
       mounted = false;
       window.removeEventListener("truyenam:settings-updated", onSettingsUpdated);
+      window.removeEventListener("truyenam:pronunciation-updated", reloadRules);
     };
   }, []);
 
@@ -522,7 +552,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         paragraphIndex: paraIdx,
         scrollPercent,
         lastReadAt: Date.now(),
-      }).catch(() => {});
+      })
+        .then(() => scheduleAutoSync(2000))
+        .catch(() => {});
     }
     cancelPendingVoiceSwitch();
     ambientAudio.pause();
@@ -576,7 +608,11 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         cleanParagraphs.length === chapter.paragraphs.length
           ? chapter
           : { ...chapter, paragraphs: cleanParagraphs };
-      const nextSentences = buildChunksForChapter(cleanChapter, effectiveVoiceId);
+      const nextSentences = buildChunksForChapter(
+        cleanChapter,
+        effectiveVoiceId,
+        pronunciationRulesRef.current
+      );
       chunkProfileRef.current = getVoiceEngine(effectiveVoiceId);
       setActiveNovel(novel);
       setActiveChapter(cleanChapter);
@@ -627,7 +663,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           }
           const nextChunks = buildChunksForChapter(
             nextChap,
-            latestSettings.voiceId
+            latestSettings.voiceId,
+            pronunciationRulesRef.current
           );
           const firstChunk = nextChunks[0];
           if (!firstChunk) return;
@@ -1274,7 +1311,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         needsRechunk && activeChapterRef.current
           ? buildChunksForChapter(
               activeChapterRef.current,
-              targetSettings.voiceId
+              targetSettings.voiceId,
+              pronunciationRulesRef.current
             )
           : sentencesRef.current;
       const baseIdx = needsRechunk
@@ -1315,13 +1353,20 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       const engineAfter = getVoiceEngine(merged.voiceId);
       const usesClientRateAfter =
         isClientSideRateVoice(merged.voiceId) &&
-        !(engineAfter !== "gemini" && audioEngine.hasAzureSpeechKey());
+        !(
+          engineAfter !== "gemini" &&
+          (audioEngine.hasAzureSpeechKey() || audioEngine.hasGoogleCloudKey())
+        );
       const synthesisChanged =
         (partial.provider !== undefined && partial.provider !== prev.provider) ||
         (partial.voiceId !== undefined && partial.voiceId !== prev.voiceId) ||
+        (partial.dialogueMode !== undefined &&
+          partial.dialogueMode !== prev.dialogueMode) ||
         (engineAfter === "gemini" &&
-          partial.narrationStyle !== undefined &&
-          partial.narrationStyle !== prev.narrationStyle) ||
+          ((partial.narrationStyle !== undefined &&
+            partial.narrationStyle !== prev.narrationStyle) ||
+            (partial.geminiModelMode !== undefined &&
+              partial.geminiModelMode !== prev.geminiModelMode))) ||
         (!usesClientRateAfter &&
           ((partial.rate !== undefined && partial.rate !== prev.rate) ||
             (partial.pitch !== undefined && partial.pitch !== prev.pitch)));
@@ -1543,7 +1588,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       if (needsRechunk && activeChapterRef.current) {
         const rechunked = buildChunksForChapter(
           activeChapterRef.current,
-          merged.voiceId
+          merged.voiceId,
+          pronunciationRulesRef.current
         );
         const mappedIdx = findChunkIndexForParagraph(rechunked, prevPara);
         chunkProfileRef.current = engineAfter;
@@ -1589,193 +1635,156 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     setOfflineDownloadProgress(null);
   }, []);
 
-  const downloadChaptersOffline = useCallback(
-    async (novelId: string, startChapterIndex: number, count: number) => {
-      const currentSettings = settingsRef.current;
-      const voiceId = currentSettings.voiceId;
-      const total = Math.max(1, count);
-      setOfflineDownloadProgress({ current: 0, total });
+  const runOfflineChapterPrewarm = useCallback(
+    async (novelId: string, startChapterIndex: number, chapterCount: number) => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setOfflineDownload({
+          active: false,
+          done: 0,
+          total: 0,
+          label: "Đang ngoại tuyến, hãy kết nối mạng để tải trước chương.",
+        });
+        return;
+      }
+
+      if (offlineDownloadAbortRef.current) {
+        offlineDownloadAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      offlineDownloadAbortRef.current = controller;
+
+      const count = Math.max(1, Math.min(20, Math.floor(chapterCount)));
+      const startIndex = Math.max(1, Math.floor(startChapterIndex));
+      const targetSettings = settingsRef.current;
+
+      setOfflineDownload({
+        active: true,
+        done: 0,
+        total: 0,
+        label: "Đang chuẩn bị danh sách chương...",
+      });
+      setOfflineDownloadProgress({ current: 0, total: count });
 
       try {
-        for (let i = 0; i < total; i++) {
-          const chapIdx = startChapterIndex + i;
-          const existing = await getOfflineAudio(novelId, chapIdx, voiceId);
-          if (existing) {
-            setOfflineDownloadProgress({ current: i + 1, total });
-            continue;
-          }
+        const currentChap = activeChapterRef.current;
+        const currentNovel = activeNovelRef.current;
+        const loadedChapters: Chapter[] = [];
+        for (let offset = 0; offset < count; offset++) {
+          if (controller.signal.aborted) return;
+          const targetIndex = startIndex + offset;
+          const chap =
+            currentNovel?.id === novelId && currentChap?.index === targetIndex
+              ? currentChap
+              : await getChapter(novelId, targetIndex);
+          if (controller.signal.aborted) return;
+          if (!chap) break;
+          loadedChapters.push(chap);
+        }
 
-          const chapter = await getChapter(novelId, chapIdx);
-          if (!chapter) {
-            setOfflineDownloadProgress({ current: i + 1, total });
-            continue;
-          }
-
-          const fullText = truncateAtWordBoundary(
-            [
-              chapter.title,
-              ...stripChapterImageMarkers(
-                stripDuplicateChapterTitle(chapter.title, chapter.paragraphs)
-              ),
-            ].join("\n\n"),
-            1900
+        const tasks: Array<{ chapterIndex: number; sentence: TTSSentence }> = [];
+        for (const chap of loadedChapters) {
+          const chunks = buildChunksForChapter(
+            chap,
+            targetSettings.voiceId,
+            pronunciationRulesRef.current
           );
-
-          const res = await fetch("/api/tts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              text: fullText,
-              voice: voiceId,
-              rate: currentSettings.rate,
-              pitch: currentSettings.pitch,
-              style: currentSettings.narrationStyle ?? "natural",
-            }),
-          });
-
-          if (res.ok) {
-            const blob = await res.blob();
-            if (blob.size > 0) {
-              await saveOfflineAudio({
-                novelId,
-                chapterIndex: chapIdx,
-                voiceId,
-                blob,
-              });
-            }
+          for (const sentence of chunks) {
+            tasks.push({ chapterIndex: chap.index, sentence });
           }
-          setOfflineDownloadProgress({ current: i + 1, total });
+        }
+
+        if (controller.signal.aborted) return;
+        if (tasks.length === 0) {
+          setOfflineDownload({
+            active: false,
+            done: 0,
+            total: 0,
+            label: "Không tìm thấy đoạn văn bản nào để tải.",
+          });
+          setOfflineDownloadProgress(null);
+          return;
+        }
+
+        const total = tasks.length;
+        let done = 0;
+        let cursor = 0;
+        setOfflineDownload({
+          active: true,
+          done: 0,
+          total,
+          label: `Đang tải C.${loadedChapters[0].index} (0/${total})`,
+        });
+        setOfflineDownloadProgress({ current: 0, total });
+
+        const workerCount = Math.min(2, total);
+        const runWorker = async () => {
+          while (!controller.signal.aborted) {
+            const nextIdx = cursor++;
+            if (nextIdx >= total) break;
+            const task = tasks[nextIdx];
+            await audioEngine.prewarmSentence(
+              task.sentence,
+              targetSettings,
+              controller.signal
+            );
+            if (controller.signal.aborted) return;
+            done += 1;
+            setOfflineDownload({
+              active: true,
+              done,
+              total,
+              label: `Đang tải C.${task.chapterIndex} (${done}/${total})`,
+            });
+            setOfflineDownloadProgress({ current: done, total });
+          }
+        };
+
+        await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+        if (!controller.signal.aborted) {
+          setOfflineDownload({
+            active: false,
+            done: total,
+            total,
+            label: `Đã tải sẵn ${loadedChapters.length} chương (${total} đoạn) để nghe ngoại tuyến`,
+          });
+          setOfflineDownloadProgress(null);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setOfflineDownload({
+            active: false,
+            done: 0,
+            total: 0,
+            label: "Tải ngoại tuyến gặp sự cố mạng, vui lòng thử lại.",
+          });
+          setOfflineDownloadProgress(null);
         }
       } finally {
-        setTimeout(() => {
-          setOfflineDownloadProgress(null);
-        }, 1200);
+        if (offlineDownloadAbortRef.current === controller) {
+          offlineDownloadAbortRef.current = null;
+        }
       }
     },
     []
   );
 
-  const downloadUpcomingChapters = useCallback(async (chapterCount = 3) => {
-    const novel = activeNovelRef.current;
-    const currentChap = activeChapterRef.current;
-    if (!novel || !currentChap) return;
+  const downloadChaptersOffline = useCallback(
+    async (novelId: string, startChapterIndex: number, count: number) => {
+      await runOfflineChapterPrewarm(novelId, startChapterIndex, count);
+    },
+    [runOfflineChapterPrewarm]
+  );
 
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      setOfflineDownload({
-        active: false,
-        done: 0,
-        total: 0,
-        label: "Đang ngoại tuyến, hãy kết nối mạng để tải trước chương.",
-      });
-      return;
-    }
-
-    if (offlineDownloadAbortRef.current) {
-      offlineDownloadAbortRef.current.abort();
-    }
-    const controller = new AbortController();
-    offlineDownloadAbortRef.current = controller;
-
-    const count = Math.max(1, Math.min(10, Math.floor(chapterCount)));
-    const targetSettings = settingsRef.current;
-
-    setOfflineDownload({
-      active: true,
-      done: 0,
-      total: 0,
-      label: "Đang chuẩn bị danh sách chương...",
-    });
-
-    try {
-      const loadedChapters: Chapter[] = [];
-      for (let offset = 0; offset < count; offset++) {
-        if (controller.signal.aborted) return;
-        const targetIndex = currentChap.index + offset;
-        const chap =
-          offset === 0
-            ? currentChap
-            : await getChapter(novel.id, targetIndex);
-        if (controller.signal.aborted) return;
-        if (!chap) break;
-        loadedChapters.push(chap);
-      }
-
-      const tasks: Array<{ chapterIndex: number; sentence: TTSSentence }> = [];
-      for (const chap of loadedChapters) {
-        const chunks = buildChunksForChapter(chap, targetSettings.voiceId);
-        for (const sentence of chunks) {
-          tasks.push({ chapterIndex: chap.index, sentence });
-        }
-      }
-
-      if (controller.signal.aborted) return;
-      if (tasks.length === 0) {
-        setOfflineDownload({
-          active: false,
-          done: 0,
-          total: 0,
-          label: "Không tìm thấy đoạn văn bản nào để tải.",
-        });
-        return;
-      }
-
-      const total = tasks.length;
-      let done = 0;
-      let cursor = 0;
-      setOfflineDownload({
-        active: true,
-        done: 0,
-        total,
-        label: `Đang tải C.${loadedChapters[0].index} (0/${total})`,
-      });
-
-      const workerCount = Math.min(2, total);
-      const runWorker = async () => {
-        while (!controller.signal.aborted) {
-          const nextIdx = cursor++;
-          if (nextIdx >= total) break;
-          const task = tasks[nextIdx];
-          await audioEngine.prewarmSentence(
-            task.sentence,
-            targetSettings,
-            controller.signal
-          );
-          if (controller.signal.aborted) return;
-          done += 1;
-          setOfflineDownload({
-            active: true,
-            done,
-            total,
-            label: `Đang tải C.${task.chapterIndex} (${done}/${total})`,
-          });
-        }
-      };
-
-      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-
-      if (!controller.signal.aborted) {
-        setOfflineDownload({
-          active: false,
-          done: total,
-          total,
-          label: `Đã tải sẵn ${loadedChapters.length} chương (${total} đoạn) để nghe ngoại tuyến`,
-        });
-      }
-    } catch {
-      if (!controller.signal.aborted) {
-        setOfflineDownload({
-          active: false,
-          done: 0,
-          total: 0,
-          label: "Tải ngoại tuyến gặp sự cố mạng, vui lòng thử lại.",
-        });
-      }
-    } finally {
-      if (offlineDownloadAbortRef.current === controller) {
-        offlineDownloadAbortRef.current = null;
-      }
-    }
-  }, []);
+  const downloadUpcomingChapters = useCallback(
+    async (chapterCount = 3) => {
+      const novel = activeNovelRef.current;
+      const currentChap = activeChapterRef.current;
+      if (!novel || !currentChap) return;
+      await runOfflineChapterPrewarm(novel.id, currentChap.index, chapterCount);
+    },
+    [runOfflineChapterPrewarm]
+  );
 
   const prewarmChapter = useCallback((chapter: Chapter) => {
     if (isActiveRef.current) return;
@@ -1787,7 +1796,11 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     // Never auto-prewarm Gemini Pro voices on page load to protect 10 RPD quota
     if (isGeminiVoice(currentSettings.voiceId)) return;
 
-    const chunks = buildChunksForChapter(chapter, currentSettings.voiceId);
+    const chunks = buildChunksForChapter(
+      chapter,
+      currentSettings.voiceId,
+      pronunciationRulesRef.current
+    );
     const firstChunk = chunks[0];
     if (!firstChunk) return;
 

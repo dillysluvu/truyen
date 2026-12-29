@@ -605,13 +605,85 @@ export function buildEdgeSsml(params: {
   const { text, voice, rateProsody, pitchProsody } = params;
   const localeMatch = /\b[a-z]{2,}-[A-Z]{2}\b/.exec(voice);
   const voiceLocale = localeMatch ? localeMatch[0] : "en-US";
+  const escapedBody = escapeEdgeSsmlText(text).replace(
+    /\n{2,}/g,
+    '<break time="500ms"/>'
+  );
   return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="${voiceLocale}"><voice name="${escapeXmlAttribute(
     voice
   )}"><prosody pitch="${escapeXmlAttribute(
     pitchProsody
-  )}" rate="${escapeXmlAttribute(rateProsody)}" volume="+0%">${escapeEdgeSsmlText(
-    text
-  )}</prosody></voice></speak>`;
+  )}" rate="${escapeXmlAttribute(rateProsody)}" volume="+0%">${escapedBody}</prosody></voice></speak>`;
+}
+
+export interface DialogueTurn {
+  role: "narrator" | "dialogue";
+  text: string;
+}
+
+const HAS_ALNUM_UNICODE_RE = /[\p{L}\p{N}]/u;
+
+/**
+ * Splits normalized Vietnamese text into alternating narrator and quoted
+ * dialogue turns for 2-voice multi-speaker TTS synthesis.
+ * Non-alphanumeric fragments attach to neighboring turns, consecutive turns
+ * with the same role merge, and turn count is capped at 12.
+ */
+export function splitDialogueTurnsForMultiSpeaker(
+  normalizedText: string
+): DialogueTurn[] {
+  if (!normalizedText || !normalizedText.trim()) return [];
+  const quoteRegex = /"([^"\n]+)"/g;
+  const rawTurns: DialogueTurn[] = [];
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+
+  const pushTurn = (role: "narrator" | "dialogue", raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (!HAS_ALNUM_UNICODE_RE.test(trimmed)) {
+      if (rawTurns.length > 0) {
+        rawTurns[rawTurns.length - 1].text = `${rawTurns[rawTurns.length - 1].text}${trimmed}`;
+      }
+      return;
+    }
+    const prev = rawTurns[rawTurns.length - 1];
+    if (prev && prev.role === role) {
+      prev.text = `${prev.text} ${trimmed}`;
+    } else {
+      rawTurns.push({ role, text: trimmed });
+    }
+  };
+
+  while ((match = quoteRegex.exec(normalizedText)) !== null) {
+    if (match.index > cursor) {
+      pushTurn("narrator", normalizedText.slice(cursor, match.index));
+    }
+    pushTurn("dialogue", match[1]);
+    cursor = match.index + match[0].length;
+  }
+
+  if (cursor < normalizedText.length) {
+    pushTurn("narrator", normalizedText.slice(cursor));
+  }
+
+  // Cap total turns at 12 to keep request latency predictable
+  const MAX_TURNS = 12;
+  while (rawTurns.length > MAX_TURNS) {
+    const tail = rawTurns.pop()!;
+    rawTurns[rawTurns.length - 1].text = `${rawTurns[rawTurns.length - 1].text} ${tail.text}`;
+  }
+
+  return rawTurns;
+}
+
+/**
+ * Inserts Gemini 3.8 TTS native `<short pause>` tags at paragraph boundaries
+ * so multi-paragraph chunks retain calm audiobook breathing room.
+ */
+export function injectGeminiPauseTags(normalizedText: string): string {
+  if (!normalizedText) return "";
+  return normalizedText.replace(/\n{2,}/g, " <short pause> ").trim();
 }
 
 /**

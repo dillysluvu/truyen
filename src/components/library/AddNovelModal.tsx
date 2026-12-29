@@ -244,6 +244,7 @@ export default function AddNovelModal({
             url: webPreview.sourceUrl || webUrl.trim(),
             start,
             end,
+            chapters: webPreview.chapters.slice(start - 1, end),
           }),
         });
         const data = (await res.json()) as {
@@ -362,7 +363,7 @@ export default function AddNovelModal({
         suggestedTitle: firstTitle || "Truyện ghép nhiều tệp",
         suggestedAuthor: firstAuthor,
         suggestedCoverUrl: firstCoverUrl,
-        images: mergedImages,
+        ...(Object.keys(mergedImages).length > 0 ? { images: mergedImages } : {}),
         chapters: mergedChapters,
         removedSpamLines: totalSpam,
         sourceType: "txt",

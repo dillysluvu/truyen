@@ -10,6 +10,7 @@ import {
   type OpenImageHandler,
 } from "@/components/reader/ChapterImages";
 import { resolveChapterOpening } from "@/lib/reading/chapterImages";
+import { useTTSReaderState } from "@/lib/tts/TTSContext";
 import type { Chapter, ReaderFontId, ReaderSettings } from "@/types/novel";
 
 const FONT_CLASS_MAP: Record<ReaderFontId, string> = {
@@ -39,6 +40,8 @@ interface PagedChapterProps {
   bookLayout: boolean;
   initialParagraphIndex?: number;
   jumpNonce?: number;
+  articleRef?: React.RefObject<HTMLElement | null>;
+  onDoubleTapParagraph?: (paragraphIndex: number) => void;
   onOpenImage: OpenImageHandler;
   onPageParagraphChange: (paragraphIndex: number) => void;
   onRequestPrevChapter: () => void;
@@ -60,19 +63,67 @@ export function PagedChapter({
   bookLayout,
   initialParagraphIndex,
   jumpNonce,
+  articleRef,
+  onDoubleTapParagraph,
   onOpenImage,
   onPageParagraphChange,
   onRequestPrevChapter,
   onRequestNextChapter,
 }: PagedChapterProps) {
+  const {
+    isActive: isTTSActive,
+    isPlaying: isTTSPlaying,
+    activeChapterId,
+    activeSentence,
+    currentParagraphIndex: ttsParaIndex,
+    autoScroll: ttsAutoScroll,
+  } = useTTSReaderState();
+
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [metrics, setMetrics] = useState({ width: 0, height: 0 });
+  const [layoutVersion, setLayoutVersion] = useState(0);
   const [pageCount, setPageCount] = useState(1);
   const [currentPage, setCurrentPage] = useState(0);
   const [firstParagraphByPage, setFirstParagraphByPage] = useState<number[]>([]);
   const [dragOffset, setDragOffset] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+
+  const isTTSInThisChapter = isTTSActive && activeChapterId === chapter.id;
+  const ttsStartPara = isTTSInThisChapter
+    ? (activeSentence?.paragraphIndex ?? ttsParaIndex)
+    : -1;
+  const ttsEndPara = isTTSInThisChapter
+    ? (activeSentence?.endParagraphIndex ?? ttsStartPara)
+    : -1;
+
+  const handleImageLoad = useCallback(() => {
+    setLayoutVersion((v) => v + 1);
+  }, []);
+
+  // Forward articleRef to contentRef so ReaderShell's selection popover works in paged mode.
+  useLayoutEffect(() => {
+    if (!articleRef) return;
+    const node = contentRef.current;
+    articleRef.current = node;
+    return () => {
+      if (articleRef.current === node) {
+        articleRef.current = null;
+      }
+    };
+  }, [articleRef, chapter.id]);
+
+  // Trigger re-measurement once web fonts finish loading so column count matches final metrics.
+  useEffect(() => {
+    if (typeof document === "undefined" || !document.fonts?.ready) return;
+    let active = true;
+    void document.fonts.ready.then(() => {
+      if (active) setLayoutVersion((v) => v + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [settings.fontFamily]);
 
   const lastHandledJumpRef = useRef<{
     chapterId: string;
@@ -125,6 +176,15 @@ export function PagedChapter({
         firstByPage[page] = idx;
       }
     });
+    // Forward-fill holes when a tall paragraph or image spans multiple columns.
+    let lastKnown = 0;
+    for (let i = 0; i < total; i += 1) {
+      if (firstByPage[i] === undefined) {
+        firstByPage[i] = lastKnown;
+      } else {
+        lastKnown = firstByPage[i];
+      }
+    }
     setFirstParagraphByPage((prev) =>
       prev.length === firstByPage.length &&
       prev.every((value, i) => value === firstByPage[i])
@@ -162,6 +222,7 @@ export function PagedChapter({
   }, [
     metrics.width,
     metrics.height,
+    layoutVersion,
     chapter.id,
     paragraphs,
     settings.fontSize,
@@ -215,6 +276,32 @@ export function PagedChapter({
     if (idx !== undefined) onPageParagraphChange(idx);
   }, [currentPage, firstParagraphByPage, onPageParagraphChange]);
 
+  // Automatically turn page to follow active TTS narration.
+  useEffect(() => {
+    if (!isTTSInThisChapter || !isTTSPlaying || !ttsAutoScroll || ttsStartPara < 0) {
+      return;
+    }
+    if (firstParagraphByPage.length === 0) return;
+    const targetPage = Math.max(
+      0,
+      Math.min(pageCount - 1, pageIndexForParagraph(firstParagraphByPage, ttsStartPara))
+    );
+    if (targetPage !== currentPage) {
+      const id = window.requestAnimationFrame(() => {
+        setCurrentPage(targetPage);
+      });
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [
+    isTTSInThisChapter,
+    isTTSPlaying,
+    ttsAutoScroll,
+    ttsStartPara,
+    firstParagraphByPage,
+    pageCount,
+    currentPage,
+  ]);
+
   // Keyboard: arrows turn pages (chapter boundary falls through to chapter change).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -237,7 +324,7 @@ export function PagedChapter({
         e.preventDefault();
         e.stopPropagation();
         nextPage();
-      } else if (e.key === " " || e.code === "Space") {
+      } else if ((e.key === " " || e.code === "Space") && !isTTSActive) {
         if (target?.closest("button, a, [role='button']")) return;
         e.preventDefault();
         e.stopPropagation();
@@ -246,7 +333,7 @@ export function PagedChapter({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [nextPage, prevPage]);
+  }, [nextPage, prevPage, isTTSActive]);
 
   // Touch: follow the finger horizontally and snap to the page on release.
   const touchStartRef = useRef<{
@@ -327,14 +414,49 @@ export function PagedChapter({
     else prevPage();
   };
 
-  const handleTapPrev = () => {
-    if (Date.now() < suppressClickUntilRef.current) return;
-    prevPage();
-  };
-  const handleTapNext = () => {
-    if (Date.now() < suppressClickUntilRef.current) return;
-    nextPage();
-  };
+  const handlePageZoneClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (Date.now() < suppressClickUntilRef.current) return;
+      const selection = window.getSelection()?.toString().trim();
+      if (selection && selection.length > 0) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          "button, a, img, input, select, textarea, [role='button'], [data-testid='selection-popover']"
+        )
+      ) {
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const relX = (e.clientX - rect.left) / rect.width;
+      if (relX < 0.22) {
+        e.stopPropagation();
+        prevPage();
+      } else if (relX > 0.78) {
+        e.stopPropagation();
+        nextPage();
+      }
+    },
+    [nextPage, prevPage]
+  );
+
+  const handleParagraphDoubleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!onDoubleTapParagraph) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("button, a, img, input, select, textarea, [role='button']")) {
+        return;
+      }
+      const paraEl = target?.closest("[data-paragraph-index]") as HTMLElement | null;
+      if (!paraEl) return;
+      const idx = Number(paraEl.getAttribute("data-paragraph-index"));
+      if (!Number.isFinite(idx)) return;
+      window.getSelection()?.removeAllRanges();
+      onDoubleTapParagraph(idx);
+    },
+    [onDoubleTapParagraph]
+  );
 
   const chapterContent = useMemo(
     () => (
@@ -345,6 +467,8 @@ export function PagedChapter({
             opening={opening}
             images={images}
             onOpenImage={onOpenImage}
+            eager
+            onImageLoad={handleImageLoad}
           />
         </div>
 
@@ -355,6 +479,7 @@ export function PagedChapter({
             return (
               <div
                 key={`${chapter.id}-paged-img-${idx}`}
+                data-paragraph-index={idx}
                 style={{
                   breakInside: "avoid",
                   marginBottom: bookLayout ? 0 : `${settings.paragraphSpacing}em`,
@@ -364,12 +489,20 @@ export function PagedChapter({
                   marker={imageMarker}
                   images={images}
                   onOpenImage={onOpenImage}
+                  eager
+                  onImageLoad={handleImageLoad}
                 />
               </div>
             );
           }
           const isOpening = idx === opening.count;
           const isBookmarked = bookmarkedParagraphSet.has(idx);
+          const isTTSSpoken =
+            ttsStartPara >= 0 && idx >= ttsStartPara && idx <= ttsEndPara;
+          const highlightedBg =
+            isTTSSpoken || isBookmarked
+              ? "var(--reader-highlight-bg)"
+              : "transparent";
           return (
             <p
               key={`${chapter.id}-paged-${idx}`}
@@ -386,14 +519,16 @@ export function PagedChapter({
                   : `${settings.paragraphSpacing}em`,
                 ...(bookLayout
                   ? {
-                      backgroundColor: isBookmarked
-                        ? "var(--reader-highlight-bg)"
-                        : "transparent",
+                      backgroundColor: highlightedBg,
                     }
                   : {
-                      borderLeft: isBookmarked
-                        ? "3px solid var(--reader-accent)"
-                        : "3px solid transparent",
+                      backgroundColor: isTTSSpoken
+                        ? "var(--reader-highlight-bg)"
+                        : "transparent",
+                      borderLeft:
+                        isTTSSpoken || isBookmarked
+                          ? "3px solid var(--reader-accent)"
+                          : "3px solid transparent",
                     }),
               }}
             >
@@ -413,7 +548,10 @@ export function PagedChapter({
       bookLayout,
       settings.paragraphSpacing,
       bookmarkedParagraphSet,
+      ttsStartPara,
+      ttsEndPara,
       onOpenImage,
+      handleImageLoad,
     ]
   );
 
@@ -429,6 +567,8 @@ export function PagedChapter({
         onTouchEnd={(e) => finishTouch(e, false)}
         onTouchCancel={(e) => finishTouch(e, true)}
         onWheel={handleWheel}
+        onClick={handlePageZoneClick}
+        onDoubleClick={handleParagraphDoubleClick}
         onClickCapture={(e) => {
           if (Date.now() < suppressClickUntilRef.current) {
             e.preventDefault();
@@ -460,20 +600,6 @@ export function PagedChapter({
             {chapterContent}
           </div>
         </div>
-
-        {/* Tap zones: left/right turn pages, center toggles chrome via bubbling */}
-        <button
-          type="button"
-          aria-label="Trang trước"
-          onClick={handleTapPrev}
-          className="absolute inset-y-0 left-0 z-10 w-[22%] cursor-pointer bg-transparent"
-        />
-        <button
-          type="button"
-          aria-label="Trang sau"
-          onClick={handleTapNext}
-          className="absolute inset-y-0 right-0 z-10 w-[22%] cursor-pointer bg-transparent"
-        />
       </div>
 
       <div

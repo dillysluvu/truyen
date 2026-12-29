@@ -1,37 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Cloud, Loader2, RefreshCw, X } from "lucide-react";
 import {
   performCloudSync,
   type CloudSyncResult,
   type CloudSyncTarget,
 } from "@/lib/db/cloudSync";
-
-const STORAGE_KEY = "mac-thanh-cloud-sync-config";
-
-interface StoredSyncConfig {
-  mode: CloudSyncTarget["mode"];
-  lanEndpoint: string;
-  webdavUrl: string;
-  webdavUsername: string;
-  webdavPassword: string;
-  gistToken: string;
-  gistId: string;
-  gistFilename: string;
-  lastSyncedAt?: number;
-}
-
-const DEFAULT_CONFIG: StoredSyncConfig = {
-  mode: "lan",
-  lanEndpoint: "/api/sync",
-  webdavUrl: "",
-  webdavUsername: "",
-  webdavPassword: "",
-  gistToken: "",
-  gistId: "",
-  gistFilename: "mac-thanh-sync.json",
-};
+import {
+  loadStoredSyncConfig,
+  saveStoredSyncConfig,
+  type StoredSyncConfig,
+} from "@/lib/db/autoSync";
 
 interface CloudSyncModalProps {
   open: boolean;
@@ -44,35 +24,24 @@ export default function CloudSyncModal({
   onClose,
   onSynced,
 }: CloudSyncModalProps) {
-  const [config, setConfig] = useState<StoredSyncConfig>(DEFAULT_CONFIG);
+  const [config, setConfig] = useState<StoredSyncConfig>(loadStoredSyncConfig);
+  const [wasOpen, setWasOpen] = useState(open);
   const [syncing, setSyncing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open || typeof window === "undefined") return;
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<StoredSyncConfig>;
-        setConfig({ ...DEFAULT_CONFIG, ...parsed });
-      }
-    } catch {
-      // Ignore malformed localStorage
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setConfig(loadStoredSyncConfig());
     }
-  }, [open]);
+  }
 
   if (!open) return null;
 
   const saveConfig = (next: StoredSyncConfig) => {
     setConfig(next);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore quota errors
-      }
-    }
+    saveStoredSyncConfig(next);
   };
 
   const handleSyncNow = async () => {
@@ -86,6 +55,7 @@ export default function CloudSyncModal({
         target = {
           mode: "lan",
           endpoint: config.lanEndpoint.trim() || "/api/sync",
+          token: config.lanToken.trim() || undefined,
         };
       } else if (config.mode === "webdav") {
         if (!config.webdavUrl.trim()) {
@@ -205,24 +175,45 @@ export default function CloudSyncModal({
 
         <div className="mt-4 space-y-3">
           {config.mode === "lan" && (
-            <div>
-              <label className="mb-1 block text-xs font-medium">
-                Endpoint LAN
-              </label>
-              <input
-                type="text"
-                value={config.lanEndpoint}
-                onChange={(e) =>
-                  saveConfig({ ...config, lanEndpoint: e.target.value })
-                }
-                placeholder="/api/sync"
-                className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
-                style={{
-                  backgroundColor: "var(--reader-bg, #16171A)",
-                  borderColor: "var(--reader-border, #2E313B)",
-                  color: "var(--reader-text, #C4C8D0)",
-                }}
-              />
+            <div className="space-y-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-medium">
+                  Endpoint LAN
+                </label>
+                <input
+                  type="text"
+                  value={config.lanEndpoint}
+                  onChange={(e) =>
+                    saveConfig({ ...config, lanEndpoint: e.target.value })
+                  }
+                  placeholder="/api/sync"
+                  className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                    color: "var(--reader-text, #C4C8D0)",
+                  }}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium">
+                  Token bảo mật LAN (X-MacThanh-Token, tùy chọn)
+                </label>
+                <input
+                  type="password"
+                  value={config.lanToken}
+                  onChange={(e) =>
+                    saveConfig({ ...config, lanToken: e.target.value })
+                  }
+                  placeholder="Để trống nếu máy chủ không đặt MACTHANH_SYNC_TOKEN"
+                  className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
+                  style={{
+                    backgroundColor: "var(--reader-bg, #16171A)",
+                    borderColor: "var(--reader-border, #2E313B)",
+                    color: "var(--reader-text, #C4C8D0)",
+                  }}
+                />
+              </div>
             </div>
           )}
 
@@ -351,6 +342,33 @@ export default function CloudSyncModal({
             </>
           )}
         </div>
+
+        <label
+          className="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-xs"
+          style={{
+            backgroundColor: "var(--reader-bg, #16171A)",
+            borderColor: "var(--reader-border, #2E313B)",
+          }}
+        >
+          <div>
+            <div className="font-semibold">Tự động đồng bộ ngầm</div>
+            <div
+              className="mt-0.5 text-[11px]"
+              style={{ color: "var(--reader-muted, #848B98)" }}
+            >
+              Tự đồng bộ khi đổi chương, tạm dừng nghe hoặc ẩn tab
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={config.autoSyncEnabled}
+            onChange={(e) =>
+              saveConfig({ ...config, autoSyncEnabled: e.target.checked })
+            }
+            className="h-4 w-4 shrink-0 cursor-pointer"
+            style={{ accentColor: "var(--reader-accent, #D99B52)" }}
+          />
+        </label>
 
         {errorMsg && (
           <p className="mt-3 rounded-xl bg-red-500/15 px-3 py-2 text-xs text-red-400">

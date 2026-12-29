@@ -2,6 +2,7 @@ import JSZip from "jszip";
 import {
   isChapterImageMarker,
   makeChapterImageMarker,
+  parseChapterImageMarker,
   resolveChapterImageRole,
   type ChapterHeadLayout,
 } from "@/lib/reading/chapterImages";
@@ -503,6 +504,18 @@ export function parseTxtToChapters(
   };
 }
 
+function decodeNumericCodePoint(rawCode: number, fallback: string): string {
+  if (
+    !Number.isInteger(rawCode) ||
+    rawCode < 0 ||
+    rawCode > 0x10ffff ||
+    (rawCode >= 0xd800 && rawCode <= 0xdfff)
+  ) {
+    return fallback;
+  }
+  return String.fromCodePoint(rawCode);
+}
+
 function decodeXmlEntities(text: string): string {
   if (!text.includes("&")) return text;
   return text
@@ -512,9 +525,11 @@ function decodeXmlEntities(text: string): string {
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) =>
-      String.fromCharCode(parseInt(hex, 16))
+    .replace(/&#(\d+);/g, (match, num) =>
+      decodeNumericCodePoint(Number(num), match)
+    )
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex) =>
+      decodeNumericCodePoint(parseInt(hex, 16), match)
     );
 }
 
@@ -1502,12 +1517,29 @@ export async function parseEpubBuffer(
     });
   }
 
+  const usedImageKeys = new Set<string>();
+  for (const chapter of chapters) {
+    for (const paragraph of chapter.paragraphs) {
+      const marker = parseChapterImageMarker(paragraph);
+      if (marker) {
+        usedImageKeys.add(marker.key);
+      }
+    }
+  }
+  const prunedImages: Record<string, string> = {};
+  for (const key of usedImageKeys) {
+    const dataUrl = novelImages[key];
+    if (dataUrl) {
+      prunedImages[key] = dataUrl;
+    }
+  }
+
   return {
     suggestedTitle,
     suggestedAuthor,
     suggestedDescription,
     suggestedCoverUrl,
-    ...(Object.keys(novelImages).length > 0 ? { images: novelImages } : {}),
+    ...(Object.keys(prunedImages).length > 0 ? { images: prunedImages } : {}),
     chapters,
     removedSpamLines: totalRemovedSpam,
     sourceType: "epub",

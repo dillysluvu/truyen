@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 
 export const runtime = "nodejs";
+
+const MAX_HTML_BYTES = 8 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
 
 interface ScrapeRequestBody {
   action?: "preview" | "chapters";
   url?: string;
   start?: number;
   end?: number;
+  chapters?: ScrapedChapterLink[];
 }
 
 interface ScrapedChapterLink {
@@ -106,23 +111,54 @@ function isSpamLine(line: string): boolean {
 }
 
 function isPrivateOrLocalHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
+  const clean = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  if (!clean) return true;
   if (
-    lower === "localhost" ||
-    lower === "127.0.0.1" ||
-    lower === "::1" ||
-    lower === "0.0.0.0" ||
-    lower.endsWith(".local")
+    clean === "localhost" ||
+    clean.endsWith(".localhost") ||
+    clean.endsWith(".local") ||
+    clean.endsWith(".internal")
   ) {
     return true;
   }
-  if (/^10\./.test(lower) || /^192\.168\./.test(lower)) {
+  // Block decimal / hex single-token IP representations (e.g. 2130706433, 0x7f000001)
+  if (/^(?:0x[0-9a-f]+|\d+)$/.test(clean)) {
     return true;
   }
-  const m172 = lower.match(/^172\.(\d+)\./);
+  // Block loopback, link-local, unique-local, and IPv4-mapped IPv6 addresses
+  if (
+    clean === "::" ||
+    clean === "::1" ||
+    clean === "0:0:0:0:0:0:0:1" ||
+    clean.startsWith("::ffff:") ||
+    /^f[cd][0-9a-f]{2}:/.test(clean) ||
+    /^fe[89ab][0-9a-f]:/.test(clean)
+  ) {
+    return true;
+  }
+  // Block IPv4 private / loopback / link-local / CGNAT / unspecified ranges
+  if (
+    /^0\./.test(clean) ||
+    /^10\./.test(clean) ||
+    /^127\./.test(clean) ||
+    /^169\.254\./.test(clean) ||
+    /^192\.168\./.test(clean)
+  ) {
+    return true;
+  }
+  const m172 = clean.match(/^172\.(\d+)\./);
   if (m172) {
     const second = Number(m172[1]);
     if (second >= 16 && second <= 31) return true;
+  }
+  const m100 = clean.match(/^100\.(\d+)\./);
+  if (m100) {
+    const second = Number(m100[1]);
+    if (second >= 64 && second <= 127) return true;
   }
   return false;
 }
@@ -143,24 +179,56 @@ function validateUrl(raw: string): URL {
   return parsed;
 }
 
-async function fetchHtml(url: string): Promise<string> {
+async function fetchHtml(initialUrl: string): Promise<string> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const res = await fetch(url, {
-      method: "GET",
-      headers: {
-        "User-Agent": USER_AGENT,
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8",
-      },
-      redirect: "follow",
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status} khi tải ${url}`);
+    let currentUrl = validateUrl(initialUrl).toString();
+    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
+      const res = await fetch(currentUrl, {
+        method: "GET",
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8",
+        },
+        redirect: "manual",
+        signal: controller.signal,
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        if (!location) {
+          throw new Error(`Redirect thiếu Location từ ${currentUrl}`);
+        }
+        if (redirects >= MAX_REDIRECTS) {
+          throw new Error("Quá số lần chuyển hướng cho phép.");
+        }
+        const nextUrl = new URL(location, currentUrl).toString();
+        currentUrl = validateUrl(nextUrl).toString();
+        continue;
+      }
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} khi tải ${currentUrl}`);
+      }
+
+      const contentLengthHeader = res.headers.get("content-length");
+      if (contentLengthHeader) {
+        const declaredBytes = Number(contentLengthHeader);
+        if (Number.isFinite(declaredBytes) && declaredBytes > MAX_HTML_BYTES) {
+          throw new Error("Nội dung trang vượt quá giới hạn kích thước 8 MB.");
+        }
+      }
+
+      const text = await res.text();
+      if (text.length > MAX_HTML_BYTES) {
+        throw new Error("Nội dung trang vượt quá giới hạn kích thước 8 MB.");
+      }
+      return text;
     }
-    return await res.text();
+
+    throw new Error("Quá số lần chuyển hướng cho phép.");
   } finally {
     clearTimeout(timeout);
   }
@@ -332,7 +400,9 @@ function extractChapterContent(html: string, index: number, fallbackTitle: strin
     }
   }
 
-  const wordCount = paragraphs
+  const resolvedTitle = title || `Chương ${index}`;
+  const cleanedParagraphs = stripDuplicateChapterTitle(resolvedTitle, paragraphs);
+  const wordCount = cleanedParagraphs
     .join(" ")
     .trim()
     .split(/\s+/)
@@ -340,8 +410,8 @@ function extractChapterContent(html: string, index: number, fallbackTitle: strin
 
   return {
     index,
-    title: title || `Chương ${index}`,
-    paragraphs,
+    title: resolvedTitle,
+    paragraphs: cleanedParagraphs,
     wordCount,
   };
 }
@@ -435,16 +505,42 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, preview });
     }
 
-    const preview = await buildPreview(validatedUrl.toString());
-    const startIdx = Math.max(1, Math.floor(body.start ?? 1));
-    const requestedEnd =
-      body.end !== undefined ? Math.floor(body.end) : startIdx + 9;
-    const endIdx = Math.min(
-      preview.chapters.length,
-      Math.max(startIdx, Math.min(requestedEnd, startIdx + 49))
-    );
-
-    const targets = preview.chapters.slice(startIdx - 1, endIdx);
+    let targets: ScrapedChapterLink[];
+    if (Array.isArray(body.chapters) && body.chapters.length > 0) {
+      const baseHost = validatedUrl.hostname.toLowerCase();
+      targets = body.chapters.slice(0, 50).map((item, idx) => {
+        if (!item || typeof item.url !== "string") {
+          throw new Error("Danh sách chương chứa URL không hợp lệ.");
+        }
+        const validatedTarget = validateUrl(item.url);
+        const targetHost = validatedTarget.hostname.toLowerCase();
+        if (targetHost !== baseHost && !targetHost.endsWith(`.${baseHost}`)) {
+          throw new Error("URL chương phải cùng tên miền với nguồn truyện.");
+        }
+        const parsedIdx = Number(item.index);
+        return {
+          index:
+            Number.isFinite(parsedIdx) && parsedIdx >= 1
+              ? Math.floor(parsedIdx)
+              : idx + 1,
+          title:
+            typeof item.title === "string" && item.title.trim()
+              ? item.title.trim()
+              : `Chương ${idx + 1}`,
+          url: validatedTarget.toString(),
+        };
+      });
+    } else {
+      const preview = await buildPreview(validatedUrl.toString());
+      const startIdx = Math.max(1, Math.floor(body.start ?? 1));
+      const requestedEnd =
+        body.end !== undefined ? Math.floor(body.end) : startIdx + 9;
+      const endIdx = Math.min(
+        preview.chapters.length,
+        Math.max(startIdx, Math.min(requestedEnd, startIdx + 49))
+      );
+      targets = preview.chapters.slice(startIdx - 1, endIdx);
+    }
     const results: ScrapedChapterContent[] = [];
 
     const CONCURRENCY = 4;

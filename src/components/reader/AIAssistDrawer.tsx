@@ -17,17 +17,28 @@ import {
   BookMarked,
   ChevronDown,
   ChevronUp,
+  Users,
 } from "lucide-react";
 import {
   deleteAICache,
   getAICache,
+  getChapter,
   getNovelGlossary,
+  getVisibleCharacterLore,
   makeSummaryCacheKey,
   makeTermCacheKey,
   setAICache,
+  upsertCharacterLoreEntries,
   type AICacheEntry,
 } from "@/lib/db/database";
-import type { AIActionType, AIRequestPayload, AIResponsePayload, Chapter } from "@/types/novel";
+import type {
+  AIActionType,
+  AIRequestPayload,
+  AIResponsePayload,
+  Chapter,
+  CharacterLoreCategory,
+  CharacterLoreEntry,
+} from "@/types/novel";
 import { stripChapterImageMarkers } from "@/lib/reading/chapterImages";
 
 interface AIAssistDrawerProps {
@@ -69,10 +80,14 @@ export function AIAssistDrawer({
   const [loadingAction, setLoadingAction] = useState<AIActionType | null>(null);
   const [resultText, setResultText] = useState<string>("");
   const [resultHeading, setResultHeading] = useState<string>("");
+  const [resultModelUsed, setResultModelUsed] = useState<string>("");
   const [resultFromCache, setResultFromCache] = useState<boolean>(false);
   const [lastAction, setLastAction] = useState<LastCachedAction>(null);
   const [glossary, setGlossary] = useState<AICacheEntry[]>([]);
   const [glossaryExpanded, setGlossaryExpanded] = useState<boolean>(true);
+  const [loreEntries, setLoreEntries] = useState<CharacterLoreEntry[]>([]);
+  const [loreCategory, setLoreCategory] = useState<"all" | CharacterLoreCategory>("all");
+  const [loreExpanded, setLoreExpanded] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -138,6 +153,7 @@ export function AIAssistDrawer({
         const result = (data.result || "").trim();
         setResultHeading(heading);
         setResultText(result);
+        setResultModelUsed(data.modelUsed || "");
         setResultFromCache(false);
         setLastAction({ kind: "summary" });
 
@@ -199,6 +215,7 @@ export function AIAssistDrawer({
         const result = (data.result || "").trim();
         setResultHeading(`Giải thích: ${cleanedTerm}`);
         setResultText(result);
+        setResultModelUsed(data.modelUsed || "");
         setResultFromCache(false);
         setLastAction({ kind: "term", term: cleanedTerm });
 
@@ -229,14 +246,18 @@ export function AIAssistDrawer({
     [callAI, currentChapter, novelId, novelTitle]
   );
 
-  // Load saved novel glossary whenever drawer opens
+  // Load saved novel glossary & anti-spoiler character lore whenever drawer opens
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    getNovelGlossary(novelId)
-      .then((entries) => {
+    Promise.all([
+      getNovelGlossary(novelId),
+      getVisibleCharacterLore(novelId, currentChapter.index),
+    ])
+      .then(([entries, visibleLore]) => {
         if (!cancelled) {
           setGlossary(entries);
+          setLoreEntries(visibleLore);
         }
       })
       .catch(() => {
@@ -245,7 +266,7 @@ export function AIAssistDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, novelId]);
+  }, [open, novelId, currentChapter.index]);
 
   // Auto-explain term triggered from text selection popover
   useEffect(() => {
@@ -335,6 +356,72 @@ export function AIAssistDrawer({
     }
   };
 
+  const handleExtractLore = async () => {
+    setLoadingAction("extract-lore");
+    setError(null);
+    try {
+      // Anti-spoiler guard: ONLY collect excerpts from chapters <= currentChapter.index
+      const maxIdx = currentChapter.index;
+      const sampleIndices = Array.from(
+        new Set(
+          [
+            1,
+            Math.max(1, maxIdx - 2),
+            Math.max(1, maxIdx - 1),
+            maxIdx,
+          ].filter((idx) => idx >= 1 && idx <= maxIdx)
+        )
+      ).sort((a, b) => a - b);
+
+      const excerpts: string[] = [];
+      for (const idx of sampleIndices) {
+        const ch =
+          idx === currentChapter.index
+            ? currentChapter
+            : previousChapter?.index === idx
+              ? previousChapter
+              : await getChapter(novelId, idx);
+        if (!ch) continue;
+        const body = stripChapterImageMarkers(ch.paragraphs)
+          .join("\n")
+          .slice(0, 5200);
+        excerpts.push(`### Chương ${ch.index}: ${ch.title}\n${body}`);
+      }
+
+      const data = await callAI({
+        action: "extract-lore",
+        novelTitle,
+        chapterTitle: currentChapter.title,
+        maxChapterIndex: maxIdx,
+        content: excerpts.join("\n\n").slice(0, 22000),
+      });
+
+      setResultModelUsed(data.modelUsed || "");
+      if (data.lore && data.lore.length > 0) {
+        const updated = await upsertCharacterLoreEntries(
+          novelId,
+          data.lore,
+          maxIdx
+        );
+        setLoreEntries(updated);
+        setLoreExpanded(true);
+        setResultHeading(`Đã cập nhật Sổ tay (≤ Ch. ${maxIdx})`);
+        setResultText(
+          `Đã trích xuất và lưu ${data.lore.length} mục nhân vật / cảnh giới / thế lực an toàn chống spoil.`
+        );
+        setResultFromCache(false);
+        setLastAction(null);
+      } else {
+        setResultHeading(`Sổ tay (≤ Ch. ${maxIdx})`);
+        setResultText("Không tìm thấy thực thể mới nổi bật trong phạm vi các chương này.");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi trích xuất sổ tay.");
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
   const handleSmoothConvert = async () => {
     setLoadingAction("smooth-convert");
     setError(null);
@@ -357,6 +444,7 @@ export function AIAssistDrawer({
         setResultText(
           `Đã làm mượt ${smoothed.length} đoạn văn và bật chế độ xem bản biên tập.`
         );
+        setResultModelUsed(data.modelUsed || "");
         setResultFromCache(false);
         setLastAction(null);
       }
@@ -489,6 +577,35 @@ export function AIAssistDrawer({
               )}
             </button>
 
+            <button
+              type="button"
+              onClick={() => void handleExtractLore()}
+              disabled={loadingAction !== null}
+              className="flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left text-sm font-medium transition hover:opacity-90 active:scale-[0.99] disabled:opacity-60"
+              style={{
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-bg))",
+                borderColor: "var(--reader-border)",
+              }}
+            >
+              <span className="flex items-center gap-2.5">
+                <span
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                  style={{
+                    backgroundColor:
+                      "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
+                    color: "var(--reader-accent)",
+                  }}
+                >
+                  <Users className="h-4 w-4" />
+                </span>
+                <span>Sổ tay Nhân vật &amp; Cảnh giới (≤ Ch. {currentChapter.index})</span>
+              </span>
+              {loadingAction === "extract-lore" && (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              )}
+            </button>
+
             {smoothedParagraphs && (
               <button
                 type="button"
@@ -560,6 +677,117 @@ export function AIAssistDrawer({
               </button>
             </div>
           </form>
+
+          {/* Anti-Spoiler Character Lore Wiki */}
+          {loreEntries.length > 0 && (
+            <div
+              className="rounded-2xl border p-3.5"
+              style={{
+                backgroundColor: "var(--reader-bg)",
+                borderColor: "var(--reader-border)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setLoreExpanded((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold"
+                style={{ color: "var(--reader-muted)" }}
+                aria-expanded={loreExpanded}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Users
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: "var(--reader-accent)" }}
+                  />
+                  <span>
+                    Sổ tay chống spoil ≤ Ch. {currentChapter.index} ({loreEntries.length})
+                  </span>
+                </span>
+                {loreExpanded ? (
+                  <ChevronUp className="h-4 w-4 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0" />
+                )}
+              </button>
+
+              {loreExpanded && (
+                <div className="mt-2.5 space-y-2">
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        { id: "all", label: "Tất cả" },
+                        { id: "character", label: "Nhân vật" },
+                        { id: "realm", label: "Cảnh giới" },
+                        { id: "faction", label: "Thế lực" },
+                      ] as const
+                    ).map((tab) => {
+                      const active = loreCategory === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setLoreCategory(tab.id)}
+                          className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+                          style={{
+                            borderColor: active
+                              ? "var(--reader-accent)"
+                              : "var(--reader-border)",
+                            color: active
+                              ? "var(--reader-accent)"
+                              : "var(--reader-muted)",
+                          }}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
+                    {loreEntries
+                      .filter(
+                        (e) => loreCategory === "all" || e.category === loreCategory
+                      )
+                      .map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="rounded-xl border p-2.5 text-xs"
+                          style={{
+                            backgroundColor:
+                              "var(--reader-surface-elevated, var(--reader-surface))",
+                            borderColor: "var(--reader-border)",
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="font-semibold"
+                              style={{ color: "var(--reader-accent)" }}
+                            >
+                              {entry.name}
+                            </span>
+                            <span
+                              className="shrink-0 text-[10px] tabular-nums"
+                              style={{ color: "var(--reader-muted)" }}
+                            >
+                              Ch. {entry.firstSeenChapterIndex}
+                            </span>
+                          </div>
+                          <div
+                            className="mt-0.5 text-[11px]"
+                            style={{ color: "var(--reader-muted)" }}
+                          >
+                            {entry.role}
+                            {entry.realmOrTitle ? ` · ${entry.realmOrTitle}` : ""}
+                          </div>
+                          {entry.summary && (
+                            <p className="mt-1 leading-relaxed">{entry.summary}</p>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Saved Novel Glossary */}
           {glossary.length > 0 && (
@@ -650,11 +878,21 @@ export function AIAssistDrawer({
                 className="flex items-center justify-between gap-2 border-b pb-2.5"
                 style={{ borderColor: "var(--reader-border)" }}
               >
-                <div
-                  className="font-reader-literata min-w-0 text-sm font-bold leading-snug"
-                  style={{ color: "var(--reader-accent)" }}
-                >
-                  {resultHeading}
+                <div className="min-w-0">
+                  <div
+                    className="font-reader-literata text-sm font-bold leading-snug"
+                    style={{ color: "var(--reader-accent)" }}
+                  >
+                    {resultHeading}
+                  </div>
+                  {resultModelUsed && !resultFromCache && (
+                    <div
+                      className="mt-0.5 font-mono text-[10px]"
+                      style={{ color: "var(--reader-muted)" }}
+                    >
+                      {resultModelUsed}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"

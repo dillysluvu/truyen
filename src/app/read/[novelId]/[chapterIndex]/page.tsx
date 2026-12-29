@@ -8,7 +8,7 @@ import {
   ensureSeeded,
   getBookmarks,
   getChapter,
-  getChaptersByNovel,
+  getChapterSummariesByNovel,
   getNovelById,
   getProgress,
   getSettings,
@@ -17,6 +17,7 @@ import { ReaderShell } from "@/components/reader/ReaderShell";
 import type {
   Bookmark,
   Chapter,
+  ChapterSummary,
   Novel,
   ReaderSettings,
   ReadingProgress,
@@ -26,7 +27,7 @@ interface LoadedReaderData {
   novel: Novel;
   chapter: Chapter;
   previousChapter?: Chapter;
-  chapters: Chapter[];
+  chapters: ChapterSummary[];
   progress?: ReadingProgress;
   bookmarks: Bookmark[];
   settings: ReaderSettings;
@@ -55,7 +56,7 @@ export default function ReadChapterPage() {
         const [novel, chapters, chapter, previousChapter, progress, bookmarks, settings] =
           await Promise.all([
             getNovelById(novelId),
-            getChaptersByNovel(novelId),
+            getChapterSummariesByNovel(novelId),
             getChapter(novelId, chapterIndex),
             chapterIndex > 1 ? getChapter(novelId, chapterIndex - 1) : Promise.resolve(undefined),
             getProgress(novelId),

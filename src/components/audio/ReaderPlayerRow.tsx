@@ -39,6 +39,23 @@ function formatTimerShort(seconds: number): string {
   return `${secs}s`;
 }
 
+function formatRemainingEstimate(
+  remainingWords: number,
+  rate: number
+): string {
+  // Vietnamese audiobook baseline ~235 words/min at 1.0x
+  const effectiveWpm = Math.max(120, 235 * Math.max(0.75, Math.min(2.5, rate)));
+  const totalSeconds = Math.max(0, Math.round((remainingWords / effectiveWpm) * 60));
+  if (totalSeconds < 60) return `~${Math.max(1, totalSeconds)}s`;
+  const mins = Math.round(totalSeconds / 60);
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return `~${hrs}g${rem > 0 ? `${rem}p` : ""}`;
+  }
+  return `~${mins}p`;
+}
+
 /**
  * Giao diện điều khiển phát âm nằm GỌN TRONG 1 HÀNG DUY NHẤT của thanh điều khiển dưới cùng.
  * Chạm vào viên thuốc tên giọng mở Quick Voice Switcher Popover 1 chạm; nút Cài đặt mở sheet đầy đủ.
@@ -107,6 +124,13 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
   );
   const shortVoiceName = voiceSpec ? voiceSpec.name : "Giọng đọc";
   const totalParagraphs = Math.max(1, activeChapter.paragraphs.length);
+  const remainingWords = activeChapter.paragraphs
+    .slice(currentParagraphIndex)
+    .reduce((sum, p) => {
+      if (!p || p.startsWith("[[img:")) return sum;
+      return sum + p.trim().split(/\s+/).filter(Boolean).length;
+    }, 0);
+  const remainingEstimate = formatRemainingEstimate(remainingWords, settings.rate);
 
   const favoriteSet = new Set(favoriteIds);
   const recentSet = new Set(recentIds);
@@ -423,12 +447,24 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
                 {settings.rate.toFixed(2).replace(/\.00$/, "")}x
               </span>
             )}
+            {settings.dialogueMode && (
+              <span
+                className="hidden shrink-0 rounded-md border px-1.5 py-0.5 text-[9px] font-semibold leading-none sm:inline"
+                style={{
+                  borderColor:
+                    "color-mix(in srgb, var(--reader-accent) 40%, transparent)",
+                  color: "var(--reader-accent)",
+                }}
+              >
+                2 giọng
+              </span>
+            )}
           </div>
           <p
             className="mt-0.5 truncate text-[11px] leading-tight tabular-nums sm:text-xs"
             style={{ color: "var(--reader-muted)" }}
           >
-            Đoạn {currentParagraphIndex + 1}/{totalParagraphs} ·{" "}
+            Đoạn {currentParagraphIndex + 1}/{totalParagraphs} · {remainingEstimate} ·{" "}
             {activeChapter.title}
           </p>
         </div>

@@ -209,7 +209,7 @@ final class AIStudioTests: XCTestCase {
                 headerFields: nil
             )!
 
-            if path.contains("/gemini-4-hydrogen:generateContent") {
+            if path.contains("/\(GeminiAPIClient.defaultModels[0]):generateContent") {
                 let emptyData = #"{"candidates":[{"content":{"parts":[{"text":"   "}]}}]}"#.data(using: .utf8)!
                 return (response, emptyData)
             }
@@ -255,7 +255,7 @@ final class AIStudioTests: XCTestCase {
         )
 
         XCTAssertFalse(response.ok)
-        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(attempts, GeminiAPIClient.defaultModels.count)
         XCTAssertTrue(response.error?.contains("429") == true)
         XCTAssertTrue(response.error?.contains("giới hạn lượt gọi") == true)
     }

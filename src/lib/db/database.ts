@@ -2,6 +2,7 @@ import Dexie, { type Table } from "dexie";
 import { SEED_CHAPTERS, SEED_NOVELS } from "@/data/seedNovels";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import { isChapterImageMarker } from "@/lib/reading/chapterImages";
+import { deleteNovelOfflineAudio } from "@/lib/tts/offlineVault";
 import {
   DEFAULT_READER_SETTINGS,
   DEFAULT_TTS_SETTINGS,
@@ -10,8 +11,12 @@ import {
   type BackupPayload,
   type Bookmark,
   type Chapter,
+  type ChapterSummary,
+  type CharacterLoreEntry,
   type Novel,
+  type NovelSearchMatch,
   type ParsedChapterInput,
+  type PronunciationRule,
   type ReaderSettings,
   type ReadingProgress,
 } from "@/types/novel";
@@ -33,6 +38,8 @@ export class TruyenAmDB extends Dexie {
   bookmarks!: Table<Bookmark, string>;
   settings!: Table<ReaderSettings, string>;
   aiCache!: Table<AICacheEntry, string>;
+  pronunciationRules!: Table<PronunciationRule, string>;
+  characterLore!: Table<CharacterLoreEntry, string>;
 
   constructor() {
     super("truyen-am-db");
@@ -50,6 +57,16 @@ export class TruyenAmDB extends Dexie {
       bookmarks: "id, novelId, [novelId+chapterIndex], createdAt",
       settings: "id",
       aiCache: "id, novelId, [novelId+kind], updatedAt",
+    });
+    this.version(3).stores({
+      novels: "id, title, updatedAt",
+      chapters: "id, novelId, [novelId+index]",
+      progress: "novelId, lastReadAt",
+      bookmarks: "id, novelId, [novelId+chapterIndex], createdAt",
+      settings: "id",
+      aiCache: "id, novelId, [novelId+kind], updatedAt",
+      pronunciationRules: "id, novelId, updatedAt",
+      characterLore: "id, novelId, [novelId+firstSeenChapterIndex], updatedAt",
     });
   }
 }
@@ -137,9 +154,27 @@ export async function restoreSeedNovels(): Promise<number> {
   return restored;
 }
 
-export async function getAllNovels(): Promise<Novel[]> {
+export async function getAllNovels(options?: {
+  includeImages?: boolean;
+}): Promise<Novel[]> {
   await ensureSeeded();
-  return db.novels.orderBy("updatedAt").reverse().toArray();
+  if (options?.includeImages) {
+    return db.novels.orderBy("updatedAt").reverse().toArray();
+  }
+  const list: Novel[] = [];
+  await db.novels
+    .orderBy("updatedAt")
+    .reverse()
+    .each((novel) => {
+      if (novel.images !== undefined) {
+        const rest = { ...novel };
+        delete rest.images;
+        list.push(rest);
+      } else {
+        list.push(novel);
+      }
+    });
+  return list;
 }
 
 export async function getNovelById(id: string): Promise<Novel | undefined> {
@@ -150,6 +185,28 @@ export async function getNovelById(id: string): Promise<Novel | undefined> {
 export async function getChaptersByNovel(novelId: string): Promise<Chapter[]> {
   await ensureSeeded();
   return db.chapters.where("[novelId+index]").between([novelId, Dexie.minKey], [novelId, Dexie.maxKey]).toArray();
+}
+
+export async function getChapterSummariesByNovel(
+  novelId: string
+): Promise<ChapterSummary[]> {
+  await ensureSeeded();
+  const summaries: ChapterSummary[] = [];
+  await db.chapters
+    .where("[novelId+index]")
+    .between([novelId, Dexie.minKey], [novelId, Dexie.maxKey])
+    .each((ch) => {
+      summaries.push({
+        id: ch.id,
+        novelId: ch.novelId,
+        index: ch.index,
+        title: ch.title,
+        wordCount: ch.wordCount,
+        createdAt: ch.createdAt,
+        updatedAt: ch.updatedAt,
+      });
+    });
+  return summaries;
 }
 
 export async function getChapter(
@@ -327,8 +384,14 @@ export async function appendChaptersToNovel(
       throw new Error(`Không tìm thấy truyện với mã "${novelId}".`);
     }
 
-    const existing = await db.chapters.where("novelId").equals(novelId).toArray();
-    const maxIndex = existing.reduce((max, ch) => Math.max(max, ch.index), 0);
+    const chapterRange = db.chapters
+      .where("[novelId+index]")
+      .between([novelId, Dexie.minKey], [novelId, Dexie.maxKey]);
+    const [existingCount, lastChapter] = await Promise.all([
+      chapterRange.count(),
+      chapterRange.last(),
+    ]);
+    const maxIndex = lastChapter?.index ?? 0;
     const now = Date.now();
 
     const newChapters: Chapter[] = chapters.map((ch, offset) => {
@@ -347,7 +410,7 @@ export async function appendChaptersToNovel(
 
     await db.chapters.bulkPut(newChapters);
     await db.novels.update(novelId, {
-      chapterCount: existing.length + newChapters.length,
+      chapterCount: existingCount + newChapters.length,
       updatedAt: now,
       ...(images && Object.keys(images).length > 0
         ? { images: { ...(novel.images ?? {}), ...images } }
@@ -362,15 +425,26 @@ export async function deleteNovel(novelId: string): Promise<void> {
   markSeededFlag();
   await db.transaction(
     "rw",
-    [db.novels, db.chapters, db.progress, db.bookmarks, db.aiCache],
+    [
+      db.novels,
+      db.chapters,
+      db.progress,
+      db.bookmarks,
+      db.aiCache,
+      db.pronunciationRules,
+      db.characterLore,
+    ],
     async () => {
       await db.novels.delete(novelId);
       await db.chapters.where("novelId").equals(novelId).delete();
       await db.progress.delete(novelId);
       await db.bookmarks.where("novelId").equals(novelId).delete();
       await db.aiCache.where("novelId").equals(novelId).delete();
+      await db.pronunciationRules.where("novelId").equals(novelId).delete();
+      await db.characterLore.where("novelId").equals(novelId).delete();
     }
   );
+  await deleteNovelOfflineAudio(novelId).catch(() => 0);
 }
 
 export async function deleteNovels(novelIds: string[]): Promise<number> {
@@ -380,7 +454,15 @@ export async function deleteNovels(novelIds: string[]): Promise<number> {
   markSeededFlag();
   await db.transaction(
     "rw",
-    [db.novels, db.chapters, db.progress, db.bookmarks, db.aiCache],
+    [
+      db.novels,
+      db.chapters,
+      db.progress,
+      db.bookmarks,
+      db.aiCache,
+      db.pronunciationRules,
+      db.characterLore,
+    ],
     async () => {
       for (const novelId of uniqueIds) {
         await db.novels.delete(novelId);
@@ -388,8 +470,13 @@ export async function deleteNovels(novelIds: string[]): Promise<number> {
         await db.progress.delete(novelId);
         await db.bookmarks.where("novelId").equals(novelId).delete();
         await db.aiCache.where("novelId").equals(novelId).delete();
+        await db.pronunciationRules.where("novelId").equals(novelId).delete();
+        await db.characterLore.where("novelId").equals(novelId).delete();
       }
     }
+  );
+  await Promise.all(
+    uniqueIds.map((novelId) => deleteNovelOfflineAudio(novelId).catch(() => 0))
   );
 
   return uniqueIds.length;
@@ -637,14 +724,201 @@ export async function deleteAICache(id: string): Promise<void> {
   await db.aiCache.delete(id);
 }
 
+// ---------------------------------------------------------------------------
+// Pronunciation Rules CRUD
+// ---------------------------------------------------------------------------
+
+function emitPronunciationUpdated(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("truyenam:pronunciation-updated"));
+  }
+}
+
+export async function getPronunciationRules(
+  novelId?: string
+): Promise<PronunciationRule[]> {
+  await ensureSeeded();
+  const all = await db.pronunciationRules.orderBy("updatedAt").reverse().toArray();
+  if (!novelId) return all;
+  return all.filter((r) => !r.novelId || r.novelId === novelId);
+}
+
+export async function savePronunciationRule(input: {
+  id?: string;
+  novelId?: string;
+  pattern: string;
+  replacement: string;
+  isRegex?: boolean;
+  isCaseSensitive?: boolean;
+  isEnabled?: boolean;
+}): Promise<PronunciationRule> {
+  const pattern = input.pattern.trim();
+  if (!pattern) {
+    throw new Error("Từ gốc cần thay thế không được để trống.");
+  }
+  const now = Date.now();
+  const id =
+    input.id?.trim() ||
+    (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `pr-${now}-${Math.random().toString(36).slice(2, 8)}`);
+  const existing = await db.pronunciationRules.get(id);
+  const full: PronunciationRule = {
+    id,
+    novelId: input.novelId?.trim() || undefined,
+    pattern,
+    replacement: input.replacement,
+    isRegex: Boolean(input.isRegex),
+    isCaseSensitive: Boolean(input.isCaseSensitive),
+    isEnabled: input.isEnabled ?? true,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+  await db.pronunciationRules.put(full);
+  emitPronunciationUpdated();
+  return full;
+}
+
+export async function deletePronunciationRule(id: string): Promise<void> {
+  await db.pronunciationRules.delete(id);
+  emitPronunciationUpdated();
+}
+
+// ---------------------------------------------------------------------------
+// Character / Realm / Faction Anti-Spoiler Lore Wiki
+// ---------------------------------------------------------------------------
+
+export async function getVisibleCharacterLore(
+  novelId: string,
+  upToChapterIndex: number
+): Promise<CharacterLoreEntry[]> {
+  if (upToChapterIndex < 1) return [];
+  const all = await db.characterLore
+    .where("[novelId+firstSeenChapterIndex]")
+    .between([novelId, 1], [novelId, upToChapterIndex])
+    .toArray();
+  return all.sort((a, b) => {
+    if (a.firstSeenChapterIndex !== b.firstSeenChapterIndex) {
+      return a.firstSeenChapterIndex - b.firstSeenChapterIndex;
+    }
+    return a.name.localeCompare(b.name, "vi");
+  });
+}
+
+export async function upsertCharacterLoreEntries(
+  novelId: string,
+  incoming: Array<Omit<CharacterLoreEntry, "id" | "novelId" | "updatedAt">>,
+  maxChapterIndex: number
+): Promise<CharacterLoreEntry[]> {
+  const safeMax = Math.max(1, Math.floor(maxChapterIndex));
+  const now = Date.now();
+
+  await db.transaction("rw", db.characterLore, async () => {
+    const toPut: CharacterLoreEntry[] = [];
+    for (const item of incoming) {
+      const cleanName = item.name.trim();
+      if (!cleanName) continue;
+      const id = `${novelId}::${normalizeAICacheTerm(cleanName)}`;
+      const existing = await db.characterLore.get(id);
+      const clampedFirstSeen = Math.min(
+        safeMax,
+        Math.max(1, Math.floor(item.firstSeenChapterIndex || safeMax))
+      );
+      const mergedAliases = Array.from(
+        new Set(
+          [...(existing?.aliases ?? []), ...(item.aliases ?? [])]
+            .map((a) => a.trim())
+            .filter((a) => a && a.toLowerCase() !== cleanName.toLowerCase())
+        )
+      );
+      toPut.push({
+        id,
+        novelId,
+        name: cleanName,
+        aliases: mergedAliases,
+        category: item.category,
+        role: item.role.trim() || "Nhân vật",
+        realmOrTitle: item.realmOrTitle?.trim() || existing?.realmOrTitle,
+        summary: item.summary.trim() || existing?.summary || "",
+        firstSeenChapterIndex: existing
+          ? Math.min(existing.firstSeenChapterIndex, clampedFirstSeen)
+          : clampedFirstSeen,
+        updatedAt: now,
+      });
+    }
+    if (toPut.length > 0) {
+      await db.characterLore.bulkPut(toPut);
+    }
+  });
+
+  return getVisibleCharacterLore(novelId, safeMax);
+}
+
+// ---------------------------------------------------------------------------
+// Streaming Full-Text In-Novel Search (O(1) RAM via Dexie cursor)
+// ---------------------------------------------------------------------------
+
+export async function searchNovelContent(
+  novelId: string,
+  rawQuery: string,
+  options?: { limit?: number }
+): Promise<NovelSearchMatch[]> {
+  const query = rawQuery.normalize("NFC").trim();
+  if (query.length < 2) return [];
+  const lowerQuery = query.toLocaleLowerCase("vi-VN");
+  const limit = Math.max(1, Math.min(100, options?.limit ?? 40));
+  const matches: NovelSearchMatch[] = [];
+
+  await ensureSeeded();
+  await db.chapters
+    .where("[novelId+index]")
+    .between([novelId, Dexie.minKey], [novelId, Dexie.maxKey])
+    .until(() => matches.length >= limit)
+    .each((ch) => {
+      const paragraphs = ch.paragraphs ?? [];
+      for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
+        if (matches.length >= limit) break;
+        const para = paragraphs[pIdx];
+        if (!para || isChapterImageMarker(para)) continue;
+        const lowerPara = para.normalize("NFC").toLocaleLowerCase("vi-VN");
+        const hitIdx = lowerPara.indexOf(lowerQuery);
+        if (hitIdx < 0) continue;
+
+        const matchEnd = hitIdx + query.length;
+        const beforeStart = Math.max(0, hitIdx - 48);
+        const afterEnd = Math.min(para.length, matchEnd + 64);
+        matches.push({
+          chapterIndex: ch.index,
+          chapterTitle: ch.title,
+          paragraphIndex: pIdx,
+          before: `${beforeStart > 0 ? "…" : ""}${para.slice(beforeStart, hitIdx)}`,
+          match: para.slice(hitIdx, matchEnd),
+          after: `${para.slice(matchEnd, afterEnd)}${afterEnd < para.length ? "…" : ""}`,
+        });
+      }
+    });
+
+  return matches;
+}
+
 export async function exportBackup(): Promise<BackupPayload> {
   await ensureSeeded();
-  const [novels, chapters, progress, bookmarks, settings] = await Promise.all([
+  const [
+    novels,
+    chapters,
+    progress,
+    bookmarks,
+    settings,
+    pronunciationRules,
+    characterLore,
+  ] = await Promise.all([
     db.novels.toArray(),
     db.chapters.toArray(),
     db.progress.toArray(),
     db.bookmarks.toArray(),
     getSettings(),
+    db.pronunciationRules.toArray(),
+    db.characterLore.toArray(),
   ]);
 
   return {
@@ -656,6 +930,8 @@ export async function exportBackup(): Promise<BackupPayload> {
     progress,
     bookmarks,
     settings,
+    ...(pronunciationRules.length > 0 ? { pronunciationRules } : {}),
+    ...(characterLore.length > 0 ? { characterLore } : {}),
   };
 }
 
@@ -675,11 +951,15 @@ export async function importBackup(
 
   await db.transaction(
     "rw",
-    db.novels,
-    db.chapters,
-    db.progress,
-    db.bookmarks,
-    db.settings,
+    [
+      db.novels,
+      db.chapters,
+      db.progress,
+      db.bookmarks,
+      db.settings,
+      db.pronunciationRules,
+      db.characterLore,
+    ],
     async () => {
       if (payload.novels.length > 0) {
         await db.novels.bulkPut(payload.novels);
@@ -692,6 +972,18 @@ export async function importBackup(
       }
       if (Array.isArray(payload.bookmarks) && payload.bookmarks.length > 0) {
         await db.bookmarks.bulkPut(payload.bookmarks);
+      }
+      if (
+        Array.isArray(payload.pronunciationRules) &&
+        payload.pronunciationRules.length > 0
+      ) {
+        await db.pronunciationRules.bulkPut(payload.pronunciationRules);
+      }
+      if (
+        Array.isArray(payload.characterLore) &&
+        payload.characterLore.length > 0
+      ) {
+        await db.characterLore.bulkPut(payload.characterLore);
       }
       if (payload.settings) {
         await db.settings.put({
@@ -707,6 +999,8 @@ export async function importBackup(
       }
     }
   );
+
+  emitPronunciationUpdated();
 
   if (typeof window !== "undefined" && payload.settings) {
     const merged = await getSettings();

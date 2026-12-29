@@ -24,13 +24,9 @@ import {
   saveProgress,
   saveSettings,
 } from "@/lib/db/database";
+import { flushAutoSyncOnHide, scheduleAutoSync } from "@/lib/db/autoSync";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
-import {
-  isChapterImageMarker,
-  resolveChapterOpening,
-  type ChapterOpening,
-  type ParsedChapterImageMarker,
-} from "@/lib/reading/chapterImages";
+import { resolveChapterOpening } from "@/lib/reading/chapterImages";
 import {
   useTTSReaderControls,
   useTTSReaderState,
@@ -59,6 +55,7 @@ import { AIAssistDrawer } from "@/components/reader/AIAssistDrawer";
 import type {
   Bookmark,
   Chapter,
+  ChapterSummary,
   Novel,
   ReaderFontId,
   ReaderSettings,
@@ -69,7 +66,7 @@ interface ReaderShellProps {
   novel: Novel;
   chapter: Chapter;
   previousChapter?: Chapter;
-  chapters: Chapter[];
+  chapters: ChapterSummary[];
   initialProgress?: ReadingProgress;
   initialBookmarks: Bookmark[];
   initialSettings: ReaderSettings;
@@ -1014,14 +1011,10 @@ export function ReaderShell({
     bookLayout &&
     (chapterOpening.layout === "left" || chapterOpening.layout === "right");
 
-  useEffect(() => {
-    if (settings.readingMode === "paged") {
-      setHandsFreeScrolling(false);
-    }
-  }, [settings.readingMode]);
+  const activeHandsFree = handsFreeScrolling && settings.readingMode !== "paged";
 
   useEffect(() => {
-    if (!handsFreeScrolling || settings.readingMode === "paged") return;
+    if (!activeHandsFree) return;
 
     let rafId = 0;
     const speed = settings.autoScrollSpeed ?? 1.0;
@@ -1048,7 +1041,7 @@ export function ReaderShell({
       window.removeEventListener("wheel", pauseOnUser);
       window.removeEventListener("touchstart", pauseOnUser);
     };
-  }, [handsFreeScrolling, settings.autoScrollSpeed, settings.readingMode]);
+  }, [activeHandsFree, settings.autoScrollSpeed]);
 
   const bookmarkedParagraphSet = useMemo(() => {
     const set = new Set<number>();
@@ -1062,6 +1055,9 @@ export function ReaderShell({
 
   const handleUpdateSettings = useCallback(
     async (partial: Partial<ReaderSettings>) => {
+      if (partial.readingMode === "paged") {
+        setHandsFreeScrolling(false);
+      }
       setSettings((prev) => {
         const next = { ...prev, ...partial, updatedAt: Date.now() };
         dispatchSettingsUpdated(next);
@@ -1084,10 +1080,23 @@ export function ReaderShell({
       if (isTTSActiveRef.current) {
         audioEngine.unlockAudioSession();
       }
+      scheduleAutoSync(2000);
       router.push(`/read/${novel.id}/${targetIndex}`);
     },
     [chapters.length, novel.id, router]
   );
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushAutoSyncOnHide();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
 
   const handleRequestChapterChangeForTTS = useCallback(
     async (nextIndex: number): Promise<Chapter | null> => {
@@ -1499,12 +1508,12 @@ export function ReaderShell({
       }
 
       if (e.key === "ArrowLeft") {
-        if (hasPrevChapter) {
+        if (settings.readingMode !== "paged" && hasPrevChapter) {
           e.preventDefault();
           navigateToChapter(chapter.index - 1);
         }
       } else if (e.key === "ArrowRight") {
-        if (hasNextChapter) {
+        if (settings.readingMode !== "paged" && hasNextChapter) {
           e.preventDefault();
           navigateToChapter(chapter.index + 1);
         }
@@ -1566,6 +1575,7 @@ export function ReaderShell({
     navigateToChapter,
     playFromParagraph,
     settings.fontSize,
+    settings.readingMode,
     showToast,
     togglePlay,
   ]);
@@ -1605,11 +1615,13 @@ export function ReaderShell({
       note,
     });
     setBookmarks((prev) => [created, ...prev]);
+    scheduleAutoSync(1500);
   };
 
   const handleDeleteBookmark = async (id: string) => {
     await deleteBookmark(id);
     setBookmarks((prev) => prev.filter((b) => b.id !== id));
+    scheduleAutoSync(1500);
   };
 
   const handleUpdateBookmarkNote = async (bm: Bookmark, newNote: string) => {
@@ -1729,8 +1741,10 @@ export function ReaderShell({
         onTogglePin={handleToggleTocPin}
         chapters={chapters}
         currentChapterIndex={chapter.index}
+        novelId={novel.id}
         novelTitle={novel.title}
         onSelectChapter={navigateToChapter}
+        onSelectMatch={handleJumpToBookmark}
       />
 
       {/* Main Reading Column */}
@@ -1908,6 +1922,8 @@ export function ReaderShell({
               bookLayout={bookLayout}
               initialParagraphIndex={pagedJump.paragraphIndex}
               jumpNonce={pagedJump.nonce}
+              articleRef={articleRef}
+              onDoubleTapParagraph={handleDoubleTapParagraph}
               onOpenImage={handleOpenImage}
               onPageParagraphChange={handlePagedParagraphChange}
               onRequestPrevChapter={() => {
@@ -2264,6 +2280,7 @@ export function ReaderShell({
             className="max-h-[90dvh] max-w-[94vw] overflow-auto rounded-2xl p-4 shadow-2xl"
             style={{ backgroundColor: "var(--reader-bg)" }}
           >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={lightboxImage.src}
               alt={lightboxImage.alt}

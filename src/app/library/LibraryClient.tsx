@@ -180,6 +180,7 @@ export default function LibraryClient() {
               url: novel.sourceUrl,
               start,
               end,
+              chapters: previewData.preview.chapters.slice(start - 1, end),
             }),
           });
           const chapData = (await chapRes.json()) as {

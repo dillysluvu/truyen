@@ -59,11 +59,15 @@ export function ChapterOpeningImage({
   images,
   onOpenImage,
   variant,
+  eager = true,
+  onImageLoad,
 }: {
   marker: ParsedChapterImageMarker;
   images?: Record<string, string>;
   onOpenImage: OpenImageHandler;
   variant: "art" | "flourish";
+  eager?: boolean;
+  onImageLoad?: () => void;
 }) {
   const src = images?.[marker.key];
   if (!src) return null;
@@ -74,9 +78,10 @@ export function ChapterOpeningImage({
       src={src}
       alt={alt}
       className="chapter-image__ink"
-      loading="eager"
+      loading={eager ? "eager" : "lazy"}
       decoding="async"
       draggable={false}
+      onLoad={onImageLoad}
       onClick={() => onOpenImage(src, alt, true)}
     />
   );
@@ -91,11 +96,15 @@ export function ChapterOpeningHeader({
   opening,
   images,
   onOpenImage,
+  eager = true,
+  onImageLoad,
 }: {
   chapter: Chapter;
   opening: ChapterOpening;
   images?: Record<string, string>;
   onOpenImage: OpenImageHandler;
+  eager?: boolean;
+  onImageLoad?: () => void;
 }) {
   const { label, title } = splitChapterTitleForDisplay(chapter.title);
   const { layout, art, flourish } = opening;
@@ -110,6 +119,8 @@ export function ChapterOpeningHeader({
       images={images}
       onOpenImage={onOpenImage}
       variant="art"
+      eager={eager}
+      onImageLoad={onImageLoad}
     />
   ) : null;
   const flourishEl = flourish ? (
@@ -119,6 +130,8 @@ export function ChapterOpeningHeader({
       images={images}
       onOpenImage={onOpenImage}
       variant="flourish"
+      eager={eager}
+      onImageLoad={onImageLoad}
     />
   ) : null;
 
@@ -155,11 +168,15 @@ export function ChapterImageFigure({
   images,
   onOpenImage,
   compact = false,
+  eager = false,
+  onImageLoad,
 }: {
   marker: ParsedChapterImageMarker;
   images?: Record<string, string>;
   onOpenImage: OpenImageHandler;
   compact?: boolean;
+  eager?: boolean;
+  onImageLoad?: () => void;
 }) {
   const src = images?.[marker.key];
   if (!src) return null;
@@ -174,9 +191,10 @@ export function ChapterImageFigure({
         src={src}
         alt={alt}
         className={isInk ? "chapter-image__ink" : undefined}
-        loading="lazy"
+        loading={eager ? "eager" : "lazy"}
         decoding="async"
         draggable={false}
+        onLoad={onImageLoad}
         onClick={() => onOpenImage(src, alt, isInk)}
       />
       {alt && marker.role === "figure" && <figcaption>{alt}</figcaption>}

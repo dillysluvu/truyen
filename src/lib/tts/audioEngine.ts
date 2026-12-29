@@ -138,11 +138,25 @@ export class AudioEngine {
   private visibilityListenerBound = false;
   private legacyCacheCleared = false;
   private geminiApiKey = "";
+  private googleCloudApiKey = "";
   private azureSpeechKey = "";
   private azureSpeechRegion = "southeastasia";
 
   setGeminiApiKey(key?: string): void {
     this.geminiApiKey = (key ?? "").trim();
+  }
+
+  setGoogleCloudApiKey(key?: string): void {
+    const nextKey = (key ?? "").trim();
+    const changed = nextKey !== this.googleCloudApiKey;
+    this.googleCloudApiKey = nextKey;
+    if (changed) {
+      this.clearPrefetchCache();
+    }
+  }
+
+  hasGoogleCloudKey(): boolean {
+    return this.googleCloudApiKey.length > 0;
   }
 
   setAzureSpeechConfig(key?: string, region?: string): void {
@@ -380,14 +394,17 @@ export class AudioEngine {
 
   private buildCacheKey(sentence: TTSSentence, settings: TTSSettings): string {
     const engine = getVoiceEngine(settings.voiceId);
+    const dlgTag = settings.dialogueMode ? "dlg" : "one";
     const tuning =
       engine === "gemini"
-        ? `gem|${settings.narrationStyle ?? "natural"}`
+        ? `gem|${settings.narrationStyle ?? "natural"}|${settings.geminiModelMode ?? "auto"}|${dlgTag}`
         : this.azureSpeechKey
-          ? `azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}`
-          : engine === "tiktok"
-            ? "tiktok"
-            : `${settings.rate.toFixed(2)}|${settings.pitch}`;
+          ? `azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`
+          : this.googleCloudApiKey
+            ? `gcloud|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`
+            : engine === "tiktok"
+              ? `tiktok|${dlgTag}`
+              : `${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`;
     return `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.globalIndex}|${sentence.text}`;
   }
 
@@ -396,14 +413,17 @@ export class AudioEngine {
     settings: TTSSettings
   ): string {
     const engine = getVoiceEngine(settings.voiceId);
+    const dlgTag = settings.dialogueMode ? "dlg" : "one";
     const tuning =
       engine === "gemini"
-        ? `gem|${settings.narrationStyle ?? "natural"}`
+        ? `gem|${settings.narrationStyle ?? "natural"}|${settings.geminiModelMode ?? "auto"}|${dlgTag}`
         : this.azureSpeechKey
-          ? `azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}`
-          : engine === "tiktok"
-            ? "tiktok"
-            : `${settings.rate.toFixed(2)}|${settings.pitch}`;
+          ? `azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`
+          : this.googleCloudApiKey
+            ? `gcloud|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`
+            : engine === "tiktok"
+              ? `tiktok|${dlgTag}`
+              : `${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`;
     const raw = `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.text}`;
     return `/__tts_cache__/v3/${hashCacheString(raw)}`;
   }
@@ -526,6 +546,7 @@ export class AudioEngine {
     const blob = useEdge
       ? await edgeTTSAdapter.synthesizeToBlob(sentence.text, settings, signal, {
           geminiApiKey: this.geminiApiKey,
+          googleCloudApiKey: this.googleCloudApiKey,
           azureSpeechKey: this.azureSpeechKey,
           azureSpeechRegion: this.azureSpeechRegion,
           onResponseHeaders: (headers) => {
@@ -535,7 +556,7 @@ export class AudioEngine {
             serverFallback = fallback ? fallback.trim() : null;
             fellBackFromPro =
               Boolean(serverFallback) && isGeminiVoiceId(settings.voiceId);
-            if (engine === "edge" || engine === "azure") {
+            if (engine === "edge" || engine === "azure" || engine === "gcloud") {
               clientSideRate = false;
             } else if (
               engine === "gemini" ||
@@ -1096,14 +1117,17 @@ export class AudioEngine {
     this.previewOnFinished = finishOnce;
 
     const voiceEngine = getVoiceEngine(settings.voiceId);
+    const dlgTag = settings.dialogueMode ? "dlg" : "one";
     const cacheKey =
       voiceEngine === "gemini"
-        ? `${settings.voiceId}|${settings.narrationStyle ?? "natural"}|${sampleText}`
+        ? `${settings.voiceId}|${settings.narrationStyle ?? "natural"}|${settings.geminiModelMode ?? "auto"}|${dlgTag}|${sampleText}`
         : this.azureSpeechKey
-          ? `${settings.voiceId}|azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}|${sampleText}`
-          : voiceEngine === "tiktok"
-            ? `${settings.voiceId}|tiktok|${sampleText}`
-            : `${settings.voiceId}|${settings.rate.toFixed(2)}|${settings.pitch}|${sampleText}`;
+          ? `${settings.voiceId}|azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}|${sampleText}`
+          : this.googleCloudApiKey
+            ? `${settings.voiceId}|gcloud|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}|${sampleText}`
+            : voiceEngine === "tiktok"
+              ? `${settings.voiceId}|tiktok|${dlgTag}|${sampleText}`
+              : `${settings.voiceId}|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}|${sampleText}`;
 
     try {
       let cached = this.previewCache.get(cacheKey);
@@ -1115,11 +1139,12 @@ export class AudioEngine {
           controller.signal,
           {
             geminiApiKey: this.geminiApiKey,
+            googleCloudApiKey: this.googleCloudApiKey,
             azureSpeechKey: this.azureSpeechKey,
             azureSpeechRegion: this.azureSpeechRegion,
             onResponseHeaders: (headers) => {
               const engine = (headers.get("x-tts-engine") ?? "").toLowerCase();
-              if (engine === "edge" || engine === "azure") {
+              if (engine === "edge" || engine === "azure" || engine === "gcloud") {
                 clientSideRate = false;
               } else if (
                 engine === "gemini" ||

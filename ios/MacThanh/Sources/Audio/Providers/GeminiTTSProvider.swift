@@ -189,6 +189,7 @@ public final class GeminiTTSProvider: TTSProvider, @unchecked Sendable {
 
         let body: [String: Any] = [
             "model": model,
+            "store": false,
             "input": [
                 [
                     "type": "user_input",

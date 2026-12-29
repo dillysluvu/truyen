@@ -805,4 +805,97 @@ describe("EPUB chapter illustrations", () => {
       "Mùng hai tháng hai, rồng ngẩng đầu.",
     ]);
   });
+
+  it("decodes supplementary-plane numeric XML entities safely and ignores out-of-range code points", async () => {
+    const zip = new JSZip();
+    zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+    zip.file(
+      "META-INF/container.xml",
+      `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`
+    );
+    zip.file(
+      "OEBPS/content.opf",
+      `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="bookid">urn:uuid:unicode-test</dc:identifier>
+    <dc:title>Unicode Test</dc:title>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`
+    );
+    zip.file(
+      "OEBPS/ch1.xhtml",
+      `<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <h1>Chương 1: Ký tự hiếm</h1>
+    <p>Mở trang sách cổ &#128214; gặp chữ Hán hiếm &#x20000; và mã lỗi &#99999999; trong bia đá phủ rêu phong giữa núi sâu nghìn năm không ai đặt chân tới.</p>
+  </body>
+</html>`
+    );
+
+    const buf = await zip.generateAsync({ type: "arraybuffer" });
+    const result = await parseEpubBuffer(buf, "unicode.epub");
+    expect(result.chapters).toHaveLength(1);
+    const body = result.chapters[0].paragraphs.join(" ");
+    expect(body).toContain("📖");
+    expect(body).toContain("\u{20000}");
+    expect(body).toContain("&#99999999;");
+  });
+
+  it("prunes unreferenced images from excluded frontmatter pages", async () => {
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const zip = new JSZip();
+    zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+    zip.file(
+      "META-INF/container.xml",
+      `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`
+    );
+    zip.file(
+      "OEBPS/content.opf",
+      `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="bookid">urn:uuid:prune-img-test</dc:identifier>
+    <dc:title>Prune Images</dc:title>
+  </metadata>
+  <manifest>
+    <item id="intro" href="intro.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="junk_img" href="images/junk.png" media-type="image/png"/>
+    <item id="valid_img" href="images/valid.png" media-type="image/png"/>
+  </manifest>
+  <spine>
+    <itemref idref="intro"/>
+    <itemref idref="ch1"/>
+  </spine>
+</package>`
+    );
+    zip.file("OEBPS/images/junk.png", tinyPngBase64, { base64: true });
+    zip.file("OEBPS/images/valid.png", tinyPngBase64, { base64: true });
+    zip.file(
+      "OEBPS/intro.xhtml",
+      `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Giới thiệu</h1><img src="images/junk.png" alt="junk"/><p>Tác giả: Khuyết danh</p></body></html>`
+    );
+    zip.file(
+      "OEBPS/ch1.xhtml",
+      `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chương 1: Bắt Đầu</h1><img src="images/valid.png" alt="valid"/><p>Gió thu thổi qua hiên nhà gỗ, mang theo mùi hương quế thoang thoảng từ khu vườn phía sau khiến lòng người bình yên đến lạ thường.</p></body></html>`
+    );
+
+    const buf = await zip.generateAsync({ type: "arraybuffer" });
+    const result = await parseEpubBuffer(buf, "prune.epub");
+    expect(result.chapters).toHaveLength(1);
+    expect(Object.keys(result.images ?? {})).toEqual(["oebps/images/valid.png"]);
+  });
 });

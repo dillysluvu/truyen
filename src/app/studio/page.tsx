@@ -33,7 +33,8 @@ import {
   ensureSeeded,
   exportBackup,
   getAllNovels,
-  getChaptersByNovel,
+  getChapter,
+  getChapterSummariesByNovel,
   getSettings,
   importBackup,
   restoreSeedNovels,
@@ -47,7 +48,7 @@ import type {
   AIActionType,
   AIResponsePayload,
   BackupPayload,
-  Chapter,
+  ChapterSummary,
   Novel,
   ParsedImportResult,
   ReaderSettings,
@@ -77,6 +78,8 @@ export default function StudioPage() {
   const [settings, setSettings] = useState<ReaderSettings | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [savingKey, setSavingKey] = useState(false);
+  const [googleTtsKeyInput, setGoogleTtsKeyInput] = useState("");
+  const [savingGoogleTts, setSavingGoogleTts] = useState(false);
   const [azureKeyInput, setAzureKeyInput] = useState("");
   const [azureRegionInput, setAzureRegionInput] = useState("southeastasia");
   const [savingAzure, setSavingAzure] = useState(false);
@@ -113,7 +116,7 @@ export default function StudioPage() {
 
   // AI Workbench state
   const [workbenchNovelId, setWorkbenchNovelId] = useState<string>("");
-  const [workbenchChapters, setWorkbenchChapters] = useState<Chapter[]>([]);
+  const [workbenchChapters, setWorkbenchChapters] = useState<ChapterSummary[]>([]);
   const [workbenchChapterIndex, setWorkbenchChapterIndex] = useState<number>(1);
   const [workbenchAction, setWorkbenchAction] =
     useState<AIActionType>("summarize-chapter");
@@ -135,6 +138,7 @@ export default function StudioPage() {
     setNovels(allNovels);
     setSettings(currentSettings);
     setApiKeyInput(currentSettings.geminiApiKey ?? "");
+    setGoogleTtsKeyInput(currentSettings.googleCloudApiKey ?? "");
     setAzureKeyInput(currentSettings.azureSpeechKey ?? "");
     setAzureRegionInput(currentSettings.azureSpeechRegion || "southeastasia");
 
@@ -164,6 +168,7 @@ export default function StudioPage() {
       setNovels(allNovels);
       setSettings(currentSettings);
       setApiKeyInput(currentSettings.geminiApiKey ?? "");
+      setGoogleTtsKeyInput(currentSettings.googleCloudApiKey ?? "");
       setAzureKeyInput(currentSettings.azureSpeechKey ?? "");
       setAzureRegionInput(currentSettings.azureSpeechRegion || "southeastasia");
 
@@ -186,13 +191,18 @@ export default function StudioPage() {
 
   useEffect(() => {
     if (!workbenchNovelId) return;
+    let cancelled = false;
     void (async () => {
-      const chs = await getChaptersByNovel(workbenchNovelId);
+      const chs = await getChapterSummariesByNovel(workbenchNovelId);
+      if (cancelled) return;
       setWorkbenchChapters(chs);
       if (chs.length > 0) {
         setWorkbenchChapterIndex(chs[0].index);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [workbenchNovelId]);
 
   const notify = (type: "success" | "error", text: string) => {
@@ -388,6 +398,24 @@ export default function StudioPage() {
     }
   };
 
+  const handleSaveGoogleTts = async () => {
+    setSavingGoogleTts(true);
+    try {
+      const updated = await saveSettings({
+        googleCloudApiKey: googleTtsKeyInput.trim(),
+      });
+      setSettings(updated);
+      notify(
+        "success",
+        googleTtsKeyInput.trim()
+          ? "Đã lưu Google Cloud TTS Neural2 cục bộ trên thiết bị."
+          : "Đã xóa khóa Google Cloud TTS khỏi thiết bị."
+      );
+    } finally {
+      setSavingGoogleTts(false);
+    }
+  };
+
   const handleSaveAzureSpeech = async () => {
     setSavingAzure(true);
     try {
@@ -466,9 +494,9 @@ export default function StudioPage() {
 
   const handleRunWorkbench = async () => {
     const selectedNovel = novels.find((n) => n.id === workbenchNovelId);
-    const selectedChapter = workbenchChapters.find(
-      (c) => c.index === workbenchChapterIndex
-    );
+    const selectedChapter = workbenchNovelId
+      ? await getChapter(workbenchNovelId, workbenchChapterIndex)
+      : undefined;
     if (!selectedChapter) {
       notify("error", "Vui lòng chọn chương để chạy trợ lý AI.");
       return;
@@ -1428,14 +1456,14 @@ export default function StudioPage() {
                 className="mt-0.5 text-xs"
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
-                Khóa cá nhân lưu 100% cục bộ · Tóm tắt chương, giải thích thuật
-                ngữ & biên tập mượt văn convert
+                Gemini 4 Neon → Argon → Hydrogen → 3.5 Flash-Lite (`store: false`) ·
+                Khóa cá nhân lưu 100% cục bộ
               </p>
             </div>
           </div>
 
-          {/* API Keys Grid: Gemini + Azure Speech F0 */}
-          <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* API Keys Grid: Gemini + Azure Speech F0 + Google Cloud Neural2 */}
+          <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
             {/* Gemini API Key Card */}
             <div
               className="flex flex-col justify-between rounded-2xl border p-4"
@@ -1559,6 +1587,60 @@ export default function StudioPage() {
                 {settings?.azureSpeechKey
                   ? `Đã kích hoạt Azure Speech F0 (${settings.azureSpeechRegion || "southeastasia"}) cục bộ — tự động bật giọng Neural tiếng Việt <350ms.`
                   : "Khóa chỉ lưu 100% cục bộ trong IndexedDB (không bao giờ đồng bộ ra ngoài). Nhập khóa F0 miễn phí để tự động bật giọng Neural tiếng Việt siêu mượt <350ms."}
+              </p>
+            </div>
+
+            {/* Google Cloud TTS Neural2 Setup Card */}
+            <div
+              className="flex flex-col justify-between rounded-2xl border p-4"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <div className="space-y-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Volume2
+                    className="h-3.5 w-3.5"
+                    style={{ color: "var(--reader-accent, #D99B52)" }}
+                  />
+                  <span>
+                    Google Cloud TTS Neural2 (1 triệu ký tự/tháng · &lt;250ms)
+                  </span>
+                </label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="password"
+                    value={googleTtsKeyInput}
+                    onChange={(e) => setGoogleTtsKeyInput(e.target.value)}
+                    placeholder="Google Cloud TTS API Key..."
+                    aria-label="Google Cloud TTS API Key"
+                    className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
+                    style={{
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: "var(--reader-text, #C4C8D0)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveGoogleTts()}
+                    disabled={savingGoogleTts}
+                    className="shrink-0 rounded-full px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+                    style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                  >
+                    {savingGoogleTts ? "Đang lưu..." : "Lưu khóa Google"}
+                  </button>
+                </div>
+              </div>
+              <p
+                className="mt-2.5 text-xs leading-relaxed"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                {settings?.googleCloudApiKey
+                  ? "Đã kích hoạt Google Cloud Neural2 (vi-VN-Neural2-A/D) cục bộ — 1 triệu ký tự miễn phí/tháng."
+                  : "Lưu 100% cục bộ trong IndexedDB (không bao giờ đồng bộ ra ngoài). Kết hợp Azure F0 cho tổng cộng 1,5 triệu ký tự Neural Việt/tháng."}
               </p>
             </div>
           </div>

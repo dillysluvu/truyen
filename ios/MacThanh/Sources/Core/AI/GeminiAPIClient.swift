@@ -49,8 +49,10 @@ public enum GeminiAPIError: LocalizedError, Sendable, Equatable {
 
 public final class GeminiAPIClient: AIServiceProviding {
     public static let defaultModels: [String] = [
+        "gemini-4-neon",
+        "gemini-4-argon",
         "gemini-4-hydrogen",
-        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
     ]
     public static let defaultKeychainKey = "geminiApiKey"
 
@@ -287,8 +289,14 @@ public final class GeminiAPIClient: AIServiceProviding {
         let lower = trimmed.lowercased()
 
         switch statusCode {
-        case 401, 403:
+        case 401:
             return .invalidAPIKey
+        case 403:
+            if lower.contains("api key") || lower.contains("api_key") || lower.contains("unauthenticated") || lower.contains("invalid key") {
+                return .invalidAPIKey
+            }
+            let detail = trimmed.isEmpty ? "Không có quyền truy cập mô hình \(model)." : trimmed
+            return .httpError(statusCode: 403, message: detail)
         case 400:
             if lower.contains("api key") || lower.contains("api_key") || lower.contains("permission") {
                 return .invalidAPIKey
@@ -327,9 +335,9 @@ public final class GeminiAPIClient: AIServiceProviding {
 
     private static func generationConfig(for model: String) -> GenerateContentConfig? {
         switch model {
-        case "gemini-4-hydrogen":
+        case "gemini-4-neon", "gemini-4-argon", "gemini-4-hydrogen":
             return GenerateContentConfig(thinkingConfig: ThinkingConfig(thinkingLevel: "medium"))
-        case "gemini-3.8-flash":
+        case "gemini-3.5-flash-lite", "gemini-3.8-flash":
             return GenerateContentConfig(thinkingConfig: ThinkingConfig(thinkingLevel: "low"))
         default:
             return nil

@@ -245,6 +245,7 @@ export interface ReaderSettings {
   readingMode?: "scroll" | "paged";
   autoScrollSpeed?: number;
   geminiApiKey?: string; // Optional user-supplied Gemini API key (stored locally)
+  googleCloudApiKey?: string; // Optional user-supplied Google Cloud TTS key (stored locally)
   azureSpeechKey?: string; // Optional user-supplied Azure Speech F0 key (stored locally)
   azureSpeechRegion?: string; // Optional Azure Speech region (default "southeastasia")
   tts: TTSSettings;
@@ -255,12 +256,16 @@ export type NarrationStyleId = "natural" | "wuxia" | "bedtime" | "dramatic";
 
 export type AmbientSoundMode = "off" | "rain" | "wind" | "fireplace";
 
+export type GeminiTTSModelMode = "auto" | "flash" | "flash-lite";
+
 export const DEFAULT_TTS_SETTINGS: TTSSettings = {
   provider: "edge-tts",
   voiceId: "tiktok-huong",
   rate: 1.05,
   pitch: 0,
   narrationStyle: "natural",
+  dialogueMode: false,
+  geminiModelMode: "auto",
   ambientMode: "off",
   ambientVolume: 0.15,
   autoAdvanceChapter: true,
@@ -282,6 +287,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   readingMode: "scroll",
   autoScrollSpeed: 1.0,
   geminiApiKey: "",
+  googleCloudApiKey: "",
   azureSpeechKey: "",
   azureSpeechRegion: "southeastasia",
   tts: DEFAULT_TTS_SETTINGS,
@@ -321,6 +327,8 @@ export interface Chapter {
   updatedAt: number;
 }
 
+export type ChapterSummary = Omit<Chapter, "paragraphs">;
+
 export interface ReadingProgress {
   novelId: string; // Primary key
   chapterIndex: number; // 1-based
@@ -340,6 +348,42 @@ export interface Bookmark {
   createdAt: number;
 }
 
+export interface PronunciationRule {
+  id: string;
+  novelId?: string; // Undefined = global across all novels
+  pattern: string;
+  replacement: string;
+  isRegex?: boolean;
+  isCaseSensitive?: boolean;
+  isEnabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type CharacterLoreCategory = "character" | "realm" | "faction";
+
+export interface CharacterLoreEntry {
+  id: string;
+  novelId: string;
+  name: string;
+  aliases: string[];
+  category: CharacterLoreCategory;
+  role: string;
+  realmOrTitle?: string;
+  summary: string;
+  firstSeenChapterIndex: number;
+  updatedAt: number;
+}
+
+export interface NovelSearchMatch {
+  chapterIndex: number;
+  chapterTitle: string;
+  paragraphIndex: number;
+  before: string;
+  match: string;
+  after: string;
+}
+
 export interface BackupPayload {
   version: 1;
   exportedAt: number;
@@ -349,6 +393,8 @@ export interface BackupPayload {
   progress: ReadingProgress[];
   bookmarks: Bookmark[];
   settings: ReaderSettings;
+  pronunciationRules?: PronunciationRule[];
+  characterLore?: CharacterLoreEntry[];
 }
 
 // ---------------------------------------------------------------------------
@@ -596,6 +642,8 @@ export interface TTSSettings {
   rate: number; // 0.75..2.5
   pitch: number; // -20..+20 (Hz / %)
   narrationStyle?: NarrationStyleId;
+  dialogueMode?: boolean;
+  geminiModelMode?: GeminiTTSModelMode;
   ambientMode?: AmbientSoundMode;
   ambientVolume?: number; // 0.05..0.35
   autoAdvanceChapter: boolean;
@@ -668,7 +716,8 @@ export type AIActionType =
   | "generate-metadata"
   | "summarize-chapter"
   | "explain-term"
-  | "smooth-convert";
+  | "smooth-convert"
+  | "extract-lore";
 
 export interface AIRequestPayload {
   action: AIActionType;
@@ -676,17 +725,20 @@ export interface AIRequestPayload {
   chapterTitle?: string;
   content: string;
   term?: string; // Used when action === "explain-term"
+  maxChapterIndex?: number; // Anti-spoiler upper bound for "extract-lore"
 }
 
 export interface AIResponsePayload {
   ok: boolean;
   action: AIActionType;
   result?: string;
+  modelUsed?: string;
   metadata?: {
     title: string;
     author: string;
     genres: string[];
     description: string;
   };
+  lore?: Array<Omit<CharacterLoreEntry, "id" | "novelId" | "updatedAt">>;
   error?: string;
 }

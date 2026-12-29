@@ -1,16 +1,19 @@
 import { db, getSettings } from "@/lib/db/database";
 import {
+  buildBookmarkDedupeKey,
+  buildPronunciationDedupeKey,
   mergeSyncPayload,
   sanitizeSettingsForSync,
   type SyncMergeResult,
   type SyncPayload,
 } from "@/lib/db/syncCode";
-import type { Bookmark, ReadingProgress } from "@/types/novel";
+import type { Bookmark, PronunciationRule, ReadingProgress } from "@/types/novel";
 
 export type CloudSyncTarget =
   | {
       mode: "lan";
       endpoint?: string;
+      token?: string;
     }
   | {
       mode: "webdav";
@@ -50,10 +53,11 @@ function buildBasicAuthHeader(username?: string, password?: string): string | un
 }
 
 export async function buildLocalSyncPayload(includeSettings = true): Promise<SyncPayload> {
-  const [progress, bookmarks, settings] = await Promise.all([
+  const [progress, bookmarks, settings, pronunciationRules] = await Promise.all([
     db.progress.toArray(),
     db.bookmarks.toArray(),
     includeSettings ? getSettings() : Promise.resolve(undefined),
+    db.pronunciationRules ? db.pronunciationRules.toArray() : Promise.resolve([]),
   ]);
 
   return {
@@ -62,6 +66,7 @@ export async function buildLocalSyncPayload(includeSettings = true): Promise<Syn
     progress,
     bookmarks,
     settings: includeSettings ? sanitizeSettingsForSync(settings) : undefined,
+    ...(pronunciationRules.length > 0 ? { pronunciationRules } : {}),
   };
 }
 
@@ -88,14 +93,31 @@ export function mergeTwoPayloads(
     }
   }
 
-  const bookmarkMap = new Map<string, Bookmark>();
+  const mergedBookmarks: Bookmark[] = [];
+  const indexById = new Map<string, number>();
+  const indexByKey = new Map<string, number>();
+
   for (const bm of [...local.bookmarks, ...remote.bookmarks]) {
     if (!bm?.novelId) continue;
-    const dedupeKey = `${bm.novelId}::${bm.chapterIndex}::${bm.paragraphIndex}`;
-    const existing = bookmarkMap.get(dedupeKey);
-    if (!existing || (bm.createdAt ?? 0) > (existing.createdAt ?? 0)) {
-      bookmarkMap.set(dedupeKey, bm);
+    const dedupeKey = buildBookmarkDedupeKey(bm);
+    const idIdx = bm.id ? indexById.get(bm.id) : undefined;
+    const keyIdx = indexByKey.get(dedupeKey);
+    const existingIdx = idIdx ?? keyIdx;
+
+    if (existingIdx !== undefined) {
+      const existing = mergedBookmarks[existingIdx];
+      if ((bm.createdAt ?? 0) > (existing.createdAt ?? 0)) {
+        mergedBookmarks[existingIdx] = bm;
+        if (bm.id) indexById.set(bm.id, existingIdx);
+        indexByKey.set(dedupeKey, existingIdx);
+      }
+      continue;
     }
+
+    const nextIdx = mergedBookmarks.length;
+    mergedBookmarks.push(bm);
+    if (bm.id) indexById.set(bm.id, nextIdx);
+    indexByKey.set(dedupeKey, nextIdx);
   }
 
   const useRemoteSettings = (remote.exportedAt ?? 0) > (local.exportedAt ?? 0);
@@ -103,12 +125,38 @@ export function mergeTwoPayloads(
     useRemoteSettings ? remote.settings ?? local.settings : local.settings ?? remote.settings
   );
 
+  const mergedRules: PronunciationRule[] = [];
+  const ruleIdxById = new Map<string, number>();
+  const ruleIdxByKey = new Map<string, number>();
+  for (const rule of [
+    ...(local.pronunciationRules ?? []),
+    ...(remote.pronunciationRules ?? []),
+  ]) {
+    if (!rule?.pattern?.trim()) continue;
+    const key = buildPronunciationDedupeKey(rule);
+    const existingIdx =
+      (rule.id ? ruleIdxById.get(rule.id) : undefined) ?? ruleIdxByKey.get(key);
+    if (existingIdx !== undefined) {
+      if ((rule.updatedAt ?? 0) > (mergedRules[existingIdx].updatedAt ?? 0)) {
+        mergedRules[existingIdx] = rule;
+        if (rule.id) ruleIdxById.set(rule.id, existingIdx);
+        ruleIdxByKey.set(key, existingIdx);
+      }
+      continue;
+    }
+    const nextIdx = mergedRules.length;
+    mergedRules.push(rule);
+    if (rule.id) ruleIdxById.set(rule.id, nextIdx);
+    ruleIdxByKey.set(key, nextIdx);
+  }
+
   return {
     v: 1,
     exportedAt: Date.now(),
     progress: [...progressMap.values()],
-    bookmarks: [...bookmarkMap.values()],
+    bookmarks: mergedBookmarks,
     settings: mergedSettings,
+    ...(mergedRules.length > 0 ? { pronunciationRules: mergedRules } : {}),
   };
 }
 
@@ -136,11 +184,22 @@ function parseRemotePayload(raw: unknown): SyncPayload | null {
     settings: sanitizeSettingsForSync(
       candidate.settings as Record<string, unknown> | undefined
     ),
+    ...(Array.isArray(candidate.pronunciationRules) &&
+    candidate.pronunciationRules.length > 0
+      ? { pronunciationRules: candidate.pronunciationRules as PronunciationRule[] }
+      : {}),
   };
 }
 
-async function fetchRemoteLan(endpoint: string): Promise<SyncPayload | null> {
-  const res = await fetch(endpoint, { method: "GET" });
+async function fetchRemoteLan(
+  endpoint: string,
+  token?: string
+): Promise<SyncPayload | null> {
+  const headers: Record<string, string> = {};
+  if (token?.trim()) {
+    headers["X-MacThanh-Token"] = token.trim();
+  }
+  const res = await fetch(endpoint, { method: "GET", headers });
   if (res.status === 404) return null;
   if (!res.ok) {
     throw new Error(`LAN sync GET thất bại (HTTP ${res.status}).`);
@@ -149,14 +208,30 @@ async function fetchRemoteLan(endpoint: string): Promise<SyncPayload | null> {
   return parseRemotePayload(data);
 }
 
-async function pushRemoteLan(endpoint: string, payload: SyncPayload): Promise<void> {
+async function pushRemoteLan(
+  endpoint: string,
+  payload: SyncPayload,
+  token?: string
+): Promise<SyncPayload | null> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (token?.trim()) {
+    headers["X-MacThanh-Token"] = token.trim();
+  }
   const res = await fetch(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
     throw new Error(`LAN sync POST thất bại (HTTP ${res.status}).`);
+  }
+  try {
+    const data = (await res.json()) as unknown;
+    return parseRemotePayload(data);
+  } catch {
+    return null;
   }
 }
 
@@ -262,14 +337,13 @@ export async function performCloudSync(
 ): Promise<CloudSyncResult> {
   const local = await buildLocalSyncPayload(true);
   let remote: SyncPayload | null = null;
-  let resultGistId: string | undefined;
 
   if (target.mode === "lan") {
     const endpoint = target.endpoint || "/api/sync";
-    remote = await fetchRemoteLan(endpoint);
+    remote = await fetchRemoteLan(endpoint, target.token);
     const merged = mergeTwoPayloads(local, remote);
-    const merge = await mergeSyncPayload(merged);
-    await pushRemoteLan(endpoint, merged);
+    const serverMerged = await pushRemoteLan(endpoint, merged, target.token);
+    const merge = await mergeSyncPayload(serverMerged ?? merged);
     return {
       ok: true,
       mode: "lan",
@@ -298,7 +372,12 @@ export async function performCloudSync(
   }
   const merged = mergeTwoPayloads(local, remote);
   const merge = await mergeSyncPayload(merged);
-  resultGistId = await pushRemoteGist(target.token, filename, merged, target.gistId);
+  const resultGistId = await pushRemoteGist(
+    target.token,
+    filename,
+    merged,
+    target.gistId
+  );
 
   return {
     ok: true,

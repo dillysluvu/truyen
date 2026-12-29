@@ -3,15 +3,20 @@
 import React, { useEffect, useState } from "react";
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CloudRain,
   Download,
   Flame,
   Loader2,
   Moon,
   Pin,
+  Plus,
   Search,
   Square,
   Star,
+  Trash2,
+  Users,
   Volume2,
   VolumeX,
   Wind,
@@ -20,8 +25,15 @@ import {
 import {
   VIETNAMESE_NEURAL_VOICES,
   type AmbientSoundMode,
+  type GeminiTTSModelMode,
   type NarrationStyleId,
+  type PronunciationRule,
 } from "@/types/novel";
+import {
+  deletePronunciationRule,
+  getPronunciationRules,
+  savePronunciationRule,
+} from "@/lib/db/database";
 import { useTTS } from "@/lib/tts/TTSContext";
 import {
   AMBIENT_MAX_VOLUME,
@@ -123,7 +135,6 @@ export function AudioSettingsPanel() {
     settings,
     sleepTimer,
     offlineDownload,
-    offlineDownloadProgress,
     activeNovel,
     activeChapter,
     currentParagraphIndex,
@@ -133,7 +144,6 @@ export function AudioSettingsPanel() {
     updateSettings,
     prewarmVoiceForCurrentChunk,
     downloadUpcomingChapters,
-    downloadChaptersOffline,
     cancelOfflineDownload,
     setSleepTimerDuration,
     setSleepTimerEndOfChapter,
@@ -189,6 +199,59 @@ export function AudioSettingsPanel() {
   const boundNovelVoiceId = activeNovel
     ? (novelVoiceMap[activeNovel.id] ?? null)
     : null;
+
+  // Pronunciation dictionary state
+  const [pronRulesExpanded, setPronRulesExpanded] = useState(false);
+  const [pronRules, setPronRules] = useState<PronunciationRule[]>([]);
+  const [newPronPattern, setNewPronPattern] = useState("");
+  const [newPronReplacement, setNewPronReplacement] = useState("");
+  const [newPronScope, setNewPronScope] = useState<"global" | "novel">("novel");
+
+  useEffect(() => {
+    let active = true;
+    const loadRules = () => {
+      getPronunciationRules(activeNovel?.id)
+        .then((list) => {
+          if (active) setPronRules(list);
+        })
+        .catch(() => {});
+    };
+    loadRules();
+    window.addEventListener("truyenam:pronunciation-updated", loadRules);
+    return () => {
+      active = false;
+      window.removeEventListener("truyenam:pronunciation-updated", loadRules);
+    };
+  }, [activeNovel?.id]);
+
+  const handleAddPronRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPronPattern.trim() || !newPronReplacement.trim()) return;
+    try {
+      await savePronunciationRule({
+        novelId:
+          newPronScope === "novel" && activeNovel ? activeNovel.id : undefined,
+        pattern: newPronPattern.trim(),
+        replacement: newPronReplacement.trim(),
+        isEnabled: true,
+      });
+      setNewPronPattern("");
+      setNewPronReplacement("");
+    } catch {
+      // Ignore duplicate/empty errors
+    }
+  };
+
+  const handleTogglePronRule = async (rule: PronunciationRule) => {
+    await savePronunciationRule({
+      ...rule,
+      isEnabled: !rule.isEnabled,
+    }).catch(() => {});
+  };
+
+  const handleDeletePronRule = async (id: string) => {
+    await deletePronunciationRule(id).catch(() => {});
+  };
 
   const toggleFavorite = (voiceId: string) => {
     setFavoriteIds((prev) => {
@@ -947,6 +1010,225 @@ export function AudioSettingsPanel() {
         </div>
       </div>
 
+      {/* 2b. 2-Voice Dialogue Mode & Gemini Model Tier */}
+      <div
+        className="space-y-3 rounded-2xl border p-4"
+        style={{
+          backgroundColor: "var(--reader-bg, #121418)",
+          borderColor: "var(--reader-border, #2A2F3A)",
+        }}
+      >
+        <label className="flex cursor-pointer items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Users
+              className="mt-0.5 h-4 w-4 shrink-0"
+              style={{ color: "var(--reader-accent, #CFA25F)" }}
+            />
+            <div>
+              <div className="text-xs font-semibold">
+                Đọc phân vai 2 giọng (Dẫn truyện &amp; Hội thoại)
+              </div>
+              <p
+                className="mt-0.5 text-[11px] leading-relaxed"
+                style={{ color: "var(--reader-muted, #8A909E)" }}
+              >
+                Tự tách lời thoại trong ngoặc kép để đọc bằng giọng đối ứng Nam/Nữ.
+                Với Gemini AI vẫn chỉ tốn 1 lượt gọi API.
+              </p>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={Boolean(settings.dialogueMode)}
+            onChange={(e) => {
+              void updateSettings({ dialogueMode: e.target.checked });
+            }}
+            className="h-4 w-4 shrink-0 cursor-pointer"
+            style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
+          />
+        </label>
+
+        {selectedVoice.engine === "gemini" && (
+          <div
+            className="space-y-2 border-t pt-3"
+            style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
+          >
+            <div className="text-xs font-semibold">Mô hình Gemini TTS</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: "auto", label: "Tự động", hint: "Mở đầu nhanh" },
+                  { id: "flash", label: "3.8 Flash", hint: "Phòng thu" },
+                  { id: "flash-lite", label: "Flash-Lite", hint: "Siêu tốc" },
+                ] as Array<{ id: GeminiTTSModelMode; label: string; hint: string }>
+              ).map((opt) => {
+                const active = (settings.geminiModelMode ?? "auto") === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      void updateSettings({ geminiModelMode: opt.id });
+                    }}
+                    className="rounded-xl border px-2 py-2 text-center transition"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))"
+                        : "transparent",
+                      borderColor: active
+                        ? "var(--reader-accent, #CFA25F)"
+                        : "var(--reader-border, #2A2F3A)",
+                    }}
+                  >
+                    <div
+                      className="text-[11px] font-semibold"
+                      style={{
+                        color: active
+                          ? "var(--reader-accent, #CFA25F)"
+                          : "var(--reader-text, #D4D7DF)",
+                      }}
+                    >
+                      {opt.label}
+                    </div>
+                    <div
+                      className="text-[10px]"
+                      style={{ color: "var(--reader-muted, #8A909E)" }}
+                    >
+                      {opt.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2c. Pronunciation Dictionary (Hán-Việt / Character names) */}
+      <div
+        className="rounded-2xl border p-4"
+        style={{
+          backgroundColor: "var(--reader-bg, #121418)",
+          borderColor: "var(--reader-border, #2A2F3A)",
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setPronRulesExpanded((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold"
+          aria-expanded={pronRulesExpanded}
+        >
+          <span>
+            Từ điển sửa phát âm (Hán-Việt / Tên riêng)
+            {pronRules.length > 0 ? ` · ${pronRules.length}` : ""}
+          </span>
+          {pronRulesExpanded ? (
+            <ChevronUp className="h-4 w-4 shrink-0" />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0" />
+          )}
+        </button>
+
+        {pronRulesExpanded && (
+          <div className="mt-3 space-y-2.5">
+            <form onSubmit={(e) => void handleAddPronRule(e)} className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={newPronPattern}
+                  onChange={(e) => setNewPronPattern(e.target.value)}
+                  placeholder="Từ gốc (VD: Trúc Cơ)"
+                  className="min-w-0 rounded-xl border px-2.5 py-1.5 text-base outline-none"
+                  style={{
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                    borderColor: "var(--reader-border, #2A2F3A)",
+                  }}
+                />
+                <input
+                  type="text"
+                  value={newPronReplacement}
+                  onChange={(e) => setNewPronReplacement(e.target.value)}
+                  placeholder="Cách đọc (VD: chút cơ)"
+                  className="min-w-0 rounded-xl border px-2.5 py-1.5 text-base outline-none"
+                  style={{
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                    borderColor: "var(--reader-border, #2A2F3A)",
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <select
+                  value={newPronScope}
+                  onChange={(e) =>
+                    setNewPronScope(e.target.value as "global" | "novel")
+                  }
+                  className="rounded-xl border px-2.5 py-1.5 text-xs outline-none"
+                  style={{
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                    borderColor: "var(--reader-border, #2A2F3A)",
+                  }}
+                >
+                  {activeNovel && <option value="novel">Chỉ truyện này</option>}
+                  <option value="global">Mọi truyện</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={!newPronPattern.trim() || !newPronReplacement.trim()}
+                  className="inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-45"
+                  style={{
+                    backgroundColor: "var(--reader-accent, #CFA25F)",
+                    color: "var(--reader-bg, #121418)",
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Thêm
+                </button>
+              </div>
+            </form>
+
+            {pronRules.length > 0 && (
+              <div className="max-h-40 space-y-1.5 overflow-y-auto pt-1">
+                {pronRules.map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs"
+                    style={{
+                      borderColor: "var(--reader-border, #2A2F3A)",
+                      opacity: rule.isEnabled ? 1 : 0.55,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePronRule(rule)}
+                      className="min-w-0 flex-1 truncate text-left"
+                      title="Bật/tắt quy tắc"
+                    >
+                      <span className="font-semibold">{rule.pattern}</span>
+                      <span style={{ color: "var(--reader-muted, #8A909E)" }}>
+                        {" "}
+                        → {rule.replacement}{" "}
+                        {rule.novelId ? "(Truyện)" : "(Chung)"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeletePronRule(rule.id)}
+                      aria-label={`Xóa quy tắc ${rule.pattern}`}
+                      className="rounded-lg p-1 opacity-70 hover:opacity-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* 3. Speed & Pitch Controls */}
       <div
         className="space-y-4 rounded-2xl border p-4"
@@ -1217,51 +1499,6 @@ export function AudioSettingsPanel() {
           <div className="space-y-2">
             <button
               type="button"
-              disabled={!activeNovel || !activeChapter || Boolean(offlineDownloadProgress)}
-              onClick={() => {
-                if (activeNovel && activeChapter) {
-                  void downloadChaptersOffline(
-                    activeNovel.id,
-                    activeChapter.index,
-                    10
-                  );
-                }
-              }}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
-              style={{
-                backgroundColor:
-                  "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
-                borderColor: "var(--reader-border, #2A2F3A)",
-                color: "var(--reader-text, #D4D7DF)",
-              }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>
-                {offlineDownloadProgress
-                  ? `Đang lưu Offline (${offlineDownloadProgress.current}/${offlineDownloadProgress.total})`
-                  : "Tải nghe Offline (10 chương)"}
-              </span>
-            </button>
-            {offlineDownloadProgress && (
-              <div
-                className="h-1.5 w-full overflow-hidden rounded-full"
-                style={{ backgroundColor: "var(--reader-border, #2A2F3A)" }}
-              >
-                <div
-                  className="h-full rounded-full transition-all duration-200"
-                  style={{
-                    width: `${Math.round(
-                      (offlineDownloadProgress.current /
-                        Math.max(1, offlineDownloadProgress.total)) *
-                        100
-                    )}%`,
-                    backgroundColor: "var(--reader-accent, #CFA25F)",
-                  }}
-                />
-              </div>
-            )}
-            <button
-              type="button"
               disabled={!activeNovel || !activeChapter}
               onClick={() => {
                 void downloadUpcomingChapters(3);
@@ -1276,7 +1513,24 @@ export function AudioSettingsPanel() {
               }}
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Nghe ngoại tuyến (Tải 3 chương tới)</span>
+              <span>Tải trước 3 chương tới</span>
+            </button>
+            <button
+              type="button"
+              disabled={!activeNovel || !activeChapter}
+              onClick={() => {
+                void downloadUpcomingChapters(10);
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              style={{
+                backgroundColor:
+                  "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                borderColor: "var(--reader-border, #2A2F3A)",
+                color: "var(--reader-text, #D4D7DF)",
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Tải trước 10 chương tới</span>
             </button>
             {offlineDownload.label && (
               <div

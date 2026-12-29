@@ -3,15 +3,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import {
   buildEdgeSsml,
+  injectGeminiPauseTags,
   normalizeVietnameseForTTS,
   prepareTextForTikTok,
   splitChunksByUtf8Bytes,
+  splitDialogueTurnsForMultiSpeaker,
   truncateAtWordBoundary,
+  type DialogueTurn,
 } from "@/lib/tts/textNormalizer";
 import {
   DEFAULT_VOICE_ID,
   resolveSupportedVoiceId,
   VIETNAMESE_NEURAL_VOICES,
+  type GeminiTTSModelMode,
   type NarrationStyleId,
   type TTSVoiceOption,
 } from "@/types/novel";
@@ -28,6 +32,7 @@ const VOICE_MAP = new Map<string, TTSVoiceOption>(
 const DEFAULT_VOICE = DEFAULT_VOICE_ID;
 const MAX_TEXT_LENGTH = 2000;
 const CACHE_MAX_ENTRIES = 160;
+const AUDIO_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 const FALLBACK_CACHE_MAX_ENTRIES = 48;
 
 // Edge Neural timeouts (en-US-Emma/Brian Multilingual: fb ~1.0-2.3s, total ~2.5-5.7s uncached)
@@ -50,11 +55,11 @@ const GEMINI_429_COOLDOWN_MS = 5 * 60 * 1000;
 const GEMINI_FLASH_TIMEOUT_MS = 14000;
 const GEMINI_LITE_TIMEOUT_MS = 12000;
 
-type Mp3EngineId = "azure" | "edge" | "tiktok" | "gtranslate";
+type Mp3EngineId = "azure" | "gcloud" | "edge" | "tiktok" | "gtranslate";
 
 interface CachedPrimaryAudio {
   buffer: Buffer;
-  engine: "azure" | "edge" | "tiktok";
+  engine: "azure" | "gcloud" | "edge" | "tiktok";
 }
 
 interface CachedFallbackAudio {
@@ -70,9 +75,17 @@ interface SynthesisResult {
   fallbackHeader?: string;
 }
 
-// Lightweight LRU in-memory caches
+interface SynthesizedPayload {
+  buffer: Buffer;
+  contentType: string;
+  headers: Record<string, string>;
+}
+
+// Lightweight LRU in-memory caches with both entry and byte caps
 const audioCache = new Map<string, CachedPrimaryAudio>();
+let audioCacheBytes = 0;
 const fallbackCache = new Map<string, CachedFallbackAudio>();
+const inFlightSynthesis = new Map<string, Promise<SynthesizedPayload>>();
 
 function getCachedAudio(key: string): CachedPrimaryAudio | undefined {
   const hit = audioCache.get(key);
@@ -83,15 +96,26 @@ function getCachedAudio(key: string): CachedPrimaryAudio | undefined {
 }
 
 function setCachedAudio(key: string, entry: CachedPrimaryAudio): void {
-  if (audioCache.has(key)) {
+  const existing = audioCache.get(key);
+  if (existing) {
+    audioCacheBytes -= existing.buffer.length;
     audioCache.delete(key);
-  } else if (audioCache.size >= CACHE_MAX_ENTRIES) {
-    const oldestKey = audioCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      audioCache.delete(oldestKey);
-    }
   }
   audioCache.set(key, entry);
+  audioCacheBytes += entry.buffer.length;
+
+  while (
+    audioCache.size > CACHE_MAX_ENTRIES ||
+    (audioCacheBytes > AUDIO_CACHE_MAX_BYTES && audioCache.size > 1)
+  ) {
+    const oldestKey = audioCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = audioCache.get(oldestKey);
+    audioCache.delete(oldestKey);
+    if (oldest) {
+      audioCacheBytes -= oldest.buffer.length;
+    }
+  }
 }
 
 function getFreshFallbackCache(key: string): SynthesisResult | null {
@@ -176,6 +200,52 @@ function normalizeNarrationStyle(raw: unknown): NarrationStyleId {
     return raw;
   }
   return "natural";
+}
+
+function normalizeGeminiModelMode(raw: unknown): GeminiTTSModelMode {
+  if (raw === "auto" || raw === "flash" || raw === "flash-lite") {
+    return raw;
+  }
+  return "auto";
+}
+
+function pickGeminiModelOrder(
+  mode: GeminiTTSModelMode,
+  textLength: number
+): readonly string[] {
+  if (mode === "flash") {
+    return ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"];
+  }
+  if (mode === "flash-lite") {
+    return ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"];
+  }
+  // "auto": prioritize Flash-Lite on short opening chunks (<=220 chars) for ~1.2s first audio
+  return textLength <= 220
+    ? ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"]
+    : ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"];
+}
+
+function pickPairedDialogueVoice(voiceSpec: TTSVoiceOption): TTSVoiceOption {
+  const targetGender = voiceSpec.gender === "female" ? "male" : "female";
+  if (voiceSpec.engine === "gemini") {
+    return (
+      VIETNAMESE_NEURAL_VOICES.find(
+        (v) => v.engine === "gemini" && v.gender === targetGender
+      ) ?? voiceSpec
+    );
+  }
+  if (voiceSpec.engine === "edge") {
+    return (
+      VIETNAMESE_NEURAL_VOICES.find(
+        (v) => v.engine === "edge" && v.gender === targetGender
+      ) ?? voiceSpec
+    );
+  }
+  return (
+    VIETNAMESE_NEURAL_VOICES.find(
+      (v) => v.engine === "tiktok" && v.gender === targetGender
+    ) ?? voiceSpec
+  );
 }
 
 function splitShortChunks(text: string, maxChars: number): string[] {
@@ -264,6 +334,64 @@ async function synthesizeAzureSpeech(
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length === 0) {
       throw new Error("Azure Speech returned empty buffer");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1b. Optional Google Cloud Neural2 Fast-Path (1M chars/mo free, <250ms)
+// ---------------------------------------------------------------------------
+
+async function synthesizeGoogleCloudSpeech(
+  text: string,
+  gender: "female" | "male",
+  rate: number,
+  pitch: number,
+  apiKey?: string
+): Promise<Buffer | null> {
+  const key = apiKey?.trim() || process.env.GOOGLE_CLOUD_TTS_KEY?.trim();
+  if (!key) return null;
+
+  const voiceName = gender === "male" ? "vi-VN-Neural2-D" : "vi-VN-Neural2-A";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(
+      `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(
+        key
+      )}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          input: { text: text.replace(/\n{2,}/g, "\n") },
+          voice: {
+            languageCode: "vi-VN",
+            name: voiceName,
+          },
+          audioConfig: {
+            audioEncoding: "MP3",
+            speakingRate: Math.min(2.0, Math.max(0.5, rate)),
+            pitch: Math.min(12, Math.max(-12, pitch * 0.5)),
+            sampleRateHertz: 24000,
+          },
+        }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`Google Cloud TTS HTTP ${res.status}`);
+    }
+    const json = (await res.json()) as { audioContent?: string };
+    if (!json.audioContent) {
+      throw new Error("Google Cloud TTS empty audioContent");
+    }
+    const buf = Buffer.from(json.audioContent, "base64");
+    if (buf.length === 0) {
+      throw new Error("Google Cloud TTS empty buffer");
     }
     return buf;
   } finally {
@@ -573,6 +701,10 @@ async function runNeuralChain(params: {
     apiKey?: string;
     region?: string;
   };
+  allowGoogleFastPath?: {
+    gender: "female" | "male";
+    apiKey?: string;
+  };
 }): Promise<SynthesisResult> {
   const {
     text,
@@ -582,6 +714,7 @@ async function runNeuralChain(params: {
     fallbackCacheKey,
     steps,
     allowAzureFastPath,
+    allowGoogleFastPath,
   } = params;
 
   if (allowAzureFastPath) {
@@ -609,6 +742,34 @@ async function runNeuralChain(params: {
         if (azureBuf) {
           setCachedAudio(azureCacheKey, { buffer: azureBuf, engine: "azure" });
           return { buffer: azureBuf, engine: "azure" };
+        }
+      } catch {
+        // Fall through cleanly to Google Cloud or primary neural step
+      }
+    }
+  }
+
+  if (allowGoogleFastPath) {
+    const googleKey =
+      allowGoogleFastPath.apiKey?.trim() ||
+      process.env.GOOGLE_CLOUD_TTS_KEY?.trim();
+    if (googleKey) {
+      const googleCacheKey = `gcloud|${hashApiKey(googleKey)}|${allowGoogleFastPath.gender}|${rate.toFixed(2)}|${pitch}|${text}`;
+      const googleHit = getCachedAudio(googleCacheKey);
+      if (googleHit) {
+        return { buffer: googleHit.buffer, engine: googleHit.engine };
+      }
+      try {
+        const googleBuf = await synthesizeGoogleCloudSpeech(
+          text,
+          allowGoogleFastPath.gender,
+          rate,
+          pitch,
+          googleKey
+        );
+        if (googleBuf) {
+          setCachedAudio(googleCacheKey, { buffer: googleBuf, engine: "gcloud" });
+          return { buffer: googleBuf, engine: "gcloud" };
         }
       } catch {
         // Fall through cleanly to primary neural step
@@ -769,12 +930,10 @@ function buildGeminiFallbackSteps(gender: "female" | "male"): NeuralStep[] {
 // 6. Gemini 3.8 Studio TTS (No sample_rate 400 bug, 14s timeout, 429 Cooldown)
 // ---------------------------------------------------------------------------
 
-const GEMINI_TTS_MODELS = [
-  "gemini-3.8-flash-tts",
-  "gemini-3.8-flash-lite-tts",
-] as const;
 const GEMINI_CACHE_MAX_ENTRIES = 64;
+const GEMINI_CACHE_MAX_BYTES = 48 * 1024 * 1024;
 const geminiCache = new Map<string, { buffer: Buffer; model: string }>();
+let geminiCacheBytes = 0;
 const geminiCooldownUntil = new Map<string, number>();
 
 function hashApiKey(apiKey: string): string {
@@ -823,10 +982,82 @@ async function synthesizeGeminiRequest(
   voiceName: string,
   combinedStyle: string,
   apiKey: string,
-  timeoutMs: number
+  timeoutMs: number,
+  dialogueTurns?: DialogueTurn[],
+  dialogueVoiceSpec?: TTSVoiceOption,
+  styleId?: NarrationStyleId
 ): Promise<Buffer> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const useMultiSpeaker = Boolean(
+    dialogueTurns &&
+      dialogueTurns.length > 1 &&
+      dialogueTurns.some((t) => t.role === "dialogue") &&
+      dialogueVoiceSpec?.geminiVoice &&
+      dialogueVoiceSpec.geminiVoice !== voiceName
+  );
+  const requestBody = useMultiSpeaker
+    ? {
+        model,
+        store: false,
+        input: [
+          {
+            type: "user_input",
+            content: dialogueTurns!.map((turn) => ({
+              type: "text",
+              text: turn.text,
+              annotations: [
+                {
+                  type: "speech_metadata",
+                  speaker: turn.role === "dialogue" ? "Dialogue" : "Narrator",
+                  style:
+                    turn.role === "dialogue"
+                      ? buildGeminiSpeechStyle(
+                          dialogueVoiceSpec!,
+                          styleId ?? "natural"
+                        ) + ", expressive natural spoken dialogue"
+                      : combinedStyle,
+                },
+              ],
+            })),
+          },
+        ],
+        response_format: { type: "audio" },
+        generation_config: {
+          speech_config: {
+            speakers: [
+              { speaker: "Narrator", voice: voiceName },
+              { speaker: "Dialogue", voice: dialogueVoiceSpec!.geminiVoice! },
+            ],
+          },
+        },
+      }
+    : {
+        model,
+        store: false,
+        input: [
+          {
+            type: "user_input",
+            content: [
+              {
+                type: "text",
+                text: injectGeminiPauseTags(text),
+                annotations: [
+                  {
+                    type: "speech_metadata",
+                    style: combinedStyle,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        response_format: { type: "audio" },
+        generation_config: {
+          speech_config: [{ voice: voiceName }],
+        },
+      };
+
   try {
     const res = await fetch(
       "https://generativelanguage.googleapis.com/v1beta/interactions",
@@ -836,30 +1067,7 @@ async function synthesizeGeminiRequest(
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey,
         },
-        body: JSON.stringify({
-          model,
-          input: [
-            {
-              type: "user_input",
-              content: [
-                {
-                  type: "text",
-                  text,
-                  annotations: [
-                    {
-                      type: "speech_metadata",
-                      style: combinedStyle,
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-          response_format: { type: "audio" },
-          generation_config: {
-            speech_config: [{ voice: voiceName }],
-          },
-        }),
+        body: JSON.stringify(requestBody),
         signal: controller.signal,
       }
     );
@@ -917,13 +1125,15 @@ async function synthesizeGemini(
   text: string,
   voiceSpec: TTSVoiceOption,
   styleId: NarrationStyleId,
-  apiKey: string
+  apiKey: string,
+  modelMode: GeminiTTSModelMode = "auto",
+  dialogueMode = false
 ): Promise<{ buffer: Buffer; model: string }> {
   if (!apiKey) {
     throw new Error("Thiếu GEMINI_API_KEY trên máy chủ");
   }
 
-  const key = `${voiceSpec.id}|${styleId}|${text}`;
+  const key = `${voiceSpec.id}|${styleId}|${modelMode}|${dialogueMode ? "dlg" : "one"}|${text}`;
   const hit = geminiCache.get(key);
   if (hit) {
     geminiCache.delete(key);
@@ -936,11 +1146,18 @@ async function synthesizeGemini(
   const voiceName =
     voiceSpec.geminiVoice ?? voiceSpec.id.replace(/^gemini-/, "");
   const combinedStyle = buildGeminiSpeechStyle(voiceSpec, styleId);
+  const dialogueTurns = dialogueMode
+    ? splitDialogueTurnsForMultiSpeaker(text)
+    : undefined;
+  const dialogueVoiceSpec = dialogueMode
+    ? pickPairedDialogueVoice(voiceSpec)
+    : undefined;
+  const candidateModels = pickGeminiModelOrder(modelMode, text.length);
 
   let lastError: unknown;
   let skippedDueToCooldown = false;
 
-  for (const model of GEMINI_TTS_MODELS) {
+  for (const model of candidateModels) {
     const cooldownKey = `${model}|${keyHash}`;
     const until = geminiCooldownUntil.get(cooldownKey) ?? 0;
     if (until > now) {
@@ -960,14 +1177,31 @@ async function synthesizeGemini(
         voiceName,
         combinedStyle,
         apiKey,
-        timeoutMs
+        timeoutMs,
+        dialogueTurns,
+        dialogueVoiceSpec,
+        styleId
       );
       const entry = { buffer, model };
-      if (geminiCache.size >= GEMINI_CACHE_MAX_ENTRIES) {
-        const oldest = geminiCache.keys().next().value;
-        if (oldest !== undefined) geminiCache.delete(oldest);
+      const existingGem = geminiCache.get(key);
+      if (existingGem) {
+        geminiCacheBytes -= existingGem.buffer.length;
+        geminiCache.delete(key);
       }
       geminiCache.set(key, entry);
+      geminiCacheBytes += buffer.length;
+      while (
+        geminiCache.size > GEMINI_CACHE_MAX_ENTRIES ||
+        (geminiCacheBytes > GEMINI_CACHE_MAX_BYTES && geminiCache.size > 1)
+      ) {
+        const oldest = geminiCache.keys().next().value;
+        if (oldest === undefined) break;
+        const oldEntry = geminiCache.get(oldest);
+        geminiCache.delete(oldest);
+        if (oldEntry) {
+          geminiCacheBytes -= oldEntry.buffer.length;
+        }
+      }
       return entry;
     } catch (err) {
       lastError = err;
@@ -1080,6 +1314,8 @@ async function handleTTSRequest(
     rate?: unknown;
     pitch?: unknown;
     style?: unknown;
+    dialogue?: unknown;
+    geminiModel?: unknown;
   }
 ): Promise<NextResponse> {
   const rawText = typeof params.text === "string" ? params.text.trim() : "";
@@ -1094,6 +1330,11 @@ async function handleTTSRequest(
   const text = truncateAtWordBoundary(normalized, MAX_TEXT_LENGTH);
   const voiceSpec = normalizeVoice(params.voice);
   const styleId = normalizeNarrationStyle(params.style);
+  const dialogueMode =
+    params.dialogue === true ||
+    params.dialogue === "1" ||
+    params.dialogue === "true";
+  const geminiModelMode = normalizeGeminiModelMode(params.geminiModel);
   const rate = clampRate(params.rate);
   const pitch = clampPitch(params.pitch);
   const apiKey =
@@ -1108,40 +1349,167 @@ async function handleTTSRequest(
     req.headers.get("x-azure-speech-region")?.trim() ||
     process.env.AZURE_SPEECH_REGION?.trim() ||
     "southeastasia";
+  const googleCloudKey =
+    req.headers.get("x-google-tts-key")?.trim() ||
+    process.env.GOOGLE_CLOUD_TTS_KEY?.trim() ||
+    "";
+
+  const inflightKey = [
+    voiceSpec.id,
+    styleId,
+    dialogueMode ? "dlg" : "one",
+    geminiModelMode,
+    rate.toFixed(2),
+    String(pitch),
+    apiKey ? hashApiKey(apiKey) : "",
+    azureSpeechKey ? hashApiKey(azureSpeechKey) : "",
+    azureSpeechRegion.toLowerCase(),
+    googleCloudKey ? hashApiKey(googleCloudKey) : "",
+    text,
+  ].join("|");
 
   try {
-    if (voiceSpec.engine === "gemini") {
-      try {
-        const { buffer: wav, model } = await synthesizeGemini(
-          text,
-          voiceSpec,
-          styleId,
-          apiKey
-        );
-        return buildAudioResponse(req, wav, "audio/wav", {
-          "X-TTS-Engine": "gemini",
-          "X-TTS-Model": model,
-        });
-      } catch {
-        // Gemini lỗi/hết hạn mức 429: chuyển sang giọng neural cùng giới tính (Azure -> TikTok -> Edge)
-        const fallbackKey = `gem-fb|${voiceSpec.gender}|${rate.toFixed(2)}|${text}`;
-        const cachedFb = !azureSpeechKey
-          ? getFreshFallbackCache(fallbackKey)
-          : null;
-        if (cachedFb) {
-          return buildAudioResponse(req, cachedFb.buffer, "audio/mpeg", {
-            "X-TTS-Engine": cachedFb.engine,
-            "X-TTS-Fallback": cachedFb.fallbackHeader ?? "tiktok-tts",
-          });
+    let pending = inFlightSynthesis.get(inflightKey);
+    if (!pending) {
+      pending = (async (): Promise<SynthesizedPayload> => {
+        if (voiceSpec.engine === "gemini") {
+          try {
+            const { buffer: wav, model } = await synthesizeGemini(
+              text,
+              voiceSpec,
+              styleId,
+              apiKey,
+              geminiModelMode,
+              dialogueMode
+            );
+            return {
+              buffer: wav,
+              contentType: "audio/wav",
+              headers: {
+                "X-TTS-Engine": "gemini",
+                "X-TTS-Model": model,
+                ...(dialogueMode ? { "X-TTS-Dialogue": "1" } : {}),
+              },
+            };
+          } catch {
+            // Gemini lỗi/hết hạn mức 429: chuyển sang giọng neural cùng giới tính (Azure -> Google -> TikTok -> Edge)
+            const fallbackKey = `gem-fb|${voiceSpec.gender}|${rate.toFixed(2)}|${text}`;
+            const cachedFb =
+              !azureSpeechKey && !googleCloudKey
+                ? getFreshFallbackCache(fallbackKey)
+                : null;
+            if (cachedFb) {
+              return {
+                buffer: cachedFb.buffer,
+                contentType: "audio/mpeg",
+                headers: {
+                  "X-TTS-Engine": cachedFb.engine,
+                  "X-TTS-Fallback": cachedFb.fallbackHeader ?? "tiktok-tts",
+                },
+              };
+            }
+
+            const result = await runNeuralChain({
+              text,
+              rate,
+              pitch: 0,
+              primaryCacheKey: `gem-never-primary|${fallbackKey}`,
+              fallbackCacheKey: fallbackKey,
+              steps: buildGeminiFallbackSteps(voiceSpec.gender),
+              allowAzureFastPath: azureSpeechKey
+                ? {
+                    gender: voiceSpec.gender,
+                    apiKey: azureSpeechKey,
+                    region: azureSpeechRegion,
+                  }
+                : undefined,
+              allowGoogleFastPath: googleCloudKey
+                ? {
+                    gender: voiceSpec.gender,
+                    apiKey: googleCloudKey,
+                  }
+                : undefined,
+            });
+            return {
+              buffer: result.buffer,
+              contentType: "audio/mpeg",
+              headers: {
+                "X-TTS-Engine": result.engine,
+                "X-TTS-Fallback":
+                  result.engine === "azure"
+                    ? "azure-tts"
+                    : result.engine === "gcloud"
+                      ? "gcloud-tts"
+                      : (result.fallbackHeader ?? "tiktok-tts"),
+              },
+            };
+          }
         }
+
+        // Neural MP3 2-voice dialogue mode (synthesizes narrator & dialogue turns separately and concatenates MP3)
+        if (dialogueMode) {
+          const turns = splitDialogueTurnsForMultiSpeaker(text);
+          if (turns.length > 1 && turns.some((t) => t.role === "dialogue")) {
+            const pairedVoice = pickPairedDialogueVoice(voiceSpec);
+            const turnResults = await Promise.all(
+              turns.map((turn) => {
+                const turnVoice =
+                  turn.role === "dialogue" ? pairedVoice : voiceSpec;
+                const turnPrimaryKey =
+                  turnVoice.engine === "edge"
+                    ? `edge|${turnVoice.id}|${rate.toFixed(2)}|${pitch}|${turn.text}`
+                    : `tiktok|${turnVoice.id}|${turn.text}`;
+                const turnFallbackKey = `fb|${turnVoice.id}|${rate.toFixed(2)}|${pitch}|${turn.text}`;
+                return runNeuralChain({
+                  text: turn.text,
+                  rate,
+                  pitch,
+                  primaryCacheKey: turnPrimaryKey,
+                  fallbackCacheKey: turnFallbackKey,
+                  steps: buildStepsForVoice(turnVoice),
+                  allowAzureFastPath: azureSpeechKey
+                    ? {
+                        gender: turnVoice.gender,
+                        apiKey: azureSpeechKey,
+                        region: azureSpeechRegion,
+                      }
+                    : undefined,
+                  allowGoogleFastPath: googleCloudKey
+                    ? {
+                        gender: turnVoice.gender,
+                        apiKey: googleCloudKey,
+                      }
+                    : undefined,
+                });
+              })
+            );
+            const combined = Buffer.concat(turnResults.map((r) => r.buffer));
+            const firstFallback = turnResults.find((r) => r.fallbackHeader)?.fallbackHeader;
+            return {
+              buffer: combined,
+              contentType: "audio/mpeg",
+              headers: {
+                "X-TTS-Engine": turnResults[0].engine,
+                "X-TTS-Dialogue": "1",
+                ...(firstFallback ? { "X-TTS-Fallback": firstFallback } : {}),
+              },
+            };
+          }
+        }
+
+        const primaryCacheKey =
+          voiceSpec.engine === "edge"
+            ? `edge|${voiceSpec.id}|${rate.toFixed(2)}|${pitch}|${text}`
+            : `tiktok|${voiceSpec.id}|${text}`;
+        const fallbackCacheKey = `fb|${voiceSpec.id}|${rate.toFixed(2)}|${pitch}|${text}`;
 
         const result = await runNeuralChain({
           text,
           rate,
-          pitch: 0,
-          primaryCacheKey: `gem-never-primary|${fallbackKey}`,
-          fallbackCacheKey: fallbackKey,
-          steps: buildGeminiFallbackSteps(voiceSpec.gender),
+          pitch,
+          primaryCacheKey,
+          fallbackCacheKey,
+          steps: buildStepsForVoice(voiceSpec),
           allowAzureFastPath: azureSpeechKey
             ? {
                 gender: voiceSpec.gender,
@@ -1149,45 +1517,39 @@ async function handleTTSRequest(
                 region: azureSpeechRegion,
               }
             : undefined,
+          allowGoogleFastPath: googleCloudKey
+            ? {
+                gender: voiceSpec.gender,
+                apiKey: googleCloudKey,
+              }
+            : undefined,
         });
-        return buildAudioResponse(req, result.buffer, "audio/mpeg", {
-          "X-TTS-Engine": result.engine,
-          "X-TTS-Fallback":
-            result.engine === "azure"
-              ? "azure-tts"
-              : (result.fallbackHeader ?? "tiktok-tts"),
-        });
-      }
+
+        return {
+          buffer: result.buffer,
+          contentType: "audio/mpeg",
+          headers: {
+            "X-TTS-Engine": result.engine,
+            ...(result.fallbackHeader
+              ? { "X-TTS-Fallback": result.fallbackHeader }
+              : {}),
+          },
+        };
+      })().finally(() => {
+        if (inFlightSynthesis.get(inflightKey) === pending) {
+          inFlightSynthesis.delete(inflightKey);
+        }
+      });
+      inFlightSynthesis.set(inflightKey, pending);
     }
 
-    const primaryCacheKey =
-      voiceSpec.engine === "edge"
-        ? `edge|${voiceSpec.id}|${rate.toFixed(2)}|${pitch}|${text}`
-        : `tiktok|${voiceSpec.id}|${text}`;
-    const fallbackCacheKey = `fb|${voiceSpec.id}|${rate.toFixed(2)}|${pitch}|${text}`;
-
-    const result = await runNeuralChain({
-      text,
-      rate,
-      pitch,
-      primaryCacheKey,
-      fallbackCacheKey,
-      steps: buildStepsForVoice(voiceSpec),
-      allowAzureFastPath: azureSpeechKey
-        ? {
-            gender: voiceSpec.gender,
-            apiKey: azureSpeechKey,
-            region: azureSpeechRegion,
-          }
-        : undefined,
-    });
-
-    return buildAudioResponse(req, result.buffer, "audio/mpeg", {
-      "X-TTS-Engine": result.engine,
-      ...(result.fallbackHeader
-        ? { "X-TTS-Fallback": result.fallbackHeader }
-        : {}),
-    });
+    const synthesized = await pending;
+    return buildAudioResponse(
+      req,
+      synthesized.buffer,
+      synthesized.contentType,
+      synthesized.headers
+    );
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Lỗi kết nối máy chủ TTS.";
@@ -1209,6 +1571,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     rate: searchParams.get("rate"),
     pitch: searchParams.get("pitch"),
     style: searchParams.get("style"),
+    dialogue: searchParams.get("dialogue"),
+    geminiModel: searchParams.get("geminiModel"),
   });
 }
 
@@ -1229,5 +1593,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     rate: body.rate,
     pitch: body.pitch,
     style: body.style,
+    dialogue: body.dialogue,
+    geminiModel: body.geminiModel,
   });
 }

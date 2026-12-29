@@ -7,6 +7,7 @@ import {
 } from "@/lib/db/database";
 import type {
   Bookmark,
+  PronunciationRule,
   ReaderSettings,
   ReadingProgress,
 } from "@/types/novel";
@@ -16,13 +17,14 @@ export const SYNC_PREFIX_GZIP = "TRUYENAM1Z:";
 
 export const REDACTED_SETTING_KEYS = [
   "geminiApiKey",
+  "googleCloudApiKey",
   "azureSpeechKey",
   "azureSpeechRegion",
 ] as const;
 
 export type SyncSafeSettings = Omit<
   ReaderSettings,
-  "geminiApiKey" | "azureSpeechKey" | "azureSpeechRegion"
+  "geminiApiKey" | "googleCloudApiKey" | "azureSpeechKey" | "azureSpeechRegion"
 >;
 
 export interface SyncPayload {
@@ -31,6 +33,7 @@ export interface SyncPayload {
   progress: ReadingProgress[];
   bookmarks: Bookmark[];
   settings?: Partial<SyncSafeSettings>;
+  pronunciationRules?: PronunciationRule[];
 }
 
 export interface SyncEncodeInput {
@@ -39,6 +42,7 @@ export interface SyncEncodeInput {
   progress: ReadingProgress[];
   bookmarks: Bookmark[];
   settings?: Partial<ReaderSettings> | Record<string, unknown>;
+  pronunciationRules?: PronunciationRule[];
 }
 
 export interface SyncMergeResult {
@@ -64,6 +68,7 @@ export function sanitizeSettingsForSync(
   for (const [key, value] of Object.entries(settings)) {
     if (
       key === "geminiApiKey" ||
+      key === "googleCloudApiKey" ||
       key === "azureSpeechKey" ||
       key === "azureSpeechRegion" ||
       key === "id" ||
@@ -276,6 +281,42 @@ function sanitizeBookmarkList(raw: unknown): Bookmark[] {
   return clean;
 }
 
+function sanitizePronunciationRules(raw: unknown): PronunciationRule[] {
+  if (!Array.isArray(raw)) return [];
+  const clean: PronunciationRule[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.pattern !== "string" || !rec.pattern.trim()) continue;
+    if (typeof rec.replacement !== "string") continue;
+    const updatedAt = Number(rec.updatedAt);
+    const createdAt = Number(rec.createdAt);
+    clean.push({
+      id: typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : "",
+      novelId:
+        typeof rec.novelId === "string" && rec.novelId.trim()
+          ? rec.novelId.trim()
+          : undefined,
+      pattern: rec.pattern.trim(),
+      replacement: rec.replacement,
+      isRegex: Boolean(rec.isRegex),
+      isCaseSensitive: Boolean(rec.isCaseSensitive),
+      isEnabled: rec.isEnabled !== false,
+      createdAt:
+        Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
+      updatedAt:
+        Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now(),
+    });
+  }
+  return clean;
+}
+
+export function buildPronunciationDedupeKey(
+  rule: Pick<PronunciationRule, "novelId" | "pattern">
+): string {
+  return `${rule.novelId ?? ""}::${rule.pattern.trim().toLowerCase()}`;
+}
+
 /**
  * Encodes reading progress, bookmarks, and secret-free reader settings
  * into a compact `TRUYENAM1Z:<base64url>` (gzip) or `TRUYENAM1:<base64url>` string.
@@ -284,6 +325,7 @@ export async function encodeSyncCode(
   input: SyncEncodeInput,
   options?: { preferGzip?: boolean }
 ): Promise<string> {
+  const rules = sanitizePronunciationRules(input.pronunciationRules);
   const payload: SyncPayload = {
     v: 1,
     exportedAt: input.exportedAt ?? Date.now(),
@@ -292,6 +334,7 @@ export async function encodeSyncCode(
     ...(input.settings
       ? { settings: sanitizeSettingsForSync(input.settings) }
       : {}),
+    ...(rules.length > 0 ? { pronunciationRules: rules } : {}),
   };
 
   const json = JSON.stringify(payload);
@@ -364,6 +407,7 @@ export async function decodeSyncCode(rawCode: string): Promise<SyncPayload> {
   const settings = sanitizeSettingsForSync(
     obj.settings as Record<string, unknown> | undefined
   );
+  const pronunciationRules = sanitizePronunciationRules(obj.pronunciationRules);
 
   return {
     v: 1,
@@ -374,6 +418,7 @@ export async function decodeSyncCode(rawCode: string): Promise<SyncPayload> {
     progress,
     bookmarks,
     ...(settings ? { settings } : {}),
+    ...(pronunciationRules.length > 0 ? { pronunciationRules } : {}),
   };
 }
 
@@ -384,10 +429,11 @@ export async function decodeSyncCode(rawCode: string): Promise<SyncPayload> {
 export async function createLocalSyncCode(options?: {
   preferGzip?: boolean;
 }): Promise<{ code: string; payload: SyncPayload }> {
-  const [progress, bookmarks, settings] = await Promise.all([
+  const [progress, bookmarks, settings, pronunciationRules] = await Promise.all([
     db.progress.toArray(),
     db.bookmarks.toArray(),
     getSettings(),
+    db.pronunciationRules ? db.pronunciationRules.toArray() : Promise.resolve([]),
   ]);
 
   const sanitizedSettings = sanitizeSettingsForSync(settings);
@@ -397,13 +443,16 @@ export async function createLocalSyncCode(options?: {
     progress,
     bookmarks,
     ...(sanitizedSettings ? { settings: sanitizedSettings } : {}),
+    ...(pronunciationRules.length > 0 ? { pronunciationRules } : {}),
   };
 
   const code = await encodeSyncCode(payload, options);
   return { code, payload };
 }
 
-function buildBookmarkDedupeKey(bm: Pick<Bookmark, "novelId" | "chapterIndex" | "paragraphIndex" | "note">): string {
+export function buildBookmarkDedupeKey(
+  bm: Pick<Bookmark, "novelId" | "chapterIndex" | "paragraphIndex" | "note">
+): string {
   return `${bm.novelId}::${bm.chapterIndex}::${bm.paragraphIndex}::${bm.note.trim().toLowerCase()}`;
 }
 
@@ -462,6 +511,35 @@ export async function mergeSyncPayload(
   if (safeSettings && Object.keys(safeSettings).length > 0) {
     await saveSettings(safeSettings as Partial<ReaderSettings>);
     settingsUpdated = true;
+  }
+
+  if (
+    db.pronunciationRules &&
+    Array.isArray(payload.pronunciationRules) &&
+    payload.pronunciationRules.length > 0
+  ) {
+    const existingRules = await db.pronunciationRules.toArray();
+    const existingById = new Map(existingRules.map((r) => [r.id, r]));
+    const existingByKey = new Map(
+      existingRules.map((r) => [buildPronunciationDedupeKey(r), r])
+    );
+    const toPut: PronunciationRule[] = [];
+    for (const incoming of payload.pronunciationRules) {
+      const key = buildPronunciationDedupeKey(incoming);
+      const prev =
+        (incoming.id ? existingById.get(incoming.id) : undefined) ??
+        existingByKey.get(key);
+      if (!prev || incoming.updatedAt > prev.updatedAt) {
+        const mergedId = prev?.id || incoming.id || `pr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        toPut.push({ ...incoming, id: mergedId });
+      }
+    }
+    if (toPut.length > 0) {
+      await db.pronunciationRules.bulkPut(toPut);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("truyenam:pronunciation-updated"));
+      }
+    }
   }
 
   return {

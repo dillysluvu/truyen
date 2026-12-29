@@ -10,6 +10,7 @@ const VALID_ACTIONS = new Set<AIActionType>([
   "summarize-chapter",
   "explain-term",
   "smooth-convert",
+  "extract-lore",
 ]);
 
 export async function POST(req: NextRequest): Promise<NextResponse<AIResponsePayload>> {
@@ -60,6 +61,7 @@ export async function POST(req: NextRequest): Promise<NextResponse<AIResponsePay
       chapterTitle: body.chapterTitle,
       content: body.content,
       term: body.term,
+      maxChapterIndex: body.maxChapterIndex,
     });
 
     return NextResponse.json(result, { status: result.ok ? 200 : 502 });
