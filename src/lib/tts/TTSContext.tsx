@@ -11,9 +11,10 @@ import React, {
 } from "react";
 import {
   DEFAULT_TTS_SETTINGS,
+  getVoiceEngineForId,
   isSupportedVoiceId,
   resolveSupportedVoiceId,
-  VIETNAMESE_NEURAL_VOICES,
+  resolveVoiceSpec,
   type Chapter,
   type Novel,
   type PronunciationRule,
@@ -21,6 +22,7 @@ import {
   type SleepTimerState,
   type TTSSentence,
   type TTSSettings,
+  type VoiceEngine,
 } from "@/types/novel";
 import {
   getChapter,
@@ -52,7 +54,10 @@ import {
   DEFAULT_AMBIENT_VOLUME,
 } from "./ambientAudio";
 import { truncateAtWordBoundary } from "./textNormalizer";
-import { getNovelVoiceBinding } from "./voicePreferences";
+import {
+  getNovelVoiceBinding,
+  loadCustomGeminiVoices,
+} from "./voicePreferences";
 
 export type ChapterChangeRequester = (
   nextIndex: number
@@ -140,12 +145,10 @@ export interface TTSContextValue {
   stopPreview: () => void;
 }
 
-type VoiceEngineProfile = "edge" | "tiktok" | "gemini";
+type VoiceEngineProfile = VoiceEngine;
 
 function getVoiceEngine(voiceId: string): VoiceEngineProfile {
-  return (
-    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine ?? "tiktok"
-  );
+  return getVoiceEngineForId(voiceId);
 }
 
 function isGeminiVoice(voiceId: string): boolean {
@@ -154,7 +157,7 @@ function isGeminiVoice(voiceId: string): boolean {
 
 function isClientSideRateVoice(voiceId: string): boolean {
   const engine = getVoiceEngine(voiceId);
-  return engine === "gemini" || engine === "tiktok";
+  return engine === "gemini" || engine === "tiktok" || engine === "elevenlabs";
 }
 
 function buildChunksForChapter(
@@ -366,6 +369,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const googleCloudApiKeyRef = useRef<string>("");
   const azureSpeechKeyRef = useRef<string>("");
   const azureSpeechRegionRef = useRef<string>("southeastasia");
+  const elevenLabsApiKeyRef = useRef<string>("");
+  const fptAiApiKeyRef = useRef<string>("");
   const pronunciationRulesRef = useRef<PronunciationRule[]>([]);
 
   // Load persisted TTS settings, optional API keys, and pronunciation rules from IndexedDB
@@ -396,6 +401,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           azureSpeechKeyRef.current,
           azureSpeechRegionRef.current
         );
+        elevenLabsApiKeyRef.current = readerSettings.elevenLabsApiKey ?? "";
+        audioEngine.setElevenLabsApiKey(elevenLabsApiKeyRef.current);
+        fptAiApiKeyRef.current = readerSettings.fptAiApiKey ?? "";
+        audioEngine.setFptAiApiKey(fptAiApiKeyRef.current);
         if (readerSettings.tts) {
           const normalizedTts: TTSSettings = {
             ...DEFAULT_TTS_SETTINGS,
@@ -432,6 +441,10 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         azureSpeechKeyRef.current,
         azureSpeechRegionRef.current
       );
+      elevenLabsApiKeyRef.current = detail.elevenLabsApiKey ?? "";
+      audioEngine.setElevenLabsApiKey(elevenLabsApiKeyRef.current);
+      fptAiApiKeyRef.current = detail.fptAiApiKey ?? "";
+      audioEngine.setFptAiApiKey(fptAiApiKeyRef.current);
       if (detail.tts) {
         const normalizedTts: TTSSettings = {
           ...DEFAULT_TTS_SETTINGS,
@@ -882,8 +895,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           isSupportedVoiceId(boundVoice) &&
           boundVoice !== settingsRef.current.voiceId
         ) {
-          const boundSpec = VIETNAMESE_NEURAL_VOICES.find(
-            (v) => v.id === boundVoice
+          const boundSpec = resolveVoiceSpec(
+            boundVoice,
+            loadCustomGeminiVoices()
           );
           if (boundSpec) {
             const nextSettings: TTSSettings = {
@@ -1126,8 +1140,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           isSupportedVoiceId(boundVoice) &&
           boundVoice !== settingsRef.current.voiceId
         ) {
-          const boundSpec = VIETNAMESE_NEURAL_VOICES.find(
-            (v) => v.id === boundVoice
+          const boundSpec = resolveVoiceSpec(
+            boundVoice,
+            loadCustomGeminiVoices()
           );
           if (boundSpec) {
             const nextSettings: TTSSettings = {
@@ -1813,9 +1828,9 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       if (sentencesRef.current.length === 0) return;
 
-      const voiceSpec = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
-      // ONLY pre-warm unlimited non-Gemini voices; never burn Gemini 10 RPD quota
-      if (!voiceSpec || voiceSpec.engine === "gemini") return;
+      const voiceSpec = resolveVoiceSpec(voiceId, loadCustomGeminiVoices());
+      // ONLY pre-warm unlimited free voices (tiktok / edge); never burn paid/quota APIs
+      if (voiceSpec.engine !== "tiktok" && voiceSpec.engine !== "edge") return;
       if (voiceSpec.id === settingsRef.current.voiceId) return;
 
       const targetSettings: TTSSettings = {
@@ -1850,7 +1865,7 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
     ) => {
       audioEngine.unlockAudioSession();
       const token = ++previewTokenRef.current;
-      const voiceSpec = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+      const voiceSpec = resolveVoiceSpec(voiceId, loadCustomGeminiVoices());
       const previewSettings: TTSSettings = {
         ...settingsRef.current,
         voiceId,

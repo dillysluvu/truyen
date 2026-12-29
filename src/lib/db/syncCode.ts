@@ -20,11 +20,18 @@ export const REDACTED_SETTING_KEYS = [
   "googleCloudApiKey",
   "azureSpeechKey",
   "azureSpeechRegion",
+  "elevenLabsApiKey",
+  "fptAiApiKey",
 ] as const;
 
 export type SyncSafeSettings = Omit<
   ReaderSettings,
-  "geminiApiKey" | "googleCloudApiKey" | "azureSpeechKey" | "azureSpeechRegion"
+  | "geminiApiKey"
+  | "googleCloudApiKey"
+  | "azureSpeechKey"
+  | "azureSpeechRegion"
+  | "elevenLabsApiKey"
+  | "fptAiApiKey"
 >;
 
 export interface SyncPayload {
@@ -71,6 +78,8 @@ export function sanitizeSettingsForSync(
       key === "googleCloudApiKey" ||
       key === "azureSpeechKey" ||
       key === "azureSpeechRegion" ||
+      key === "elevenLabsApiKey" ||
+      key === "fptAiApiKey" ||
       key === "id" ||
       key === "updatedAt"
     ) {

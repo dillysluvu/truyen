@@ -13,6 +13,7 @@ import {
   Pin,
   Plus,
   Search,
+  Sparkles,
   Square,
   Star,
   Trash2,
@@ -23,11 +24,15 @@ import {
   X,
 } from "lucide-react";
 import {
+  resolveVoiceSpec,
   VIETNAMESE_NEURAL_VOICES,
   type AmbientSoundMode,
+  type CustomGeminiVoice,
   type GeminiTTSModelMode,
+  type GoogleCloudTTSTier,
   type NarrationStyleId,
   type PronunciationRule,
+  type TTSVoiceOption,
 } from "@/types/novel";
 import {
   deletePronunciationRule,
@@ -42,13 +47,16 @@ import {
 } from "@/lib/tts/ambientAudio";
 import {
   foldVietnameseForSearch,
+  loadCustomGeminiVoices,
   loadFavoriteVoices,
   loadNovelVoiceMap,
   loadRecentVoices,
   recordRecentVoice,
+  removeCustomGeminiVoice,
   saveFavoriteVoices,
   setNovelVoiceBinding,
 } from "@/lib/tts/voicePreferences";
+import { GeminiVoiceStudioModal } from "./GeminiVoiceStudioModal";
 
 const PRESET_SPEEDS = [0.9, 1.0, 1.1, 1.25, 1.5];
 const PRESET_TIMERS = [15, 30, 45, 60];
@@ -57,6 +65,9 @@ const ENGINE_LABELS = {
   edge: "Edge Neural",
   tiktok: "TikTok Neural",
   gemini: "Gemini AI Studio",
+  gcloud: "Google Chirp 3",
+  elevenlabs: "ElevenLabs",
+  fpt: "FPT.AI",
 } as const;
 
 const REGION_LABELS = {
@@ -66,7 +77,14 @@ const REGION_LABELS = {
   "quoc-te": "Giọng quốc tế",
 } as const;
 
-type VoiceCategoryFilter = "all" | "native" | "bac" | "nam" | "ai" | "favorite";
+type VoiceCategoryFilter =
+  | "all"
+  | "native"
+  | "bac"
+  | "nam"
+  | "ai"
+  | "pro"
+  | "favorite";
 
 const AMBIENT_MODES: Array<{
   id: AmbientSoundMode;
@@ -155,12 +173,14 @@ export function AudioSettingsPanel() {
     previewError,
   } = useTTS();
 
-  // Speculatively pre-warm top unlimited voices (Edge/TikTok, max 2) for the short
-  // current slice as soon as the voice panel opens while active, without ever burning Gemini quota.
+  // Speculatively pre-warm top unlimited free voices (Edge/TikTok, max 2) for the short
+  // current slice as soon as the voice panel opens while active, without burning paid/quota APIs.
   useEffect(() => {
     if (!isActive) return;
     const candidates = VIETNAMESE_NEURAL_VOICES.filter(
-      (voice) => voice.engine !== "gemini" && voice.id !== settings.voiceId
+      (voice) =>
+        (voice.engine === "tiktok" || voice.engine === "edge") &&
+        voice.id !== settings.voiceId
     );
     const prioritized = [
       ...candidates.filter((v) => v.engine === "tiktok"),
@@ -171,9 +191,32 @@ export function AudioSettingsPanel() {
     }
   }, [isActive, settings.voiceId, prewarmVoiceForCurrentChunk]);
 
+  const [customGeminiVoices, setCustomGeminiVoices] = useState<
+    CustomGeminiVoice[]
+  >(() => loadCustomGeminiVoices());
+  const [studioModalOpen, setStudioModalOpen] = useState(false);
+
+  useEffect(() => {
+    const syncCustomVoices = () => {
+      setCustomGeminiVoices(loadCustomGeminiVoices());
+    };
+    window.addEventListener("truyenam:custom-voices-updated", syncCustomVoices);
+    return () => {
+      window.removeEventListener(
+        "truyenam:custom-voices-updated",
+        syncCustomVoices
+      );
+    };
+  }, []);
+
+  const allVoices: TTSVoiceOption[] = [
+    ...customGeminiVoices.map((v) => resolveVoiceSpec(v.id, customGeminiVoices)),
+    ...VIETNAMESE_NEURAL_VOICES,
+  ];
+
   const selectedVoice =
-    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === settings.voiceId) ??
-    VIETNAMESE_NEURAL_VOICES[0];
+    allVoices.find((v) => v.id === settings.voiceId) ??
+    resolveVoiceSpec(settings.voiceId, customGeminiVoices);
   const isEdgeSelected = selectedVoice.engine === "edge";
   const pitchSupported = isEdgeSelected;
 
@@ -278,7 +321,7 @@ export function AudioSettingsPanel() {
       stopPreview();
       return;
     }
-    const targetVoice = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+    const targetVoice = allVoices.find((v) => v.id === voiceId);
     const pitch = targetVoice?.engine === "edge" ? settings.pitch : 0;
     const customText =
       previewSource === "paragraph" && currentParagraphText
@@ -289,7 +332,9 @@ export function AudioSettingsPanel() {
 
   const handleSelectVoice = (voiceId: string) => {
     if (settings.voiceId === voiceId) return;
-    const targetVoice = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+    const targetVoice =
+      allVoices.find((v) => v.id === voiceId) ??
+      resolveVoiceSpec(voiceId, loadCustomGeminiVoices());
     if (!targetVoice) return;
     stopPreview();
     setRecentIds(recordRecentVoice(targetVoice.id));
@@ -298,6 +343,18 @@ export function AudioSettingsPanel() {
       provider: "edge-tts",
       pitch: targetVoice.engine === "edge" ? settings.pitch : 0,
     });
+  };
+
+  const handleRemoveCustomVoice = (voiceId: string) => {
+    const next = removeCustomGeminiVoice(voiceId);
+    setCustomGeminiVoices(next);
+    if (settings.voiceId === voiceId) {
+      void updateSettings({
+        voiceId: "tiktok-huong",
+        provider: "edge-tts",
+        pitch: 0,
+      });
+    }
   };
 
   const handleCustomTimerSubmit = (e: React.FormEvent) => {
@@ -309,12 +366,20 @@ export function AudioSettingsPanel() {
   };
 
   const foldedSearch = foldVietnameseForSearch(voiceSearch);
-  const filteredVoices = VIETNAMESE_NEURAL_VOICES.filter((v) => {
+  const filteredVoices = allVoices.filter((v) => {
     if (genderFilter !== "all" && v.gender !== genderFilter) return false;
     if (categoryFilter === "native" && !v.nativeVietnamese) return false;
     if (categoryFilter === "bac" && v.region !== "bac") return false;
     if (categoryFilter === "nam" && v.region !== "nam") return false;
     if (categoryFilter === "ai" && v.engine !== "gemini") return false;
+    if (
+      categoryFilter === "pro" &&
+      v.engine !== "gcloud" &&
+      v.engine !== "elevenlabs" &&
+      v.engine !== "fpt"
+    ) {
+      return false;
+    }
     if (categoryFilter === "favorite" && !favoriteIds.has(v.id)) return false;
     if (!foldedSearch) return true;
     const haystack = foldVietnameseForSearch(
@@ -339,8 +404,8 @@ export function AudioSettingsPanel() {
 
   const recentSwitchVoices = recentIds
     .filter((id) => id !== settings.voiceId)
-    .map((id) => VIETNAMESE_NEURAL_VOICES.find((v) => v.id === id))
-    .filter((v): v is (typeof VIETNAMESE_NEURAL_VOICES)[number] => Boolean(v))
+    .map((id) => allVoices.find((v) => v.id === id))
+    .filter((v): v is TTSVoiceOption => Boolean(v))
     .slice(0, 3);
 
   const resetVoiceFilters = () => {
@@ -380,7 +445,7 @@ export function AudioSettingsPanel() {
               className="mt-0.5 text-[11px]"
               style={{ color: "var(--reader-muted, #8A909E)" }}
             >
-              {filteredVoices.length}/{VIETNAMESE_NEURAL_VOICES.length} giọng
+              {filteredVoices.length}/{allVoices.length} giọng
               {favoriteIds.size > 0 ? ` · ${favoriteIds.size} yêu thích` : ""}
             </p>
           </div>
@@ -647,6 +712,7 @@ export function AudioSettingsPanel() {
               { id: "bac", label: "Miền Bắc" },
               { id: "nam", label: "Miền Nam" },
               { id: "ai", label: "AI Studio" },
+              { id: "pro", label: "Cao cấp" },
               {
                 id: "favorite",
                 label: `Yêu thích${favoriteIds.size > 0 ? ` (${favoriteIds.size})` : ""}`,
@@ -681,6 +747,23 @@ export function AudioSettingsPanel() {
             );
           })}
         </div>
+
+        {/* Gemini 3.8 Voice Studio Trigger */}
+        <button
+          type="button"
+          onClick={() => setStudioModalOpen(true)}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl border px-3 py-2 text-xs font-semibold transition hover:opacity-90 active:scale-[0.99]"
+          style={{
+            backgroundColor:
+              "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 12%, transparent))",
+            borderColor:
+              "color-mix(in srgb, var(--reader-accent, #CFA25F) 38%, transparent)",
+            color: "var(--reader-accent, #CFA25F)",
+          }}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span>Phòng thu giọng Gemini 3.8 · Tạo &amp; Nhân bản</span>
+        </button>
 
         {filteredVoices.length === 0 ? (
           <div
@@ -750,12 +833,20 @@ export function AudioSettingsPanel() {
                     <button
                       type="button"
                       onPointerEnter={() => {
-                        if (isActive && !selected && voice.engine !== "gemini") {
+                        if (
+                          isActive &&
+                          !selected &&
+                          (voice.engine === "tiktok" || voice.engine === "edge")
+                        ) {
                           prewarmVoiceForCurrentChunk(voice.id);
                         }
                       }}
                       onFocus={() => {
-                        if (isActive && !selected && voice.engine !== "gemini") {
+                        if (
+                          isActive &&
+                          !selected &&
+                          (voice.engine === "tiktok" || voice.engine === "edge")
+                        ) {
                           prewarmVoiceForCurrentChunk(voice.id);
                         }
                       }}
@@ -886,26 +977,38 @@ export function AudioSettingsPanel() {
                     </button>
 
                     <div className="flex shrink-0 flex-col items-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleFavorite(voice.id)}
-                        aria-label={
-                          favorite
-                            ? `Bỏ yêu thích ${voice.name}`
-                            : `Yêu thích ${voice.name}`
-                        }
-                        aria-pressed={favorite}
-                        className="rounded-lg p-1.5 transition active:scale-90"
-                        style={{
-                          color: favorite
-                            ? "var(--reader-accent, #CFA25F)"
-                            : "var(--reader-muted, #8A909E)",
-                        }}
-                      >
-                        <Star
-                          className={`h-3.5 w-3.5 ${favorite ? "fill-current" : ""}`}
-                        />
-                      </button>
+                      <div className="flex items-center gap-1">
+                        {voice.isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCustomVoice(voice.id)}
+                            aria-label={`Gỡ giọng ${voice.name}`}
+                            className="rounded-lg p-1.5 text-red-400 transition hover:bg-red-500/10 active:scale-90"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => toggleFavorite(voice.id)}
+                          aria-label={
+                            favorite
+                              ? `Bỏ yêu thích ${voice.name}`
+                              : `Yêu thích ${voice.name}`
+                          }
+                          aria-pressed={favorite}
+                          className="rounded-lg p-1.5 transition active:scale-90"
+                          style={{
+                            color: favorite
+                              ? "var(--reader-accent, #CFA25F)"
+                              : "var(--reader-muted, #8A909E)",
+                          }}
+                        >
+                          <Star
+                            className={`h-3.5 w-3.5 ${favorite ? "fill-current" : ""}`}
+                          />
+                        </button>
+                      </div>
                       <button
                         type="button"
                         onClick={() => handlePreview(voice.id)}
@@ -1069,6 +1172,98 @@ export function AudioSettingsPanel() {
                     type="button"
                     onClick={() => {
                       void updateSettings({ geminiModelMode: opt.id });
+                    }}
+                    className="rounded-xl border px-2 py-2 text-center transition"
+                    style={{
+                      backgroundColor: active
+                        ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))"
+                        : "transparent",
+                      borderColor: active
+                        ? "var(--reader-accent, #CFA25F)"
+                        : "var(--reader-border, #2A2F3A)",
+                    }}
+                  >
+                    <div
+                      className="text-[11px] font-semibold"
+                      style={{
+                        color: active
+                          ? "var(--reader-accent, #CFA25F)"
+                          : "var(--reader-text, #D4D7DF)",
+                      }}
+                    >
+                      {opt.label}
+                    </div>
+                    <div
+                      className="text-[10px]"
+                      style={{ color: "var(--reader-muted, #8A909E)" }}
+                    >
+                      {opt.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="flex cursor-pointer items-center justify-between gap-3 pt-1">
+              <div>
+                <div className="text-xs font-semibold">
+                  Phát trực tiếp siêu nhanh (Streaming TTS)
+                </div>
+                <p
+                  className="mt-0.5 text-[11px]"
+                  style={{ color: "var(--reader-muted, #8A909E)" }}
+                >
+                  Cất tiếng ngay từ chunk PCM đầu tiên (&lt;1s), tự lưu WAV sau khi đọc xong.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.geminiStreaming !== false}
+                onChange={(e) => {
+                  void updateSettings({ geminiStreaming: e.target.checked });
+                }}
+                className="h-4 w-4 shrink-0 cursor-pointer"
+                style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
+              />
+            </label>
+          </div>
+        )}
+
+        {selectedVoice.engine === "gcloud" && (
+          <div
+            className="space-y-2 border-t pt-3"
+            style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
+          >
+            <div className="text-xs font-semibold">
+              Chất lượng Google Cloud TTS
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {(
+                [
+                  {
+                    id: "chirp3-hd",
+                    label: "Chirp 3: HD",
+                    hint: "Tự nhiên nhất",
+                  },
+                  {
+                    id: "neural2",
+                    label: "Neural2",
+                    hint: "Ổn định & tiết kiệm",
+                  },
+                ] as Array<{
+                  id: GoogleCloudTTSTier;
+                  label: string;
+                  hint: string;
+                }>
+              ).map((opt) => {
+                const active =
+                  (settings.googleCloudTier ?? "chirp3-hd") === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      void updateSettings({ googleCloudTier: opt.id });
                     }}
                     className="rounded-xl border px-2 py-2 text-center transition"
                     style={{
@@ -1725,6 +1920,14 @@ export function AudioSettingsPanel() {
           />
         </label>
       </div>
+      <GeminiVoiceStudioModal
+        open={studioModalOpen}
+        onClose={() => setStudioModalOpen(false)}
+        onSelectVoice={(voiceId) => {
+          setCustomGeminiVoices(loadCustomGeminiVoices());
+          handleSelectVoice(voiceId);
+        }}
+      />
     </div>
   );
 }

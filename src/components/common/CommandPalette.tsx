@@ -18,8 +18,10 @@ import {
 import { dispatchSettingsUpdated } from "@/components/reader/AppProviders";
 import { getAllNovels, getRecentProgress, saveSettings } from "@/lib/db/database";
 import { useTTS } from "@/lib/tts/TTSContext";
+import { loadCustomGeminiVoices } from "@/lib/tts/voicePreferences";
 import {
   READER_THEMES,
+  resolveVoiceSpec,
   THEME_ORDER,
   VIETNAMESE_NEURAL_VOICES,
   type Novel,
@@ -151,7 +153,12 @@ export function CommandPalette() {
       };
     });
 
-    const voiceItems: PaletteItem[] = VIETNAMESE_NEURAL_VOICES.map((v) => ({
+    const customVoices = open ? loadCustomGeminiVoices() : [];
+    const combinedVoices = [
+      ...customVoices.map((v) => resolveVoiceSpec(v.id, customVoices)),
+      ...VIETNAMESE_NEURAL_VOICES,
+    ];
+    const voiceItems: PaletteItem[] = combinedVoices.map((v) => ({
       id: `voice:${v.id}`,
       group: "Giọng đọc",
       title: v.name,
@@ -217,7 +224,7 @@ export function CommandPalette() {
     }
 
     return [...novelItems, ...actionItems, ...themeItems, ...voiceItems];
-  }, [isActive, isPlaying, novels, progressMap, router, togglePlay, updateSettings]);
+  }, [isActive, isPlaying, novels, open, progressMap, router, togglePlay, updateSettings]);
 
   const filtered = useMemo(() => {
     const q = foldVi(query.trim());

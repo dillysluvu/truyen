@@ -21,19 +21,23 @@ export interface EdgeTTSExtraOptions {
   googleCloudApiKey?: string;
   azureSpeechKey?: string;
   azureSpeechRegion?: string;
+  elevenLabsApiKey?: string;
+  fptAiApiKey?: string;
+  stream?: boolean;
   onResponseHeaders?: (headers: Headers) => void;
+}
+
+export interface EdgeTTSStreamResult {
+  response: Response;
+  isPcmStream: boolean;
+  headers: Headers;
 }
 
 export class EdgeTTSAdapter implements TTSAdapter {
   readonly id: TTSProviderId = "edge-tts";
   readonly label = "Microsoft Edge Neural TTS";
 
-  async synthesizeToBlob(
-    text: string,
-    settings: TTSSettings,
-    signal?: AbortSignal,
-    extra?: EdgeTTSExtraOptions
-  ): Promise<Blob> {
+  private buildHeaders(extra?: EdgeTTSExtraOptions): Record<string, string> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
@@ -49,19 +53,83 @@ export class EdgeTTSAdapter implements TTSAdapter {
     if (extra?.azureSpeechRegion?.trim()) {
       headers["x-azure-speech-region"] = extra.azureSpeechRegion.trim();
     }
+    if (extra?.elevenLabsApiKey?.trim()) {
+      headers["x-elevenlabs-api-key"] = extra.elevenLabsApiKey.trim();
+    }
+    if (extra?.fptAiApiKey?.trim()) {
+      headers["x-fpt-ai-key"] = extra.fptAiApiKey.trim();
+    }
+    return headers;
+  }
 
+  private buildBody(
+    text: string,
+    settings: TTSSettings,
+    stream: boolean
+  ): string {
+    return JSON.stringify({
+      text,
+      voice: settings.voiceId,
+      rate: settings.rate,
+      pitch: settings.pitch,
+      style: settings.narrationStyle ?? "natural",
+      dialogue: Boolean(settings.dialogueMode),
+      geminiModel: settings.geminiModelMode ?? "auto",
+      googleCloudTier: settings.googleCloudTier ?? "chirp3-hd",
+      ...(stream ? { stream: true } : {}),
+    });
+  }
+
+  async synthesizeStream(
+    text: string,
+    settings: TTSSettings,
+    signal?: AbortSignal,
+    extra?: EdgeTTSExtraOptions
+  ): Promise<EdgeTTSStreamResult> {
     const response = await fetch("/api/tts", {
       method: "POST",
-      headers,
-      body: JSON.stringify({
-        text,
-        voice: settings.voiceId,
-        rate: settings.rate,
-        pitch: settings.pitch,
-        style: settings.narrationStyle ?? "natural",
-        dialogue: Boolean(settings.dialogueMode),
-        geminiModel: settings.geminiModelMode ?? "auto",
-      }),
+      headers: this.buildHeaders(extra),
+      body: this.buildBody(text, settings, Boolean(extra?.stream)),
+      signal,
+    });
+
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const errJson = (await response.json()) as { error?: string };
+        if (errJson?.error) {
+          detail = errJson.error;
+        }
+      } catch {
+        // ignore JSON parse failure
+      }
+      throw new Error(detail);
+    }
+
+    const isPcmStream =
+      response.headers.get("x-tts-stream") === "1" ||
+      (response.headers.get("content-type") ?? "")
+        .toLowerCase()
+        .includes("audio/l16");
+
+    extra?.onResponseHeaders?.(response.headers);
+    return {
+      response,
+      isPcmStream,
+      headers: response.headers,
+    };
+  }
+
+  async synthesizeToBlob(
+    text: string,
+    settings: TTSSettings,
+    signal?: AbortSignal,
+    extra?: EdgeTTSExtraOptions
+  ): Promise<Blob> {
+    const response = await fetch("/api/tts", {
+      method: "POST",
+      headers: this.buildHeaders(extra),
+      body: this.buildBody(text, settings, false),
       signal,
     });
 

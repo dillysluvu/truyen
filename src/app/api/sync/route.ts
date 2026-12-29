@@ -25,6 +25,8 @@ const REDACTED_KEYS = new Set([
   "googleCloudApiKey",
   "azureSpeechKey",
   "azureSpeechRegion",
+  "elevenLabsApiKey",
+  "fptAiApiKey",
   "id",
   "updatedAt",
 ]);

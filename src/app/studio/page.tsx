@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { BrandLogo } from "@/components/common/BrandLogo";
 import { MarkdownText } from "@/components/common/MarkdownText";
+import { GeminiVoiceStudioModal } from "@/components/audio/GeminiVoiceStudioModal";
 import AddNovelModal from "@/components/library/AddNovelModal";
 import ManageNovelModal from "@/components/library/ManageNovelModal";
 import { SEED_NOVELS } from "@/data/seedNovels";
@@ -83,6 +84,11 @@ export default function StudioPage() {
   const [azureKeyInput, setAzureKeyInput] = useState("");
   const [azureRegionInput, setAzureRegionInput] = useState("southeastasia");
   const [savingAzure, setSavingAzure] = useState(false);
+  const [elevenLabsKeyInput, setElevenLabsKeyInput] = useState("");
+  const [savingElevenLabs, setSavingElevenLabs] = useState(false);
+  const [fptAiKeyInput, setFptAiKeyInput] = useState("");
+  const [savingFptAi, setSavingFptAi] = useState(false);
+  const [voiceStudioOpen, setVoiceStudioOpen] = useState(false);
 
   // Quick cross-device sync code state
   const [generatedSyncCode, setGeneratedSyncCode] = useState("");
@@ -141,6 +147,8 @@ export default function StudioPage() {
     setGoogleTtsKeyInput(currentSettings.googleCloudApiKey ?? "");
     setAzureKeyInput(currentSettings.azureSpeechKey ?? "");
     setAzureRegionInput(currentSettings.azureSpeechRegion || "southeastasia");
+    setElevenLabsKeyInput(currentSettings.elevenLabsApiKey ?? "");
+    setFptAiKeyInput(currentSettings.fptAiApiKey ?? "");
 
     if (typeof document !== "undefined") {
       document.documentElement.setAttribute(
@@ -434,6 +442,42 @@ export default function StudioPage() {
       );
     } finally {
       setSavingAzure(false);
+    }
+  };
+
+  const handleSaveElevenLabs = async () => {
+    setSavingElevenLabs(true);
+    try {
+      const updated = await saveSettings({
+        elevenLabsApiKey: elevenLabsKeyInput.trim(),
+      });
+      setSettings(updated);
+      notify(
+        "success",
+        elevenLabsKeyInput.trim()
+          ? "Đã lưu khóa ElevenLabs Multilingual cục bộ trên thiết bị."
+          : "Đã xóa khóa ElevenLabs khỏi thiết bị."
+      );
+    } finally {
+      setSavingElevenLabs(false);
+    }
+  };
+
+  const handleSaveFptAi = async () => {
+    setSavingFptAi(true);
+    try {
+      const updated = await saveSettings({
+        fptAiApiKey: fptAiKeyInput.trim(),
+      });
+      setSettings(updated);
+      notify(
+        "success",
+        fptAiKeyInput.trim()
+          ? "Đã lưu khóa FPT.AI Voices cục bộ trên thiết bị."
+          : "Đã xóa khóa FPT.AI khỏi thiết bị."
+      );
+    } finally {
+      setSavingFptAi(false);
     }
   };
 
@@ -1507,14 +1551,28 @@ export default function StudioPage() {
                   </button>
                 </div>
               </div>
-              <p
-                className="mt-2.5 text-xs leading-relaxed"
-                style={{ color: "var(--reader-muted, #848B98)" }}
-              >
-                {settings?.geminiApiKey
-                  ? "Đã cấu hình khóa Gemini cá nhân cục bộ trên thiết bị này."
-                  : "Lưu 100% cục bộ trong IndexedDB để tóm tắt chương & giải thích thuật ngữ không giới hạn."}
-              </p>
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <p
+                  className="text-xs leading-relaxed"
+                  style={{ color: "var(--reader-muted, #848B98)" }}
+                >
+                  {settings?.geminiApiKey
+                    ? "Đã cấu hình khóa Gemini cá nhân cục bộ trên thiết bị này."
+                    : "Lưu 100% cục bộ trong IndexedDB để tóm tắt chương & giải thích thuật ngữ không giới hạn."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setVoiceStudioOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition hover:opacity-90"
+                  style={{
+                    borderColor: "var(--reader-accent, #D99B52)",
+                    color: "var(--reader-accent, #D99B52)",
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Phòng thu giọng Gemini 3.8
+                </button>
+              </div>
             </div>
 
             {/* Azure Speech F0 Setup Card */}
@@ -1605,7 +1663,7 @@ export default function StudioPage() {
                     style={{ color: "var(--reader-accent, #D99B52)" }}
                   />
                   <span>
-                    Google Cloud TTS Neural2 (1 triệu ký tự/tháng · &lt;250ms)
+                    Google Cloud TTS Chirp 3: HD &amp; Neural2 (1 triệu ký tự/tháng)
                   </span>
                 </label>
                 <div className="flex flex-col gap-2 sm:flex-row">
@@ -1639,8 +1697,112 @@ export default function StudioPage() {
                 style={{ color: "var(--reader-muted, #848B98)" }}
               >
                 {settings?.googleCloudApiKey
-                  ? "Đã kích hoạt Google Cloud Neural2 (vi-VN-Neural2-A/D) cục bộ — 1 triệu ký tự miễn phí/tháng."
-                  : "Lưu 100% cục bộ trong IndexedDB (không bao giờ đồng bộ ra ngoài). Kết hợp Azure F0 cho tổng cộng 1,5 triệu ký tự Neural Việt/tháng."}
+                  ? "Đã kích hoạt Google Cloud Chirp 3: HD (tự dự phòng vi-VN-Neural2-A/D nếu lỗi) cục bộ."
+                  : "Lưu 100% cục bộ trong IndexedDB (không bao giờ đồng bộ ra ngoài). Hỗ trợ Chirp 3: HD & Neural2 tiếng Việt."}
+              </p>
+            </div>
+
+            {/* ElevenLabs Multilingual v2 Setup Card */}
+            <div
+              className="flex flex-col justify-between rounded-2xl border p-4"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <div className="space-y-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Volume2
+                    className="h-3.5 w-3.5"
+                    style={{ color: "var(--reader-accent, #D99B52)" }}
+                  />
+                  <span>ElevenLabs Multilingual v2 (Giọng điện ảnh)</span>
+                </label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="password"
+                    value={elevenLabsKeyInput}
+                    onChange={(e) => setElevenLabsKeyInput(e.target.value)}
+                    placeholder="ElevenLabs API Key..."
+                    aria-label="ElevenLabs API Key"
+                    className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
+                    style={{
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: "var(--reader-text, #C4C8D0)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveElevenLabs()}
+                    disabled={savingElevenLabs}
+                    className="shrink-0 rounded-full px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+                    style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                  >
+                    {savingElevenLabs ? "Đang lưu..." : "Lưu khóa"}
+                  </button>
+                </div>
+              </div>
+              <p
+                className="mt-2.5 text-xs leading-relaxed"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                {settings?.elevenLabsApiKey
+                  ? "Đã kích hoạt ElevenLabs Multilingual v2 cục bộ trên thiết bị."
+                  : "Lưu 100% cục bộ trong IndexedDB (không đồng bộ ra ngoài). Dùng cho các giọng Rachel & Adam."}
+              </p>
+            </div>
+
+            {/* FPT.AI Voices v5 Setup Card */}
+            <div
+              className="flex flex-col justify-between rounded-2xl border p-4"
+              style={{
+                backgroundColor: "var(--reader-bg, #16171A)",
+                borderColor: "var(--reader-border, #2E313B)",
+              }}
+            >
+              <div className="space-y-2">
+                <label className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Volume2
+                    className="h-3.5 w-3.5"
+                    style={{ color: "var(--reader-accent, #D99B52)" }}
+                  />
+                  <span>FPT.AI Voices (Thuần Việt · Ban Mai / Lê Minh)</span>
+                </label>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="password"
+                    value={fptAiKeyInput}
+                    onChange={(e) => setFptAiKeyInput(e.target.value)}
+                    placeholder="FPT.AI API Key..."
+                    aria-label="FPT.AI API Key"
+                    className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
+                    style={{
+                      backgroundColor:
+                        "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                      borderColor: "var(--reader-border, #2E313B)",
+                      color: "var(--reader-text, #C4C8D0)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveFptAi()}
+                    disabled={savingFptAi}
+                    className="shrink-0 rounded-full px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+                    style={{ backgroundColor: "var(--reader-accent, #D99B52)" }}
+                  >
+                    {savingFptAi ? "Đang lưu..." : "Lưu khóa"}
+                  </button>
+                </div>
+              </div>
+              <p
+                className="mt-2.5 text-xs leading-relaxed"
+                style={{ color: "var(--reader-muted, #848B98)" }}
+              >
+                {settings?.fptAiApiKey
+                  ? "Đã kích hoạt FPT.AI Voices (Ban Mai, Linh San, Lê Minh, Gia Hào) cục bộ."
+                  : "Lưu 100% cục bộ trong IndexedDB (không đồng bộ ra ngoài). Phát âm Hán-Việt chuẩn xác."}
               </p>
             </div>
           </div>
@@ -1825,6 +1987,21 @@ export default function StudioPage() {
         onChanged={async (msg) => {
           await refreshData();
           notify("success", msg);
+        }}
+      />
+      <GeminiVoiceStudioModal
+        open={voiceStudioOpen}
+        onClose={() => setVoiceStudioOpen(false)}
+        geminiApiKey={apiKeyInput}
+        onSelectVoice={(voiceId) => {
+          void (async () => {
+            const current = await getSettings();
+            const updated = await saveSettings({
+              tts: { ...current.tts, voiceId, provider: "edge-tts", pitch: 0 },
+            });
+            setSettings(updated);
+            notify("success", "Đã lưu & chọn giọng Gemini 3.8 mới.");
+          })();
         }}
       />
     </div>

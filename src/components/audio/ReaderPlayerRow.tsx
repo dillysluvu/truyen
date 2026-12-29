@@ -16,9 +16,14 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { VIETNAMESE_NEURAL_VOICES } from "@/types/novel";
+import {
+  resolveVoiceSpec,
+  VIETNAMESE_NEURAL_VOICES,
+  type CustomGeminiVoice,
+} from "@/types/novel";
 import { useTTS } from "@/lib/tts/TTSContext";
 import {
+  loadCustomGeminiVoices,
   loadFavoriteVoices,
   loadRecentVoices,
   recordRecentVoice,
@@ -91,7 +96,17 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
   const [voiceMenuOpen, setVoiceMenuOpen] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [recentIds, setRecentIds] = useState<string[]>([]);
+  const [customVoices, setCustomVoices] = useState<CustomGeminiVoice[]>([]);
   const popoverWrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const syncCustom = () => setCustomVoices(loadCustomGeminiVoices());
+    syncCustom();
+    window.addEventListener("truyenam:custom-voices-updated", syncCustom);
+    return () => {
+      window.removeEventListener("truyenam:custom-voices-updated", syncCustom);
+    };
+  }, []);
 
   useEffect(() => {
     if (!voiceMenuOpen) return;
@@ -119,9 +134,11 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
 
   if (!isActive || !activeNovel || !activeChapter) return null;
 
-  const voiceSpec = VIETNAMESE_NEURAL_VOICES.find(
-    (v) => v.id === settings.voiceId
-  );
+  const allVoices = [
+    ...customVoices.map((v) => resolveVoiceSpec(v.id, customVoices)),
+    ...VIETNAMESE_NEURAL_VOICES,
+  ];
+  const voiceSpec = resolveVoiceSpec(settings.voiceId, customVoices);
   const shortVoiceName = voiceSpec ? voiceSpec.name : "Giọng đọc";
   const totalParagraphs = Math.max(1, activeChapter.paragraphs.length);
   const remainingWords = activeChapter.paragraphs
@@ -134,7 +151,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
 
   const favoriteSet = new Set(favoriteIds);
   const recentSet = new Set(recentIds);
-  const orderedVoices = [...VIETNAMESE_NEURAL_VOICES].sort((a, b) => {
+  const orderedVoices = [...allVoices].sort((a, b) => {
     const aSel = a.id === settings.voiceId ? 2 : 0;
     const bSel = b.id === settings.voiceId ? 2 : 0;
     if (aSel !== bSel) return bSel - aSel;
@@ -148,7 +165,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
   });
 
   const handleQuickSelectVoice = (voiceId: string) => {
-    const target = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+    const target = allVoices.find((v) => v.id === voiceId);
     if (!target) return;
     stopPreview();
     setRecentIds(recordRecentVoice(target.id));
@@ -167,7 +184,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
       stopPreview();
       return;
     }
-    const target = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId);
+    const target = allVoices.find((v) => v.id === voiceId);
     const pitch = target?.engine === "edge" ? settings.pitch : 0;
     void previewVoice(voiceId, settings.rate, pitch);
   };

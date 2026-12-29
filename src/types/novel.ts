@@ -248,6 +248,8 @@ export interface ReaderSettings {
   googleCloudApiKey?: string; // Optional user-supplied Google Cloud TTS key (stored locally)
   azureSpeechKey?: string; // Optional user-supplied Azure Speech F0 key (stored locally)
   azureSpeechRegion?: string; // Optional Azure Speech region (default "southeastasia")
+  elevenLabsApiKey?: string; // Optional user-supplied ElevenLabs API key (stored locally)
+  fptAiApiKey?: string; // Optional user-supplied FPT.AI API key (stored locally)
   tts: TTSSettings;
   updatedAt: number;
 }
@@ -258,6 +260,8 @@ export type AmbientSoundMode = "off" | "rain" | "wind" | "fireplace";
 
 export type GeminiTTSModelMode = "auto" | "flash" | "flash-lite";
 
+export type GoogleCloudTTSTier = "chirp3-hd" | "neural2";
+
 export const DEFAULT_TTS_SETTINGS: TTSSettings = {
   provider: "edge-tts",
   voiceId: "tiktok-huong",
@@ -266,6 +270,8 @@ export const DEFAULT_TTS_SETTINGS: TTSSettings = {
   narrationStyle: "natural",
   dialogueMode: false,
   geminiModelMode: "auto",
+  geminiStreaming: true,
+  googleCloudTier: "chirp3-hd",
   ambientMode: "off",
   ambientVolume: 0.15,
   autoAdvanceChapter: true,
@@ -290,6 +296,8 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   googleCloudApiKey: "",
   azureSpeechKey: "",
   azureSpeechRegion: "southeastasia",
+  elevenLabsApiKey: "",
+  fptAiApiKey: "",
   tts: DEFAULT_TTS_SETTINGS,
   updatedAt: 0,
 };
@@ -410,6 +418,28 @@ export type TTSProviderId =
 
 export type VoiceRegion = "bac" | "trung" | "nam" | "quoc-te";
 
+export type VoiceEngine =
+  | "edge"
+  | "tiktok"
+  | "gemini"
+  | "gcloud"
+  | "elevenlabs"
+  | "fpt";
+
+export interface CustomGeminiVoice {
+  /** Local app ID: "gemini-custom:<voice_...>" or "gemini-ext:<upstream_id>" */
+  id: string;
+  /** Upstream Gemini Voices API ID */
+  upstreamId: string;
+  name: string;
+  gender: "female" | "male";
+  voiceType: "prebuilt" | "prompted" | "replicated";
+  description: string;
+  baseVoice?: string;
+  languageCode?: string;
+  createdAt: number;
+}
+
 export interface TTSVoiceOption {
   id: string;
   name: string;
@@ -420,21 +450,31 @@ export interface TTSVoiceOption {
   provider: TTSProviderId;
   badge?: string;
   description: string;
-  /** True với các giọng thuần Việt (TikTok Native VN / Gemini AI Studio) */
+  /** True với các giọng thuần Việt (TikTok Native VN / Gemini AI Studio / FPT.AI) */
   nativeVietnamese: boolean;
   /** Thể loại truyện gợi ý cho giọng đọc này */
   recommendedGenres?: string[];
   /** Thông số đã tinh chỉnh riêng cho giọng này khi đọc truyện chữ */
   recommendedRate: number;
   recommendedPitch: number;
-  /** "edge" = Microsoft Edge Neural (MP3, chỉnh tốc độ/cao độ phía server); "tiktok" = Native VN Neural (MP3, tốc độ phía trình phát); "gemini" = Gemini Studio TTS (WAV, tốc độ phía trình phát) */
-  engine: "edge" | "tiktok" | "gemini";
+  /** Engine backend: edge, tiktok, gemini, gcloud (Chirp 3 HD / Neural2), elevenlabs, fpt */
+  engine: VoiceEngine;
   /** Exact TikTok neural voice ID when engine === "tiktok" */
   tiktokVoice?: string;
   /** Exact Microsoft Edge Neural voice ShortName when engine === "edge" */
   edgeVoice?: string;
-  /** Exact Google Extended Voice Library ID when engine === "gemini" */
+  /** Exact Google Extended Voice Library ID / custom voice_... when engine === "gemini" */
   geminiVoice?: string;
+  /** Exact Google Cloud TTS voice name (e.g. vi-VN-Chirp3-HD-Kore) when engine === "gcloud" */
+  gcloudVoice?: string;
+  /** Exact ElevenLabs voice ID when engine === "elevenlabs" */
+  elevenLabsVoiceId?: string;
+  /** Exact FPT.AI voice slug (e.g. banmai) when engine === "fpt" */
+  fptVoice?: string;
+  /** True for user-created or saved Extended Library Gemini voices */
+  isCustom?: boolean;
+  /** Gemini Voices API origin type */
+  voiceType?: "prebuilt" | "prompted" | "replicated";
   /** Baseline Vietnamese audiobook speech_metadata.style prompt */
   defaultStyle?: string;
 }
@@ -586,6 +626,246 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     defaultStyle:
       "warm resonant northern Vietnamese male audiobook narrator, steady poised storytelling flow for wuxia and xianxia, crisp brief comma beats, clear sentence cadence, subtle natural character distinction in dialogue without overacting, smooth Sino-Vietnamese phrasing, not stiff or broadcaster style",
   },
+  // +4 Gemini 3.8 Studio prebuilt voices
+  {
+    id: "gemini-sulafat",
+    name: "Nữ Bắc · Ấm Dịu AI",
+    gender: "female",
+    region: "bac",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "AI Studio",
+    description: "Giọng nữ Sulafat ấm dịu, sâu lắng của Gemini 3.8 TTS, hợp văn học & ngôn tình đêm khuya",
+    nativeVietnamese: true,
+    recommendedGenres: ["Ngôn tình", "Đêm khuya"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "gemini",
+    geminiVoice: "Sulafat",
+    voiceType: "prebuilt",
+    defaultStyle:
+      "warm gentle Vietnamese female audiobook narrator, soothing steady phrasing, natural soft sentence endings, smooth Sino-Vietnamese diction, intimate studio quality",
+  },
+  {
+    id: "gemini-vindemiatrix",
+    name: "Nữ Nam · Nhẹ Nhàng AI",
+    gender: "female",
+    region: "nam",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "AI Studio",
+    description: "Giọng nữ Vindemiatrix mềm mại, tinh tế của Gemini 3.8 TTS, giàu cảm xúc hội thoại",
+    nativeVietnamese: true,
+    recommendedGenres: ["Ngôn tình", "Cổ trang"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "gemini",
+    geminiVoice: "Vindemiatrix",
+    voiceType: "prebuilt",
+    defaultStyle:
+      "soft delicate southern Vietnamese female audiobook narrator, fluid conversational grace, crisp brief comma pauses, gentle expressive nuance on dialogue",
+  },
+  {
+    id: "gemini-charon",
+    name: "Nam Bắc · Đĩnh Đạc AI",
+    gender: "male",
+    region: "bac",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "AI Studio",
+    description: "Giọng nam Charon rõ nét, đĩnh đạc của Gemini 3.8 TTS, chuẩn sắc thái kể chuyện kiếm hiệp",
+    nativeVietnamese: true,
+    recommendedGenres: ["Kiếm hiệp", "Lịch sử"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "gemini",
+    geminiVoice: "Charon",
+    voiceType: "prebuilt",
+    defaultStyle:
+      "poised informative northern Vietnamese male audiobook narrator, dignified measured pacing, clear authoritative Sino-Vietnamese articulation, crisp punctuation cadence",
+  },
+  {
+    id: "gemini-enceladus",
+    name: "Nam Nam · Truyền Thần AI",
+    gender: "male",
+    region: "nam",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "AI Studio",
+    description: "Giọng nam Enceladus hơi thở nhẹ tự nhiên của Gemini 3.8 TTS, rất cuốn cho tiên hiệp dài tập",
+    nativeVietnamese: true,
+    recommendedGenres: ["Tiên hiệp", "Huyền huyễn"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "gemini",
+    geminiVoice: "Enceladus",
+    voiceType: "prebuilt",
+    defaultStyle:
+      "breathy expressive southern Vietnamese male audiobook narrator, immersive atmospheric storytelling, fluid emotional phrasing for long xianxia chapters",
+  },
+  // +4 Google Cloud Chirp 3: HD voices
+  {
+    id: "gcloud-chirp3-kore",
+    name: "Nữ Bắc · Chirp 3 HD",
+    gender: "female",
+    region: "bac",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Chirp 3 HD",
+    description: "Google Cloud Chirp 3: HD sắc nét, tự nhiên vượt trội so với Neural2 (tự dự phòng Neural2 nếu lỗi)",
+    nativeVietnamese: true,
+    recommendedGenres: ["Đô thị", "Ngôn tình"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "gcloud",
+    gcloudVoice: "vi-VN-Chirp3-HD-Kore",
+  },
+  {
+    id: "gcloud-chirp3-aoede",
+    name: "Nữ Nam · Chirp 3 HD",
+    gender: "female",
+    region: "nam",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Chirp 3 HD",
+    description: "Google Cloud Chirp 3: HD giọng nữ thoáng sáng, tự nhiên mượt mà cho truyện dài",
+    nativeVietnamese: true,
+    recommendedGenres: ["Ngôn tình", "Đời thường"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "gcloud",
+    gcloudVoice: "vi-VN-Chirp3-HD-Aoede",
+  },
+  {
+    id: "gcloud-chirp3-charon",
+    name: "Nam Bắc · Chirp 3 HD",
+    gender: "male",
+    region: "bac",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Chirp 3 HD",
+    description: "Google Cloud Chirp 3: HD giọng nam rõ ràng, dày dặn, rất hợp tiên hiệp & kiếm hiệp",
+    nativeVietnamese: true,
+    recommendedGenres: ["Tiên hiệp", "Kiếm hiệp"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "gcloud",
+    gcloudVoice: "vi-VN-Chirp3-HD-Charon",
+  },
+  {
+    id: "gcloud-chirp3-orus",
+    name: "Nam Bắc · Dứt Khoát HD",
+    gender: "male",
+    region: "bac",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Chirp 3 HD",
+    description: "Google Cloud Chirp 3: HD giọng nam Orus rắn rỏi, dứt khoát cho cảnh giao chiến kịch tính",
+    nativeVietnamese: true,
+    recommendedGenres: ["Huyền huyễn", "Hành động"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "gcloud",
+    gcloudVoice: "vi-VN-Chirp3-HD-Orus",
+  },
+  // +4 FPT.AI Voices (Thuần Việt)
+  {
+    id: "fpt-banmai",
+    name: "Ban Mai · Nữ Bắc",
+    gender: "female",
+    region: "bac",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "FPT.AI",
+    description: "Giọng nữ miền Bắc kinh điển của FPT.AI, phát âm Hán-Việt chuẩn xác (cần khóa FPT.AI)",
+    nativeVietnamese: true,
+    recommendedGenres: ["Ngôn tình", "Văn học"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "fpt",
+    fptVoice: "banmai",
+  },
+  {
+    id: "fpt-linhsan",
+    name: "Linh San · Nữ Nam",
+    gender: "female",
+    region: "nam",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "FPT.AI",
+    description: "Giọng nữ miền Nam ngọt dịu của FPT.AI, dễ nghe nhiều giờ liền (cần khóa FPT.AI)",
+    nativeVietnamese: true,
+    recommendedGenres: ["Ngôn tình", "Đô thị"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "fpt",
+    fptVoice: "linhsan",
+  },
+  {
+    id: "fpt-leminh",
+    name: "Lê Minh · Nam Bắc",
+    gender: "male",
+    region: "bac",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "FPT.AI",
+    description: "Giọng nam miền Bắc trầm tĩnh của FPT.AI, hợp tiên hiệp & kiếm hiệp (cần khóa FPT.AI)",
+    nativeVietnamese: true,
+    recommendedGenres: ["Tiên hiệp", "Kiếm hiệp"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "fpt",
+    fptVoice: "leminh",
+  },
+  {
+    id: "fpt-giahao",
+    name: "Gia Hào · Nam Nam",
+    gender: "male",
+    region: "nam",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "FPT.AI",
+    description: "Giọng nam miền Nam ấm sáng của FPT.AI, kể chuyện tự nhiên (cần khóa FPT.AI)",
+    nativeVietnamese: true,
+    recommendedGenres: ["Đô thị", "Đời thường"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "fpt",
+    fptVoice: "giahao",
+  },
+  // +2 ElevenLabs Multilingual v2 voices
+  {
+    id: "elevenlabs-rachel",
+    name: "Rachel · Đa Ngôn Ngữ",
+    gender: "female",
+    region: "quoc-te",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "ElevenLabs",
+    description: "ElevenLabs Multilingual v2 giọng nữ mịn ấm, giàu biểu cảm điện ảnh (cần khóa ElevenLabs)",
+    nativeVietnamese: false,
+    recommendedGenres: ["Văn học", "Ngôn tình"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "elevenlabs",
+    elevenLabsVoiceId: "21m00Tcm4TlvDq8ikWAM",
+  },
+  {
+    id: "elevenlabs-adam",
+    name: "Adam · Đa Ngôn Ngữ",
+    gender: "male",
+    region: "quoc-te",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "ElevenLabs",
+    description: "ElevenLabs Multilingual v2 giọng nam trầm vang kiểu audiobook quốc tế (cần khóa ElevenLabs)",
+    nativeVietnamese: false,
+    recommendedGenres: ["Kiếm hiệp", "Khoa huyễn"],
+    recommendedRate: 1.05,
+    recommendedPitch: 0,
+    engine: "elevenlabs",
+    elevenLabsVoiceId: "pNInz6obpgDQGcFmaJgB",
+  },
 ];
 
 export const DEFAULT_VOICE_ID = "tiktok-huong";
@@ -623,8 +903,106 @@ export const LEGACY_VOICE_MAP: Record<string, string> = {
   "gemini-Puck": "pro-nam-bac-am",
 };
 
+const DYNAMIC_GEMINI_VOICE_RE = /^gemini-(?:custom|ext):[A-Za-z0-9_.:-]{2,128}$/;
+
+export function isDynamicGeminiVoiceId(id: string | undefined): boolean {
+  return !!id && DYNAMIC_GEMINI_VOICE_RE.test(id.trim());
+}
+
+export function extractDynamicGeminiUpstreamId(id: string): string | null {
+  const trimmed = id.trim();
+  if (!DYNAMIC_GEMINI_VOICE_RE.test(trimmed)) return null;
+  const idx = trimmed.indexOf(":");
+  return idx >= 0 ? trimmed.slice(idx + 1) : null;
+}
+
+export function getVoiceEngineForId(voiceId: string): VoiceEngine {
+  if (isDynamicGeminiVoiceId(voiceId)) return "gemini";
+  return (
+    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine ?? "tiktok"
+  );
+}
+
+export function resolveVoiceSpec(
+  voiceId: string,
+  customVoices?: CustomGeminiVoice[]
+): TTSVoiceOption {
+  const trimmed = voiceId.trim();
+  const staticMatch = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === trimmed);
+  if (staticMatch) return staticMatch;
+
+  const customMatch = customVoices?.find((v) => v.id === trimmed);
+  if (customMatch) {
+    return {
+      id: customMatch.id,
+      name: customMatch.name,
+      gender: customMatch.gender,
+      region: customMatch.languageCode?.toLowerCase().startsWith("vi")
+        ? "bac"
+        : "quoc-te",
+      locale: customMatch.languageCode || "vi-VN",
+      provider: "edge-tts",
+      badge:
+        customMatch.voiceType === "replicated"
+          ? "Nhân bản"
+          : customMatch.voiceType === "prompted"
+            ? "Tự tạo"
+            : "Mở rộng",
+      description:
+        customMatch.description ||
+        "Giọng Gemini 3.8 tùy chỉnh từ Phòng thu giọng AI",
+      nativeVietnamese: true,
+      recommendedRate: 1.05,
+      recommendedPitch: 0,
+      engine: "gemini",
+      geminiVoice: customMatch.upstreamId,
+      isCustom: true,
+      voiceType: customMatch.voiceType,
+      defaultStyle:
+        "warm natural Vietnamese audiobook narrator, clear diction, poised storytelling cadence",
+    };
+  }
+
+  const upstreamId = extractDynamicGeminiUpstreamId(trimmed);
+  if (upstreamId) {
+    const isCustom = trimmed.startsWith("gemini-custom:");
+    return {
+      id: trimmed,
+      name: isCustom ? "Giọng AI tùy chỉnh" : `Gemini · ${upstreamId}`,
+      gender: "female",
+      region: "bac",
+      locale: "vi-VN",
+      provider: "edge-tts",
+      badge: isCustom ? "Tự tạo" : "Mở rộng",
+      description: "Giọng Gemini 3.8 tùy chỉnh / Kho giọng mở rộng",
+      nativeVietnamese: true,
+      recommendedRate: 1.05,
+      recommendedPitch: 0,
+      engine: "gemini",
+      geminiVoice: upstreamId,
+      isCustom: true,
+      voiceType: isCustom ? "prompted" : "prebuilt",
+      defaultStyle:
+        "warm natural Vietnamese audiobook narrator, clear diction, poised storytelling cadence",
+    };
+  }
+
+  const mapped = LEGACY_VOICE_MAP[trimmed];
+  if (mapped) {
+    const mappedMatch = VIETNAMESE_NEURAL_VOICES.find((v) => v.id === mapped);
+    if (mappedMatch) return mappedMatch;
+  }
+
+  return VIETNAMESE_NEURAL_VOICES.find((v) => v.id === DEFAULT_VOICE_ID)!;
+}
+
 export function isSupportedVoiceId(id: string | undefined): boolean {
-  return !!id && VIETNAMESE_NEURAL_VOICES.some((v) => v.id === id);
+  if (!id) return false;
+  const trimmed = id.trim();
+  return (
+    isDynamicGeminiVoiceId(trimmed) ||
+    VIETNAMESE_NEURAL_VOICES.some((v) => v.id === trimmed)
+  );
 }
 
 export function resolveSupportedVoiceId(id: string | undefined): string {
@@ -644,6 +1022,8 @@ export interface TTSSettings {
   narrationStyle?: NarrationStyleId;
   dialogueMode?: boolean;
   geminiModelMode?: GeminiTTSModelMode;
+  geminiStreaming?: boolean;
+  googleCloudTier?: GoogleCloudTTSTier;
   ambientMode?: AmbientSoundMode;
   ambientVolume?: number; // 0.05..0.35
   autoAdvanceChapter: boolean;

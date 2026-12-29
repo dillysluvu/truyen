@@ -218,17 +218,29 @@ describe("splitChunksByUtf8Bytes (TikTok 300-byte upstream limit)", () => {
 });
 
 describe("VIETNAMESE_NEURAL_VOICES roster & legacy mapping", () => {
-  it("exposes 9 curated voices (5 female, 4 male) with tiktok-huong as default", () => {
+  it("exposes 23 curated voices (12 female, 11 male) with tiktok-huong as default", () => {
     expect(DEFAULT_VOICE_ID).toBe("tiktok-huong");
-    expect(VIETNAMESE_NEURAL_VOICES).toHaveLength(9);
+    expect(VIETNAMESE_NEURAL_VOICES).toHaveLength(23);
     expect(
       VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "female")
-    ).toHaveLength(5);
+    ).toHaveLength(12);
     expect(
       VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "male")
-    ).toHaveLength(4);
+    ).toHaveLength(11);
     expect(VIETNAMESE_NEURAL_VOICES.map((v) => v.id)).toEqual(
-      expect.arrayContaining(["tiktok-bv074", "edge-ava", "edge-brian"])
+      expect.arrayContaining([
+        "tiktok-bv074",
+        "edge-ava",
+        "edge-brian",
+        "gemini-sulafat",
+        "gemini-charon",
+        "gcloud-chirp3-kore",
+        "gcloud-chirp3-charon",
+        "fpt-banmai",
+        "fpt-leminh",
+        "elevenlabs-rachel",
+        "elevenlabs-adam",
+      ])
     );
   });
 

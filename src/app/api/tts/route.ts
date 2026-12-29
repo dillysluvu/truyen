@@ -13,9 +13,10 @@ import {
 } from "@/lib/tts/textNormalizer";
 import {
   DEFAULT_VOICE_ID,
-  resolveSupportedVoiceId,
+  resolveVoiceSpec,
   VIETNAMESE_NEURAL_VOICES,
   type GeminiTTSModelMode,
+  type GoogleCloudTTSTier,
   type NarrationStyleId,
   type TTSVoiceOption,
 } from "@/types/novel";
@@ -24,10 +25,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 export const preferredRegion = "sin1";
-
-const VOICE_MAP = new Map<string, TTSVoiceOption>(
-  VIETNAMESE_NEURAL_VOICES.map((v) => [v.id, v])
-);
 
 const DEFAULT_VOICE = DEFAULT_VOICE_ID;
 const MAX_TEXT_LENGTH = 2000;
@@ -55,11 +52,18 @@ const GEMINI_429_COOLDOWN_MS = 5 * 60 * 1000;
 const GEMINI_FLASH_TIMEOUT_MS = 14000;
 const GEMINI_LITE_TIMEOUT_MS = 12000;
 
-type Mp3EngineId = "azure" | "gcloud" | "edge" | "tiktok" | "gtranslate";
+type Mp3EngineId =
+  | "azure"
+  | "gcloud"
+  | "elevenlabs"
+  | "fpt"
+  | "edge"
+  | "tiktok"
+  | "gtranslate";
 
 interface CachedPrimaryAudio {
   buffer: Buffer;
-  engine: "azure" | "gcloud" | "edge" | "tiktok";
+  engine: "azure" | "gcloud" | "elevenlabs" | "fpt" | "edge" | "tiktok";
 }
 
 interface CachedFallbackAudio {
@@ -173,10 +177,12 @@ function formatPitchProsody(pitch: number): string {
 }
 
 function normalizeVoice(raw: unknown): TTSVoiceOption {
-  const resolvedId = resolveSupportedVoiceId(
-    typeof raw === "string" ? raw : undefined
-  );
-  return VOICE_MAP.get(resolvedId) ?? VOICE_MAP.get(DEFAULT_VOICE)!;
+  const voiceId = typeof raw === "string" ? raw : DEFAULT_VOICE;
+  return resolveVoiceSpec(voiceId);
+}
+
+function normalizeGoogleCloudTier(raw: unknown): GoogleCloudTTSTier {
+  return raw === "neural2" ? "neural2" : "chirp3-hd";
 }
 
 const NARRATION_STYLE_PROMPTS: Record<NarrationStyleId, string> = {
@@ -231,6 +237,27 @@ function pickPairedDialogueVoice(voiceSpec: TTSVoiceOption): TTSVoiceOption {
     return (
       VIETNAMESE_NEURAL_VOICES.find(
         (v) => v.engine === "gemini" && v.gender === targetGender
+      ) ?? voiceSpec
+    );
+  }
+  if (voiceSpec.engine === "gcloud") {
+    return (
+      VIETNAMESE_NEURAL_VOICES.find(
+        (v) => v.engine === "gcloud" && v.gender === targetGender
+      ) ?? voiceSpec
+    );
+  }
+  if (voiceSpec.engine === "elevenlabs") {
+    return (
+      VIETNAMESE_NEURAL_VOICES.find(
+        (v) => v.engine === "elevenlabs" && v.gender === targetGender
+      ) ?? voiceSpec
+    );
+  }
+  if (voiceSpec.engine === "fpt") {
+    return (
+      VIETNAMESE_NEURAL_VOICES.find(
+        (v) => v.engine === "fpt" && v.gender === targetGender
       ) ?? voiceSpec
     );
   }
@@ -342,22 +369,29 @@ async function synthesizeAzureSpeech(
 }
 
 // ---------------------------------------------------------------------------
-// 1b. Optional Google Cloud Neural2 Fast-Path (1M chars/mo free, <250ms)
+// 1b. Optional Google Cloud Chirp 3: HD & Neural2 Fast-Path (<250ms)
 // ---------------------------------------------------------------------------
 
-async function synthesizeGoogleCloudSpeech(
+async function requestGoogleCloudVoice(
   text: string,
-  gender: "female" | "male",
+  voiceName: string,
   rate: number,
   pitch: number,
-  apiKey?: string
-): Promise<Buffer | null> {
-  const key = apiKey?.trim() || process.env.GOOGLE_CLOUD_TTS_KEY?.trim();
-  if (!key) return null;
+  key: string
+): Promise<Buffer> {
+  const isChirp3Hd = voiceName.includes("Chirp3-HD");
+  const audioConfig: Record<string, unknown> = {
+    audioEncoding: "MP3",
+    speakingRate: Math.min(2.0, Math.max(0.5, rate)),
+    sampleRateHertz: 24000,
+  };
+  // Chirp 3: HD voices reject `pitch` with HTTP 400 — only pass pitch on Neural2
+  if (!isChirp3Hd) {
+    audioConfig.pitch = Math.min(12, Math.max(-12, pitch * 0.5));
+  }
 
-  const voiceName = gender === "male" ? "vi-VN-Neural2-D" : "vi-VN-Neural2-A";
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
+  const timer = setTimeout(() => controller.abort(), 7000);
   try {
     const res = await fetch(
       `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(
@@ -372,18 +406,13 @@ async function synthesizeGoogleCloudSpeech(
             languageCode: "vi-VN",
             name: voiceName,
           },
-          audioConfig: {
-            audioEncoding: "MP3",
-            speakingRate: Math.min(2.0, Math.max(0.5, rate)),
-            pitch: Math.min(12, Math.max(-12, pitch * 0.5)),
-            sampleRateHertz: 24000,
-          },
+          audioConfig,
         }),
         signal: controller.signal,
       }
     );
     if (!res.ok) {
-      throw new Error(`Google Cloud TTS HTTP ${res.status}`);
+      throw new Error(`Google Cloud TTS HTTP ${res.status} (${voiceName})`);
     }
     const json = (await res.json()) as { audioContent?: string };
     if (!json.audioContent) {
@@ -397,6 +426,195 @@ async function synthesizeGoogleCloudSpeech(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function synthesizeGoogleCloudSpeech(
+  text: string,
+  gender: "female" | "male",
+  rate: number,
+  pitch: number,
+  apiKey?: string,
+  tier: GoogleCloudTTSTier = "chirp3-hd",
+  explicitVoiceName?: string
+): Promise<Buffer | null> {
+  const key = apiKey?.trim() || process.env.GOOGLE_CLOUD_TTS_KEY?.trim();
+  if (!key) return null;
+
+  const neural2Fallback =
+    gender === "male" ? "vi-VN-Neural2-D" : "vi-VN-Neural2-A";
+  const primaryVoice =
+    tier === "neural2"
+      ? neural2Fallback
+      : explicitVoiceName ||
+        (gender === "male"
+          ? "vi-VN-Chirp3-HD-Charon"
+          : "vi-VN-Chirp3-HD-Kore");
+
+  try {
+    return await requestGoogleCloudVoice(text, primaryVoice, rate, pitch, key);
+  } catch (err) {
+    if (primaryVoice.includes("Chirp3-HD")) {
+      // Automatically fall back to Neural2 when Chirp 3: HD is unavailable/errored
+      return await requestGoogleCloudVoice(
+        text,
+        neural2Fallback,
+        rate,
+        pitch,
+        key
+      );
+    }
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1c. Optional ElevenLabs Multilingual v2 Engine
+// ---------------------------------------------------------------------------
+
+async function synthesizeElevenLabs(
+  text: string,
+  voiceId: string,
+  apiKey?: string
+): Promise<Buffer> {
+  const key = apiKey?.trim() || process.env.ELEVENLABS_API_KEY?.trim();
+  if (!key) {
+    throw new Error("Thiếu ELEVENLABS_API_KEY");
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(
+        voiceId
+      )}?output_format=mp3_44100_128`,
+      {
+        method: "POST",
+        headers: {
+          "xi-api-key": key,
+          "Content-Type": "application/json",
+          Accept: "audio/mpeg",
+        },
+        body: JSON.stringify({
+          text,
+          model_id: "eleven_multilingual_v2",
+        }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`ElevenLabs TTS HTTP ${res.status}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      throw new Error("ElevenLabs TTS returned empty audio");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1d. Optional FPT.AI Voices v5 Engine (SSRF-safe CDN polling)
+// ---------------------------------------------------------------------------
+
+function isSafeFptAudioUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === "fpt.ai" || host.endsWith(".fpt.ai");
+  } catch {
+    return false;
+  }
+}
+
+function mapRateToFptSpeed(rate: number): string {
+  const delta = Math.round((rate - 1.0) * 6);
+  return String(Math.max(-3, Math.min(3, delta)));
+}
+
+const FPT_POLL_DELAYS_MS = [350, 500, 700, 900, 1200, 1500];
+
+async function synthesizeFptAi(
+  text: string,
+  voice: string,
+  rate: number,
+  apiKey?: string
+): Promise<Buffer> {
+  const key = apiKey?.trim() || process.env.FPT_AI_API_KEY?.trim();
+  if (!key) {
+    throw new Error("Thiếu FPT_AI_API_KEY");
+  }
+
+  const deadline = Date.now() + 10000;
+  const initController = new AbortController();
+  const initTimer = setTimeout(() => initController.abort(), 5000);
+  let asyncUrl = "";
+  try {
+    const res = await fetch("https://api.fpt.ai/hmi/tts/v5", {
+      method: "POST",
+      headers: {
+        "api-key": key,
+        voice: voice || "banmai",
+        speed: mapRateToFptSpeed(rate),
+      },
+      body: text,
+      signal: initController.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`FPT.AI TTS HTTP ${res.status}`);
+    }
+    const payload = (await res.json()) as { async?: string; message?: string };
+    asyncUrl = typeof payload.async === "string" ? payload.async.trim() : "";
+  } finally {
+    clearTimeout(initTimer);
+  }
+
+  if (!asyncUrl || !isSafeFptAudioUrl(asyncUrl)) {
+    throw new Error("FPT.AI trả về URL âm thanh không hợp lệ hoặc không an toàn");
+  }
+
+  for (let attempt = 0; attempt < FPT_POLL_DELAYS_MS.length; attempt++) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 100) break;
+    const waitMs = Math.min(FPT_POLL_DELAYS_MS[attempt], remaining - 50);
+    if (waitMs > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+    }
+
+    const pollController = new AbortController();
+    const pollTimer = setTimeout(
+      () => pollController.abort(),
+      Math.max(500, Math.min(3500, deadline - Date.now()))
+    );
+    try {
+      const audioRes = await fetch(asyncUrl, {
+        method: "GET",
+        redirect: "error",
+        signal: pollController.signal,
+      });
+      if (audioRes.status === 404 || audioRes.status === 202) {
+        continue;
+      }
+      if (!audioRes.ok) {
+        throw new Error(`FPT.AI CDN HTTP ${audioRes.status}`);
+      }
+      const buf = Buffer.from(await audioRes.arrayBuffer());
+      if (buf.length > 0) {
+        return buf;
+      }
+    } catch (err) {
+      if (attempt === FPT_POLL_DELAYS_MS.length - 1) {
+        throw err;
+      }
+    } finally {
+      clearTimeout(pollTimer);
+    }
+  }
+
+  throw new Error("FPT.AI chưa hoàn tất tạo âm thanh kịp thời");
 }
 
 // ---------------------------------------------------------------------------
@@ -704,6 +922,8 @@ async function runNeuralChain(params: {
   allowGoogleFastPath?: {
     gender: "female" | "male";
     apiKey?: string;
+    tier?: GoogleCloudTTSTier;
+    voiceName?: string;
   };
 }): Promise<SynthesisResult> {
   const {
@@ -754,7 +974,8 @@ async function runNeuralChain(params: {
       allowGoogleFastPath.apiKey?.trim() ||
       process.env.GOOGLE_CLOUD_TTS_KEY?.trim();
     if (googleKey) {
-      const googleCacheKey = `gcloud|${hashApiKey(googleKey)}|${allowGoogleFastPath.gender}|${rate.toFixed(2)}|${pitch}|${text}`;
+      const gcTier: GoogleCloudTTSTier = allowGoogleFastPath.tier ?? "chirp3-hd";
+      const googleCacheKey = `gcloud|${hashApiKey(googleKey)}|${gcTier}|${allowGoogleFastPath.voiceName ?? allowGoogleFastPath.gender}|${rate.toFixed(2)}|${pitch}|${text}`;
       const googleHit = getCachedAudio(googleCacheKey);
       if (googleHit) {
         return { buffer: googleHit.buffer, engine: googleHit.engine };
@@ -765,7 +986,9 @@ async function runNeuralChain(params: {
           allowGoogleFastPath.gender,
           rate,
           pitch,
-          googleKey
+          googleKey,
+          gcTier,
+          allowGoogleFastPath.voiceName
         );
         if (googleBuf) {
           setCachedAudio(googleCacheKey, { buffer: googleBuf, engine: "gcloud" });
@@ -976,19 +1199,49 @@ class GeminiQuotaError extends Error {
   }
 }
 
-async function synthesizeGeminiRequest(
-  model: string,
-  text: string,
-  voiceName: string,
-  combinedStyle: string,
-  apiKey: string,
-  timeoutMs: number,
-  dialogueTurns?: DialogueTurn[],
-  dialogueVoiceSpec?: TTSVoiceOption,
-  styleId?: NarrationStyleId
-): Promise<Buffer> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+function setGeminiCacheEntry(key: string, buffer: Buffer, model: string): void {
+  const entry = { buffer, model };
+  const existingGem = geminiCache.get(key);
+  if (existingGem) {
+    geminiCacheBytes -= existingGem.buffer.length;
+    geminiCache.delete(key);
+  }
+  geminiCache.set(key, entry);
+  geminiCacheBytes += buffer.length;
+  while (
+    geminiCache.size > GEMINI_CACHE_MAX_ENTRIES ||
+    (geminiCacheBytes > GEMINI_CACHE_MAX_BYTES && geminiCache.size > 1)
+  ) {
+    const oldest = geminiCache.keys().next().value;
+    if (oldest === undefined) break;
+    const oldEntry = geminiCache.get(oldest);
+    geminiCache.delete(oldest);
+    if (oldEntry) {
+      geminiCacheBytes -= oldEntry.buffer.length;
+    }
+  }
+}
+
+function buildGeminiRequestBody(params: {
+  model: string;
+  text: string;
+  voiceName: string;
+  combinedStyle: string;
+  stream?: boolean;
+  dialogueTurns?: DialogueTurn[];
+  dialogueVoiceSpec?: TTSVoiceOption;
+  styleId?: NarrationStyleId;
+}): Record<string, unknown> {
+  const {
+    model,
+    text,
+    voiceName,
+    combinedStyle,
+    stream = false,
+    dialogueTurns,
+    dialogueVoiceSpec,
+    styleId,
+  } = params;
   const useMultiSpeaker = Boolean(
     dialogueTurns &&
       dialogueTurns.length > 1 &&
@@ -996,7 +1249,7 @@ async function synthesizeGeminiRequest(
       dialogueVoiceSpec?.geminiVoice &&
       dialogueVoiceSpec.geminiVoice !== voiceName
   );
-  const requestBody = useMultiSpeaker
+  const base = useMultiSpeaker
     ? {
         model,
         store: false,
@@ -1057,6 +1310,31 @@ async function synthesizeGeminiRequest(
           speech_config: [{ voice: voiceName }],
         },
       };
+  return stream ? { ...base, stream: true } : base;
+}
+
+async function synthesizeGeminiRequest(
+  model: string,
+  text: string,
+  voiceName: string,
+  combinedStyle: string,
+  apiKey: string,
+  timeoutMs: number,
+  dialogueTurns?: DialogueTurn[],
+  dialogueVoiceSpec?: TTSVoiceOption,
+  styleId?: NarrationStyleId
+): Promise<Buffer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const requestBody = buildGeminiRequestBody({
+    model,
+    text,
+    voiceName,
+    combinedStyle,
+    dialogueTurns,
+    dialogueVoiceSpec,
+    styleId,
+  });
 
   try {
     const res = await fetch(
@@ -1121,6 +1399,280 @@ async function synthesizeGeminiRequest(
   }
 }
 
+const GEMINI_STREAM_MAX_CACHE_BYTES = 8 * 1024 * 1024;
+
+function extractAudioFromSseDataLine(rawLine: string): Buffer | null {
+  const line = rawLine.trim();
+  if (!line.startsWith("data:")) return null;
+  const jsonStr = line.slice(5).trim();
+  if (!jsonStr || jsonStr === "[DONE]") return null;
+  try {
+    const event = JSON.parse(jsonStr) as {
+      event_type?: string;
+      delta?: { type?: string; data?: string };
+    };
+    if (
+      event.event_type === "step.delta" &&
+      event.delta?.type === "audio" &&
+      typeof event.delta.data === "string" &&
+      event.delta.data.length > 0
+    ) {
+      return Buffer.from(event.delta.data, "base64");
+    }
+  } catch {
+    // Ignore keepalive/partial non-JSON lines
+  }
+  return null;
+}
+
+async function openGeminiPcmStream(
+  text: string,
+  voiceSpec: TTSVoiceOption,
+  styleId: NarrationStyleId,
+  apiKey: string,
+  modelMode: GeminiTTSModelMode,
+  dialogueMode: boolean
+): Promise<
+  | { kind: "cached"; buffer: Buffer; model: string }
+  | { kind: "stream"; model: string; stream: ReadableStream<Uint8Array> }
+> {
+  if (!apiKey) {
+    throw new Error("Thiếu GEMINI_API_KEY trên máy chủ");
+  }
+
+  const cacheKey = `${voiceSpec.id}|${styleId}|${modelMode}|${dialogueMode ? "dlg" : "one"}|${text}`;
+  const hit = geminiCache.get(cacheKey);
+  if (hit) {
+    geminiCache.delete(cacheKey);
+    geminiCache.set(cacheKey, hit);
+    return { kind: "cached", buffer: hit.buffer, model: hit.model };
+  }
+
+  const keyHash = hashApiKey(apiKey);
+  const now = Date.now();
+  const voiceName =
+    voiceSpec.geminiVoice ?? voiceSpec.id.replace(/^gemini-/, "");
+  const combinedStyle = buildGeminiSpeechStyle(voiceSpec, styleId);
+  const dialogueTurns = dialogueMode
+    ? splitDialogueTurnsForMultiSpeaker(text)
+    : undefined;
+  const dialogueVoiceSpec = dialogueMode
+    ? pickPairedDialogueVoice(voiceSpec)
+    : undefined;
+  const candidateModels = pickGeminiModelOrder(modelMode, text.length);
+
+  let lastError: unknown;
+  let skippedDueToCooldown = false;
+
+  for (const model of candidateModels) {
+    const cooldownKey = `${model}|${keyHash}`;
+    const until = geminiCooldownUntil.get(cooldownKey) ?? 0;
+    if (until > now) {
+      skippedDueToCooldown = true;
+      continue;
+    }
+
+    const controller = new AbortController();
+    const firstChunkTimer = setTimeout(
+      () => controller.abort(),
+      model === "gemini-3.8-flash-tts"
+        ? GEMINI_FLASH_TIMEOUT_MS
+        : GEMINI_LITE_TIMEOUT_MS
+    );
+
+    try {
+      const requestBody = buildGeminiRequestBody({
+        model,
+        text,
+        voiceName,
+        combinedStyle,
+        stream: true,
+        dialogueTurns,
+        dialogueVoiceSpec,
+        styleId,
+      });
+
+      const res = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify(requestBody),
+          signal: controller.signal,
+        }
+      );
+
+      if (res.status === 429) {
+        clearTimeout(firstChunkTimer);
+        throw new GeminiQuotaError(`Gemini TTS HTTP 429 (${model})`);
+      }
+      if (!res.ok || !res.body) {
+        clearTimeout(firstChunkTimer);
+        const bodyText = await res.text().catch(() => "");
+        if (/RESOURCE_EXHAUSTED|quota|limit/i.test(bodyText)) {
+          throw new GeminiQuotaError(`Gemini TTS quota exhausted (${model})`);
+        }
+        throw new Error(`Gemini TTS stream HTTP ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let lineBuf = "";
+      let firstChunk: Buffer | null = null;
+      const queuedAfterFirst: Buffer[] = [];
+
+      // Wait for the FIRST valid PCM chunk BEFORE committing to HTTP 200 streaming
+      while (!firstChunk) {
+        const { done, value } = await reader.read();
+        if (done) {
+          if (lineBuf.trim()) {
+            firstChunk = extractAudioFromSseDataLine(lineBuf);
+            lineBuf = "";
+          }
+          break;
+        }
+        lineBuf += decoder.decode(value, { stream: true });
+        const lines = lineBuf.split(/\r?\n/);
+        lineBuf = lines.pop() ?? "";
+        for (let i = 0; i < lines.length; i++) {
+          const chunk = extractAudioFromSseDataLine(lines[i]);
+          if (chunk && chunk.length > 0) {
+            if (!firstChunk) {
+              firstChunk = chunk;
+            } else {
+              queuedAfterFirst.push(chunk);
+            }
+          }
+        }
+      }
+
+      clearTimeout(firstChunkTimer);
+
+      if (!firstChunk) {
+        void reader.cancel().catch(() => {});
+        throw new Error("Gemini TTS stream kết thúc trước khi có dữ liệu âm thanh");
+      }
+
+      const pendingLines = lineBuf;
+      const pcmFirstChunk = firstChunk;
+      const extraInitialChunks = queuedAfterFirst;
+      const stream = new ReadableStream<Uint8Array>({
+        async start(streamController) {
+          const collected: Buffer[] = [pcmFirstChunk];
+          let collectedBytes = pcmFirstChunk.length;
+          let overflowed = collectedBytes > GEMINI_STREAM_MAX_CACHE_BYTES;
+          let sseRemainder = pendingLines;
+
+          try {
+            streamController.enqueue(new Uint8Array(pcmFirstChunk));
+            for (const extra of extraInitialChunks) {
+              streamController.enqueue(new Uint8Array(extra));
+              if (!overflowed) {
+                if (
+                  collectedBytes + extra.length <=
+                  GEMINI_STREAM_MAX_CACHE_BYTES
+                ) {
+                  collected.push(extra);
+                  collectedBytes += extra.length;
+                } else {
+                  overflowed = true;
+                  collected.length = 0;
+                }
+              }
+            }
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                const tailChunk = sseRemainder.trim()
+                  ? extractAudioFromSseDataLine(sseRemainder)
+                  : null;
+                if (tailChunk && tailChunk.length > 0) {
+                  streamController.enqueue(new Uint8Array(tailChunk));
+                  if (!overflowed) {
+                    if (
+                      collectedBytes + tailChunk.length <=
+                      GEMINI_STREAM_MAX_CACHE_BYTES
+                    ) {
+                      collected.push(tailChunk);
+                      collectedBytes += tailChunk.length;
+                    } else {
+                      overflowed = true;
+                    }
+                  }
+                }
+                break;
+              }
+
+              sseRemainder += decoder.decode(value, { stream: true });
+              const lines = sseRemainder.split(/\r?\n/);
+              sseRemainder = lines.pop() ?? "";
+              for (const line of lines) {
+                const pcmChunk = extractAudioFromSseDataLine(line);
+                if (!pcmChunk || pcmChunk.length === 0) continue;
+                streamController.enqueue(new Uint8Array(pcmChunk));
+                if (!overflowed) {
+                  if (
+                    collectedBytes + pcmChunk.length <=
+                    GEMINI_STREAM_MAX_CACHE_BYTES
+                  ) {
+                    collected.push(pcmChunk);
+                    collectedBytes += pcmChunk.length;
+                  } else {
+                    overflowed = true;
+                    collected.length = 0;
+                  }
+                }
+              }
+            }
+
+            if (!overflowed && collected.length > 0) {
+              const wav = pcm16ToWav(Buffer.concat(collected), 24000);
+              setGeminiCacheEntry(cacheKey, wav, model);
+            }
+            streamController.close();
+          } catch (err) {
+            streamController.error(err);
+          } finally {
+            try {
+              reader.releaseLock();
+            } catch {
+              // ignore
+            }
+          }
+        },
+        cancel() {
+          controller.abort();
+          void reader.cancel().catch(() => {});
+        },
+      });
+
+      return { kind: "stream", model, stream };
+    } catch (err) {
+      clearTimeout(firstChunkTimer);
+      controller.abort();
+      lastError = err;
+      if (err instanceof GeminiQuotaError) {
+        geminiCooldownUntil.set(
+          cooldownKey,
+          Date.now() + GEMINI_429_COOLDOWN_MS
+        );
+      }
+    }
+  }
+
+  if (lastError instanceof Error) {
+    throw lastError;
+  }
+  if (skippedDueToCooldown) {
+    throw new GeminiQuotaError("Gemini TTS tạm nghỉ do chạm hạn mức 429");
+  }
+  throw new Error("Gemini TTS stream thất bại");
+}
+
 async function synthesizeGemini(
   text: string,
   voiceSpec: TTSVoiceOption,
@@ -1182,27 +1734,8 @@ async function synthesizeGemini(
         dialogueVoiceSpec,
         styleId
       );
-      const entry = { buffer, model };
-      const existingGem = geminiCache.get(key);
-      if (existingGem) {
-        geminiCacheBytes -= existingGem.buffer.length;
-        geminiCache.delete(key);
-      }
-      geminiCache.set(key, entry);
-      geminiCacheBytes += buffer.length;
-      while (
-        geminiCache.size > GEMINI_CACHE_MAX_ENTRIES ||
-        (geminiCacheBytes > GEMINI_CACHE_MAX_BYTES && geminiCache.size > 1)
-      ) {
-        const oldest = geminiCache.keys().next().value;
-        if (oldest === undefined) break;
-        const oldEntry = geminiCache.get(oldest);
-        geminiCache.delete(oldest);
-        if (oldEntry) {
-          geminiCacheBytes -= oldEntry.buffer.length;
-        }
-      }
-      return entry;
+      setGeminiCacheEntry(key, buffer, model);
+      return { buffer, model };
     } catch (err) {
       lastError = err;
       if (err instanceof GeminiQuotaError) {
@@ -1316,6 +1849,8 @@ async function handleTTSRequest(
     style?: unknown;
     dialogue?: unknown;
     geminiModel?: unknown;
+    googleCloudTier?: unknown;
+    stream?: unknown;
   }
 ): Promise<NextResponse> {
   const rawText = typeof params.text === "string" ? params.text.trim() : "";
@@ -1334,7 +1869,12 @@ async function handleTTSRequest(
     params.dialogue === true ||
     params.dialogue === "1" ||
     params.dialogue === "true";
+  const wantStream =
+    params.stream === true ||
+    params.stream === "1" ||
+    params.stream === "true";
   const geminiModelMode = normalizeGeminiModelMode(params.geminiModel);
+  const googleCloudTier = normalizeGoogleCloudTier(params.googleCloudTier);
   const rate = clampRate(params.rate);
   const pitch = clampPitch(params.pitch);
   const apiKey =
@@ -1353,18 +1893,178 @@ async function handleTTSRequest(
     req.headers.get("x-google-tts-key")?.trim() ||
     process.env.GOOGLE_CLOUD_TTS_KEY?.trim() ||
     "";
+  const elevenLabsKey =
+    req.headers.get("x-elevenlabs-api-key")?.trim() ||
+    process.env.ELEVENLABS_API_KEY?.trim() ||
+    "";
+  const fptAiKey =
+    req.headers.get("x-fpt-ai-key")?.trim() ||
+    process.env.FPT_AI_API_KEY?.trim() ||
+    "";
+
+  // Helper to synthesize a single voice turn for direct premium engines (gcloud / elevenlabs / fpt)
+  const synthesizeDirectPremiumTurn = async (
+    turnText: string,
+    turnVoice: TTSVoiceOption
+  ): Promise<SynthesisResult> => {
+    if (turnVoice.engine === "gcloud") {
+      if (googleCloudKey) {
+        const voiceName =
+          googleCloudTier === "neural2"
+            ? turnVoice.gender === "male"
+              ? "vi-VN-Neural2-D"
+              : "vi-VN-Neural2-A"
+            : turnVoice.gcloudVoice;
+        const gcKey = `gcloud-direct|${hashApiKey(googleCloudKey)}|${googleCloudTier}|${voiceName ?? turnVoice.gender}|${rate.toFixed(2)}|${pitch}|${turnText}`;
+        const hit = getCachedAudio(gcKey);
+        if (hit) return { buffer: hit.buffer, engine: hit.engine };
+        try {
+          const buf = await synthesizeGoogleCloudSpeech(
+            turnText,
+            turnVoice.gender,
+            rate,
+            pitch,
+            googleCloudKey,
+            googleCloudTier,
+            voiceName
+          );
+          if (buf) {
+            setCachedAudio(gcKey, { buffer: buf, engine: "gcloud" });
+            return { buffer: buf, engine: "gcloud" };
+          }
+        } catch {
+          // Fall through cleanly to gender-matched free neural fallback
+        }
+      }
+      const fbKey = `gc-fb|${turnVoice.gender}|${rate.toFixed(2)}|${turnText}`;
+      const res = await runNeuralChain({
+        text: turnText,
+        rate,
+        pitch: 0,
+        primaryCacheKey: `gc-never|${fbKey}`,
+        fallbackCacheKey: fbKey,
+        steps: buildGeminiFallbackSteps(turnVoice.gender),
+      });
+      return {
+        ...res,
+        fallbackHeader: res.fallbackHeader ?? "tiktok-tts",
+      };
+    }
+
+    if (turnVoice.engine === "elevenlabs") {
+      if (elevenLabsKey && turnVoice.elevenLabsVoiceId) {
+        const elKey = `elevenlabs|${hashApiKey(elevenLabsKey)}|${turnVoice.elevenLabsVoiceId}|${turnText}`;
+        const hit = getCachedAudio(elKey);
+        if (hit) return { buffer: hit.buffer, engine: hit.engine };
+        try {
+          const buf = await synthesizeElevenLabs(
+            turnText,
+            turnVoice.elevenLabsVoiceId,
+            elevenLabsKey
+          );
+          setCachedAudio(elKey, { buffer: buf, engine: "elevenlabs" });
+          return { buffer: buf, engine: "elevenlabs" };
+        } catch {
+          // Fall through cleanly to gender-matched free neural fallback
+        }
+      }
+      const fbKey = `el-fb|${turnVoice.gender}|${rate.toFixed(2)}|${turnText}`;
+      const res = await runNeuralChain({
+        text: turnText,
+        rate,
+        pitch: 0,
+        primaryCacheKey: `el-never|${fbKey}`,
+        fallbackCacheKey: fbKey,
+        steps: buildGeminiFallbackSteps(turnVoice.gender),
+      });
+      return {
+        ...res,
+        fallbackHeader: res.fallbackHeader ?? "tiktok-tts",
+      };
+    }
+
+    // fpt
+    if (fptAiKey && turnVoice.fptVoice) {
+      const fptKey = `fpt|${hashApiKey(fptAiKey)}|${turnVoice.fptVoice}|${rate.toFixed(2)}|${turnText}`;
+      const hit = getCachedAudio(fptKey);
+      if (hit) return { buffer: hit.buffer, engine: hit.engine };
+      try {
+        const buf = await synthesizeFptAi(
+          turnText,
+          turnVoice.fptVoice,
+          rate,
+          fptAiKey
+        );
+        setCachedAudio(fptKey, { buffer: buf, engine: "fpt" });
+        return { buffer: buf, engine: "fpt" };
+      } catch {
+        // Fall through cleanly to gender-matched free neural fallback
+      }
+    }
+    const fbKey = `fpt-fb|${turnVoice.gender}|${rate.toFixed(2)}|${turnText}`;
+    const res = await runNeuralChain({
+      text: turnText,
+      rate,
+      pitch: 0,
+      primaryCacheKey: `fpt-never|${fbKey}`,
+      fallbackCacheKey: fbKey,
+      steps: buildGeminiFallbackSteps(turnVoice.gender),
+    });
+    return {
+      ...res,
+      fallbackHeader: res.fallbackHeader ?? "tiktok-tts",
+    };
+  };
+
+  // True low-latency Gemini 3.8 PCM streaming path
+  if (wantStream && voiceSpec.engine === "gemini" && apiKey) {
+    try {
+      const streamResult = await openGeminiPcmStream(
+        text,
+        voiceSpec,
+        styleId,
+        apiKey,
+        geminiModelMode,
+        dialogueMode
+      );
+      if (streamResult.kind === "cached") {
+        return buildAudioResponse(req, streamResult.buffer, "audio/wav", {
+          "X-TTS-Engine": "gemini",
+          "X-TTS-Model": streamResult.model,
+          ...(dialogueMode ? { "X-TTS-Dialogue": "1" } : {}),
+        });
+      }
+      return new NextResponse(streamResult.stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "audio/l16; rate=24000; channels=1",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "X-TTS-Engine": "gemini",
+          "X-TTS-Model": streamResult.model,
+          "X-TTS-Stream": "1",
+          ...(dialogueMode ? { "X-TTS-Dialogue": "1" } : {}),
+        },
+      });
+    } catch {
+      // Failed before first PCM chunk (e.g. 429 quota) -> fall through smoothly to non-stream fallback!
+    }
+  }
 
   const inflightKey = [
     voiceSpec.id,
     styleId,
     dialogueMode ? "dlg" : "one",
     geminiModelMode,
+    googleCloudTier,
     rate.toFixed(2),
     String(pitch),
     apiKey ? hashApiKey(apiKey) : "",
     azureSpeechKey ? hashApiKey(azureSpeechKey) : "",
     azureSpeechRegion.toLowerCase(),
     googleCloudKey ? hashApiKey(googleCloudKey) : "",
+    elevenLabsKey ? hashApiKey(elevenLabsKey) : "",
+    fptAiKey ? hashApiKey(fptAiKey) : "",
     text,
   ].join("|");
 
@@ -1427,6 +2127,7 @@ async function handleTTSRequest(
                 ? {
                     gender: voiceSpec.gender,
                     apiKey: googleCloudKey,
+                    tier: googleCloudTier,
                   }
                 : undefined,
             });
@@ -1444,6 +2145,53 @@ async function handleTTSRequest(
               },
             };
           }
+        }
+
+        // Direct premium engines: Google Cloud Chirp 3 HD / Neural2, ElevenLabs, FPT.AI
+        if (
+          voiceSpec.engine === "gcloud" ||
+          voiceSpec.engine === "elevenlabs" ||
+          voiceSpec.engine === "fpt"
+        ) {
+          if (dialogueMode) {
+            const turns = splitDialogueTurnsForMultiSpeaker(text);
+            if (turns.length > 1 && turns.some((t) => t.role === "dialogue")) {
+              const pairedVoice = pickPairedDialogueVoice(voiceSpec);
+              const turnResults = await Promise.all(
+                turns.map((turn) =>
+                  synthesizeDirectPremiumTurn(
+                    turn.text,
+                    turn.role === "dialogue" ? pairedVoice : voiceSpec
+                  )
+                )
+              );
+              const combined = Buffer.concat(turnResults.map((r) => r.buffer));
+              const firstFallback = turnResults.find(
+                (r) => r.fallbackHeader
+              )?.fallbackHeader;
+              return {
+                buffer: combined,
+                contentType: "audio/mpeg",
+                headers: {
+                  "X-TTS-Engine": turnResults[0].engine,
+                  "X-TTS-Dialogue": "1",
+                  ...(firstFallback ? { "X-TTS-Fallback": firstFallback } : {}),
+                },
+              };
+            }
+          }
+
+          const result = await synthesizeDirectPremiumTurn(text, voiceSpec);
+          return {
+            buffer: result.buffer,
+            contentType: "audio/mpeg",
+            headers: {
+              "X-TTS-Engine": result.engine,
+              ...(result.fallbackHeader
+                ? { "X-TTS-Fallback": result.fallbackHeader }
+                : {}),
+            },
+          };
         }
 
         // Neural MP3 2-voice dialogue mode (synthesizes narrator & dialogue turns separately and concatenates MP3)
@@ -1478,6 +2226,7 @@ async function handleTTSRequest(
                     ? {
                         gender: turnVoice.gender,
                         apiKey: googleCloudKey,
+                        tier: googleCloudTier,
                       }
                     : undefined,
                 });
@@ -1521,6 +2270,7 @@ async function handleTTSRequest(
             ? {
                 gender: voiceSpec.gender,
                 apiKey: googleCloudKey,
+                tier: googleCloudTier,
               }
             : undefined,
         });
@@ -1573,6 +2323,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     style: searchParams.get("style"),
     dialogue: searchParams.get("dialogue"),
     geminiModel: searchParams.get("geminiModel"),
+    googleCloudTier: searchParams.get("googleCloudTier"),
+    stream: searchParams.get("stream"),
   });
 }
 
@@ -1595,5 +2347,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     style: body.style,
     dialogue: body.dialogue,
     geminiModel: body.geminiModel,
+    googleCloudTier: body.googleCloudTier,
+    stream: body.stream,
   });
 }

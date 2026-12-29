@@ -1,13 +1,15 @@
 import {
-  VIETNAMESE_NEURAL_VOICES,
+  getVoiceEngineForId,
   type TTSSentence,
   type TTSSettings,
+  type VoiceEngine,
 } from "@/types/novel";
 import {
   edgeTTSAdapter,
   getTTSAdapter,
   webSpeechFallbackAdapter,
 } from "./adapters";
+import { PcmStreamPlayer } from "./pcmStreamPlayer";
 
 /**
  * Tiny valid silent MP3 frame (MPEG-1 Layer 3, 44.1kHz, ~26ms) used ONLY to
@@ -46,10 +48,8 @@ function hashCacheString(input: string): string {
     .padStart(8, "0")}-${input.length}`;
 }
 
-function getVoiceEngine(voiceId: string): "edge" | "tiktok" | "gemini" {
-  return (
-    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine ?? "tiktok"
-  );
+function getVoiceEngine(voiceId: string): VoiceEngine {
+  return getVoiceEngineForId(voiceId);
 }
 
 function isGeminiVoiceId(voiceId: string): boolean {
@@ -58,7 +58,7 @@ function isGeminiVoiceId(voiceId: string): boolean {
 
 function isClientSideRateVoiceId(voiceId: string): boolean {
   const engine = getVoiceEngine(voiceId);
-  return engine === "gemini" || engine === "tiktok";
+  return engine === "gemini" || engine === "tiktok" || engine === "elevenlabs";
 }
 
 function isNotAllowedError(err: unknown): boolean {
@@ -141,6 +141,10 @@ export class AudioEngine {
   private googleCloudApiKey = "";
   private azureSpeechKey = "";
   private azureSpeechRegion = "southeastasia";
+  private elevenLabsApiKey = "";
+  private fptAiApiKey = "";
+  private pcmPlayer = new PcmStreamPlayer();
+  private activeStreamCacheKey: string | null = null;
 
   setGeminiApiKey(key?: string): void {
     this.geminiApiKey = (key ?? "").trim();
@@ -175,6 +179,24 @@ export class AudioEngine {
     return this.azureSpeechKey.length > 0;
   }
 
+  setElevenLabsApiKey(key?: string): void {
+    const nextKey = (key ?? "").trim();
+    const changed = nextKey !== this.elevenLabsApiKey;
+    this.elevenLabsApiKey = nextKey;
+    if (changed) {
+      this.clearPrefetchCache();
+    }
+  }
+
+  setFptAiApiKey(key?: string): void {
+    const nextKey = (key ?? "").trim();
+    const changed = nextKey !== this.fptAiApiKey;
+    this.fptAiApiKey = nextKey;
+    if (changed) {
+      this.clearPrefetchCache();
+    }
+  }
+
   attachAudioElement(el: HTMLAudioElement | null): void {
     this.audioEl = el;
     if (el) {
@@ -190,6 +212,9 @@ export class AudioEngine {
   }
 
   isAudioPlaying(): boolean {
+    if (this.pcmPlayer.isActive() && !this.pcmPlayer.isPaused()) {
+      return true;
+    }
     return Boolean(this.audioEl && !this.audioEl.paused && !this.audioEl.ended);
   }
 
@@ -331,6 +356,9 @@ export class AudioEngine {
         ? forceClientSideRate
         : (this.activeClientSideRate ?? isClientSideRateVoiceId(voiceId));
     const effective = useClientRate ? Math.max(0.5, Math.min(2.5, rate)) : 1;
+    if (this.pcmPlayer.isActive()) {
+      this.pcmPlayer.setPlaybackRate(effective);
+    }
     try {
       audio.defaultPlaybackRate = effective;
       audio.playbackRate = effective;
@@ -343,6 +371,7 @@ export class AudioEngine {
   setVolumeFactor(factor: number): void {
     const clamped = Math.max(0, Math.min(1, factor));
     this.targetVolumeFactor = clamped;
+    this.pcmPlayer.setVolume(clamped);
     const audio = this.audioEl;
     if (!audio) return;
     try {
@@ -392,19 +421,36 @@ export class AudioEngine {
     }
   }
 
-  private buildCacheKey(sentence: TTSSentence, settings: TTSSettings): string {
+  private buildCacheTuningTag(settings: TTSSettings): string {
     const engine = getVoiceEngine(settings.voiceId);
     const dlgTag = settings.dialogueMode ? "dlg" : "one";
-    const tuning =
-      engine === "gemini"
-        ? `gem|${settings.narrationStyle ?? "natural"}|${settings.geminiModelMode ?? "auto"}|${dlgTag}`
-        : this.azureSpeechKey
-          ? `azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`
-          : this.googleCloudApiKey
-            ? `gcloud|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`
-            : engine === "tiktok"
-              ? `tiktok|${dlgTag}`
-              : `${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`;
+    const gcTier = settings.googleCloudTier ?? "chirp3-hd";
+    if (engine === "gemini") {
+      return `gem|${settings.narrationStyle ?? "natural"}|${settings.geminiModelMode ?? "auto"}|${dlgTag}`;
+    }
+    if (engine === "gcloud") {
+      return `gcloud-direct|${gcTier}|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`;
+    }
+    if (engine === "elevenlabs") {
+      return `el|${dlgTag}`;
+    }
+    if (engine === "fpt") {
+      return `fpt|${settings.rate.toFixed(2)}|${dlgTag}`;
+    }
+    if (this.azureSpeechKey) {
+      return `azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`;
+    }
+    if (this.googleCloudApiKey) {
+      return `gcloud|${gcTier}|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`;
+    }
+    if (engine === "tiktok") {
+      return `tiktok|${dlgTag}`;
+    }
+    return `${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`;
+  }
+
+  private buildCacheKey(sentence: TTSSentence, settings: TTSSettings): string {
+    const tuning = this.buildCacheTuningTag(settings);
     return `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.globalIndex}|${sentence.text}`;
   }
 
@@ -412,18 +458,7 @@ export class AudioEngine {
     sentence: TTSSentence,
     settings: TTSSettings
   ): string {
-    const engine = getVoiceEngine(settings.voiceId);
-    const dlgTag = settings.dialogueMode ? "dlg" : "one";
-    const tuning =
-      engine === "gemini"
-        ? `gem|${settings.narrationStyle ?? "natural"}|${settings.geminiModelMode ?? "auto"}|${dlgTag}`
-        : this.azureSpeechKey
-          ? `azure|${this.azureSpeechRegion}|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`
-          : this.googleCloudApiKey
-            ? `gcloud|${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`
-            : engine === "tiktok"
-              ? `tiktok|${dlgTag}`
-              : `${settings.rate.toFixed(2)}|${settings.pitch}|${dlgTag}`;
+    const tuning = this.buildCacheTuningTag(settings);
     const raw = `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.text}`;
     return `/__tts_cache__/v3/${hashCacheString(raw)}`;
   }
@@ -549,6 +584,8 @@ export class AudioEngine {
           googleCloudApiKey: this.googleCloudApiKey,
           azureSpeechKey: this.azureSpeechKey,
           azureSpeechRegion: this.azureSpeechRegion,
+          elevenLabsApiKey: this.elevenLabsApiKey,
+          fptAiApiKey: this.fptAiApiKey,
           onResponseHeaders: (headers) => {
             const engine = (headers.get("x-tts-engine") ?? "").toLowerCase();
             const fallback = headers.get("x-tts-fallback");
@@ -556,11 +593,17 @@ export class AudioEngine {
             serverFallback = fallback ? fallback.trim() : null;
             fellBackFromPro =
               Boolean(serverFallback) && isGeminiVoiceId(settings.voiceId);
-            if (engine === "edge" || engine === "azure" || engine === "gcloud") {
+            if (
+              engine === "edge" ||
+              engine === "azure" ||
+              engine === "gcloud" ||
+              engine === "fpt"
+            ) {
               clientSideRate = false;
             } else if (
               engine === "gemini" ||
               engine === "tiktok" ||
+              engine === "elevenlabs" ||
               engine === "gtranslate"
             ) {
               clientSideRate = true;
@@ -1142,13 +1185,21 @@ export class AudioEngine {
             googleCloudApiKey: this.googleCloudApiKey,
             azureSpeechKey: this.azureSpeechKey,
             azureSpeechRegion: this.azureSpeechRegion,
+            elevenLabsApiKey: this.elevenLabsApiKey,
+            fptAiApiKey: this.fptAiApiKey,
             onResponseHeaders: (headers) => {
               const engine = (headers.get("x-tts-engine") ?? "").toLowerCase();
-              if (engine === "edge" || engine === "azure" || engine === "gcloud") {
+              if (
+                engine === "edge" ||
+                engine === "azure" ||
+                engine === "gcloud" ||
+                engine === "fpt"
+              ) {
                 clientSideRate = false;
               } else if (
                 engine === "gemini" ||
                 engine === "tiktok" ||
+                engine === "elevenlabs" ||
                 engine === "gtranslate"
               ) {
                 clientSideRate = true;
@@ -1300,6 +1351,21 @@ export class AudioEngine {
     const audio = this.audioEl;
     const key = this.buildCacheKey(sentence, settings);
 
+    // Fast path: resume a paused Gemini PCM stream in-place
+    if (
+      !forceFallback &&
+      this.pcmPlayer.isPaused() &&
+      this.activeStreamCacheKey === key
+    ) {
+      this.isPlayingState = true;
+      this.pcmPlayer.setPlaybackRate(settings.rate);
+      this.pcmPlayer.setVolume(this.targetVolumeFactor);
+      await this.pcmPlayer.resume();
+      this.setPlaybackState("playing");
+      onPlaying?.();
+      return;
+    }
+
     // Fast path: resume the exact paused sentence in-place without refetching or re-decoding
     if (
       audio &&
@@ -1373,6 +1439,203 @@ export class AudioEngine {
 
     const controller = new AbortController();
     this.currentAbort = controller;
+
+    // Low-latency Web Audio PCM streaming path for uncached Gemini 3.8 TTS
+    const wantsGeminiStream =
+      !isOffline &&
+      isGeminiVoiceId(settings.voiceId) &&
+      settings.geminiStreaming !== false &&
+      PcmStreamPlayer.isSupported() &&
+      !this.getCachedBlob(key) &&
+      !this.prefetchCache.has(key);
+
+    if (wantsGeminiStream) {
+      try {
+        const diskHit = await this.readPersistentCache(sentence, settings);
+        if (controller.signal.aborted) {
+          if (diskHit) {
+            try {
+              URL.revokeObjectURL(diskHit.url);
+            } catch {
+              // ignore
+            }
+          }
+          return;
+        }
+        if (diskHit) {
+          this.putCachedBlob(key, diskHit);
+          onProFallback?.(diskHit.fellBackFromPro);
+          onServerFallback?.(diskHit.serverFallback);
+          this.revokePreviousUrl(diskHit.url);
+          this.activeCacheKey = key;
+          this.activeFellBackFromPro = diskHit.fellBackFromPro;
+          this.activeServerFallback = diskHit.serverFallback;
+          this.activeClientSideRate = diskHit.clientSideRate;
+          audio.onended = () => {
+            if (controller.signal.aborted) return;
+            onEnded();
+          };
+          audio.onerror = () => {
+            if (controller.signal.aborted) return;
+            onFallbackActivated(
+              "Không thể phát luồng âm thanh, chuyển sang giọng đọc dự phòng của trình duyệt."
+            );
+            this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
+          };
+          audio.src = diskHit.url;
+          this.applyPlaybackRate(settings.voiceId, settings.rate, diskHit.clientSideRate);
+          await audio.play();
+          if (controller.signal.aborted) return;
+          this.isUnlocked = true;
+          this.setPlaybackState("playing");
+          onPlaying?.();
+          return;
+        }
+
+        let responseEngine = "";
+        let serverFallback: string | null = null;
+        let fellBackFromPro = false;
+        let clientSideRate = true;
+
+        const streamRes = await edgeTTSAdapter.synthesizeStream(
+          sentence.text,
+          settings,
+          controller.signal,
+          {
+            geminiApiKey: this.geminiApiKey,
+            googleCloudApiKey: this.googleCloudApiKey,
+            azureSpeechKey: this.azureSpeechKey,
+            azureSpeechRegion: this.azureSpeechRegion,
+            elevenLabsApiKey: this.elevenLabsApiKey,
+            fptAiApiKey: this.fptAiApiKey,
+            stream: true,
+            onResponseHeaders: (headers) => {
+              const engine = (headers.get("x-tts-engine") ?? "").toLowerCase();
+              const fallback = headers.get("x-tts-fallback");
+              responseEngine = engine;
+              serverFallback = fallback ? fallback.trim() : null;
+              fellBackFromPro = Boolean(serverFallback);
+              if (
+                engine === "edge" ||
+                engine === "azure" ||
+                engine === "gcloud" ||
+                engine === "fpt"
+              ) {
+                clientSideRate = false;
+              } else {
+                clientSideRate = true;
+              }
+            },
+          }
+        );
+
+        if (controller.signal.aborted) return;
+
+        if (streamRes.isPcmStream && streamRes.response.body) {
+          onProFallback?.(false);
+          onServerFallback?.(null);
+          this.activeCacheKey = null;
+          this.activeStreamCacheKey = key;
+          this.activeFellBackFromPro = false;
+          this.activeServerFallback = null;
+          this.activeClientSideRate = true;
+
+          await this.pcmPlayer.play({
+            reader: streamRes.response.body.getReader(),
+            sampleRate: 24000,
+            rate: settings.rate,
+            volume: this.targetVolumeFactor,
+            signal: controller.signal,
+            onPlaying: () => {
+              if (controller.signal.aborted) return;
+              this.isUnlocked = true;
+              this.setPlaybackState("playing");
+              onPlaying?.();
+            },
+            onCompleteWavBlob: (wavBlob) => {
+              const cachedEntry: CachedAudioEntry = {
+                url: URL.createObjectURL(wavBlob),
+                fellBackFromPro: false,
+                serverFallback: null,
+                clientSideRate: true,
+              };
+              this.putCachedBlob(key, cachedEntry);
+              void this.writePersistentCache(sentence, settings, wavBlob, {
+                fellBackFromPro: false,
+                serverFallback: null,
+                clientSideRate: true,
+              });
+            },
+            onEnded: () => {
+              if (controller.signal.aborted) return;
+              this.activeStreamCacheKey = null;
+              onEnded();
+            },
+            onError: (err) => {
+              if (controller.signal.aborted) return;
+              this.activeStreamCacheKey = null;
+              onFallbackActivated(
+                `Luồng Gemini tạm gián đoạn (${err.message}). Đã chuyển sang giọng đọc trình duyệt.`
+              );
+              this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
+            },
+          });
+          return;
+        }
+
+        // Server returned cached WAV or non-stream fallback MP3 -> play via <audio>
+        const blob = await streamRes.response.blob();
+        if (controller.signal.aborted) return;
+        if (responseEngine !== "gtranslate" && blob.size > 0) {
+          void this.writePersistentCache(sentence, settings, blob, {
+            fellBackFromPro,
+            serverFallback,
+            clientSideRate,
+          });
+        }
+        const entry: CachedAudioEntry = {
+          url: URL.createObjectURL(blob),
+          fellBackFromPro,
+          serverFallback,
+          clientSideRate,
+        };
+        this.putCachedBlob(key, entry);
+        onProFallback?.(fellBackFromPro);
+        onServerFallback?.(serverFallback);
+        this.revokePreviousUrl(entry.url);
+        this.activeCacheKey = key;
+        this.activeFellBackFromPro = fellBackFromPro;
+        this.activeServerFallback = serverFallback;
+        this.activeClientSideRate = clientSideRate;
+        audio.onended = () => {
+          if (controller.signal.aborted) return;
+          onEnded();
+        };
+        audio.onerror = () => {
+          if (controller.signal.aborted) return;
+          onFallbackActivated(
+            "Không thể phát luồng MP3, chuyển sang giọng đọc dự phòng của trình duyệt."
+          );
+          this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
+        };
+        audio.src = entry.url;
+        this.applyPlaybackRate(settings.voiceId, settings.rate, clientSideRate);
+        await audio.play();
+        if (controller.signal.aborted) return;
+        this.isUnlocked = true;
+        this.setPlaybackState("playing");
+        onPlaying?.();
+        return;
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        // Fall through to standard blob/fallback path below
+      }
+    }
 
     try {
       let fetched: CachedAudioEntry;
@@ -1518,6 +1781,12 @@ export class AudioEngine {
   pause(): void {
     this.clearPendingAutoplayRetry();
     this.isPlayingState = false;
+    if (this.pcmPlayer.isActive() && !this.pcmPlayer.isPaused()) {
+      void this.pcmPlayer.pause();
+      this.setPlaybackState("paused");
+      void this.releaseWakeLock();
+      return;
+    }
     if (this.currentAbort) {
       this.currentAbort.abort();
       this.currentAbort = null;
@@ -1544,6 +1813,10 @@ export class AudioEngine {
       this.currentAbort.abort();
       this.currentAbort = null;
     }
+    if (this.pcmPlayer.isActive()) {
+      this.pcmPlayer.stop();
+    }
+    this.activeStreamCacheKey = null;
     this.stopPreviewInternal();
     if (this.stopSpeechFn) {
       this.stopSpeechFn();
