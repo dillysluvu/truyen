@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -40,9 +40,11 @@ import {
   savePronunciationRule,
 } from "@/lib/db/database";
 import { useTTS } from "@/lib/tts/TTSContext";
+import { audioEngine } from "@/lib/tts/audioEngine";
 import {
   AMBIENT_MAX_VOLUME,
   AMBIENT_MIN_VOLUME,
+  ambientAudio,
   DEFAULT_AMBIENT_VOLUME,
 } from "@/lib/tts/ambientAudio";
 import {
@@ -157,6 +159,7 @@ export function AudioSettingsPanel() {
     activeChapter,
     currentParagraphIndex,
     isActive,
+    isPlaying,
     isSwitchingVoice,
     serverFallback,
     updateSettings,
@@ -421,6 +424,74 @@ export function AudioSettingsPanel() {
   const activeStyle = settings.narrationStyle ?? "natural";
   const ambientMode: AmbientSoundMode = settings.ambientMode ?? "off";
   const ambientVolume = settings.ambientVolume ?? DEFAULT_AMBIENT_VOLUME;
+
+  const isClientRateVoice =
+    selectedVoice.engine === "gemini" ||
+    selectedVoice.engine === "tiktok" ||
+    selectedVoice.engine === "elevenlabs";
+
+  const [draftRate, setDraftRate] = useState<number | null>(null);
+  const [draftPitch, setDraftPitch] = useState<number | null>(null);
+  const [draftAmbientVolume, setDraftAmbientVolume] = useState<number | null>(
+    null
+  );
+  const rateCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pitchCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const ambientCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  useEffect(() => {
+    return () => {
+      if (rateCommitTimerRef.current) clearTimeout(rateCommitTimerRef.current);
+      if (pitchCommitTimerRef.current)
+        clearTimeout(pitchCommitTimerRef.current);
+      if (ambientCommitTimerRef.current)
+        clearTimeout(ambientCommitTimerRef.current);
+    };
+  }, []);
+
+  const displayedRate = draftRate ?? settings.rate;
+  const displayedPitch = draftPitch ?? settings.pitch;
+  const displayedAmbientVolume = draftAmbientVolume ?? ambientVolume;
+
+  const commitRate = (nextValue: number | null) => {
+    if (rateCommitTimerRef.current) {
+      clearTimeout(rateCommitTimerRef.current);
+      rateCommitTimerRef.current = null;
+    }
+    if (nextValue === null) return;
+    setDraftRate(null);
+    if (Math.abs(nextValue - settings.rate) >= 0.001) {
+      void updateSettings({ rate: nextValue });
+    }
+  };
+
+  const commitPitch = (nextValue: number | null) => {
+    if (pitchCommitTimerRef.current) {
+      clearTimeout(pitchCommitTimerRef.current);
+      pitchCommitTimerRef.current = null;
+    }
+    if (nextValue === null) return;
+    setDraftPitch(null);
+    if (nextValue !== settings.pitch) {
+      void updateSettings({ pitch: nextValue });
+    }
+  };
+
+  const commitAmbientVolume = (nextValue: number | null) => {
+    if (ambientCommitTimerRef.current) {
+      clearTimeout(ambientCommitTimerRef.current);
+      ambientCommitTimerRef.current = null;
+    }
+    if (nextValue === null) return;
+    setDraftAmbientVolume(null);
+    if (Math.abs(nextValue - ambientVolume) >= 0.001) {
+      void updateSettings({ ambientVolume: nextValue });
+    }
+  };
   const offlineProgressPct =
     offlineDownload.total > 0
       ? Math.min(
@@ -1436,11 +1507,16 @@ export function AudioSettingsPanel() {
           <div className="mb-2 flex items-center justify-between gap-2 text-xs font-semibold">
             <span>Tốc độ đọc</span>
             <div className="flex items-center gap-1.5">
-              {Math.abs(settings.rate - selectedVoice.recommendedRate) >=
+              {Math.abs(displayedRate - selectedVoice.recommendedRate) >=
                 0.01 && (
                 <button
                   type="button"
                   onClick={() => {
+                    if (rateCommitTimerRef.current) {
+                      clearTimeout(rateCommitTimerRef.current);
+                      rateCommitTimerRef.current = null;
+                    }
+                    setDraftRate(null);
                     void updateSettings({
                       rate: selectedVoice.recommendedRate,
                     });
@@ -1462,18 +1538,23 @@ export function AudioSettingsPanel() {
                   color: "var(--reader-accent, #CFA25F)",
                 }}
               >
-                {settings.rate.toFixed(2)}x
+                {displayedRate.toFixed(2)}x
               </span>
             </div>
           </div>
           <div className="mb-2.5 grid grid-cols-5 gap-1.5">
             {PRESET_SPEEDS.map((spd) => {
-              const active = Math.abs(settings.rate - spd) < 0.01;
+              const active = Math.abs(displayedRate - spd) < 0.01;
               return (
                 <button
                   key={spd}
                   type="button"
                   onClick={() => {
+                    if (rateCommitTimerRef.current) {
+                      clearTimeout(rateCommitTimerRef.current);
+                      rateCommitTimerRef.current = null;
+                    }
+                    setDraftRate(null);
                     void updateSettings({ rate: spd });
                   }}
                   className="rounded-xl border py-1.5 text-xs font-semibold tabular-nums transition"
@@ -1499,10 +1580,23 @@ export function AudioSettingsPanel() {
             min={0.75}
             max={2.5}
             step={0.05}
-            value={settings.rate}
+            value={displayedRate}
             onChange={(e) => {
-              void updateSettings({ rate: parseFloat(e.target.value) });
+              const next = parseFloat(e.target.value);
+              setDraftRate(next);
+              if (isClientRateVoice) {
+                audioEngine.applyPlaybackRate(selectedVoice.id, next, true);
+              }
+              if (rateCommitTimerRef.current) {
+                clearTimeout(rateCommitTimerRef.current);
+              }
+              rateCommitTimerRef.current = setTimeout(() => {
+                commitRate(next);
+              }, 260);
             }}
+            onPointerUp={() => commitRate(draftRate)}
+            onTouchEnd={() => commitRate(draftRate)}
+            onBlur={() => commitRate(draftRate)}
             className="w-full cursor-pointer"
             style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
             aria-label="Tốc độ đọc"
@@ -1520,7 +1614,7 @@ export function AudioSettingsPanel() {
                 className="font-mono tabular-nums"
                 style={{ color: "var(--reader-accent, #CFA25F)" }}
               >
-                {settings.pitch >= 0 ? `+${settings.pitch}` : settings.pitch} Hz
+                {displayedPitch >= 0 ? `+${displayedPitch}` : displayedPitch} Hz
               </span>
             </div>
             <input
@@ -1528,10 +1622,20 @@ export function AudioSettingsPanel() {
               min={-20}
               max={20}
               step={2}
-              value={settings.pitch}
+              value={displayedPitch}
               onChange={(e) => {
-                void updateSettings({ pitch: parseInt(e.target.value, 10) });
+                const next = parseInt(e.target.value, 10);
+                setDraftPitch(next);
+                if (pitchCommitTimerRef.current) {
+                  clearTimeout(pitchCommitTimerRef.current);
+                }
+                pitchCommitTimerRef.current = setTimeout(() => {
+                  commitPitch(next);
+                }, 300);
               }}
+              onPointerUp={() => commitPitch(draftPitch)}
+              onTouchEnd={() => commitPitch(draftPitch)}
+              onBlur={() => commitPitch(draftPitch)}
               className="w-full cursor-pointer"
               style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
               aria-label="Cao độ giọng đọc"
@@ -1557,7 +1661,7 @@ export function AudioSettingsPanel() {
               className="font-mono text-[11px] font-semibold tabular-nums"
               style={{ color: "var(--reader-accent, #CFA25F)" }}
             >
-              {Math.round(ambientVolume * 100)}%
+              {Math.round(displayedAmbientVolume * 100)}%
             </span>
           )}
         </div>
@@ -1602,7 +1706,7 @@ export function AudioSettingsPanel() {
                 className="font-mono font-semibold tabular-nums"
                 style={{ color: "var(--reader-accent, #CFA25F)" }}
               >
-                {Math.round(ambientVolume * 100)}%
+                {Math.round(displayedAmbientVolume * 100)}%
               </span>
             </div>
             <input
@@ -1610,12 +1714,25 @@ export function AudioSettingsPanel() {
               min={AMBIENT_MIN_VOLUME}
               max={AMBIENT_MAX_VOLUME}
               step={0.01}
-              value={ambientVolume}
+              value={displayedAmbientVolume}
               onChange={(e) => {
-                void updateSettings({
-                  ambientVolume: parseFloat(e.target.value),
+                const next = parseFloat(e.target.value);
+                setDraftAmbientVolume(next);
+                ambientAudio.sync({
+                  mode: ambientMode,
+                  volume: next,
+                  playing: isPlaying,
                 });
+                if (ambientCommitTimerRef.current) {
+                  clearTimeout(ambientCommitTimerRef.current);
+                }
+                ambientCommitTimerRef.current = setTimeout(() => {
+                  commitAmbientVolume(next);
+                }, 240);
               }}
+              onPointerUp={() => commitAmbientVolume(draftAmbientVolume)}
+              onTouchEnd={() => commitAmbientVolume(draftAmbientVolume)}
+              onBlur={() => commitAmbientVolume(draftAmbientVolume)}
               className="w-full cursor-pointer"
               style={{ accentColor: "var(--reader-accent, #CFA25F)" }}
               aria-label="Âm lượng nhạc nền nhẹ"

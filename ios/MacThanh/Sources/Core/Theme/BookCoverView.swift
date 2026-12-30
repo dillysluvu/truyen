@@ -1,6 +1,40 @@
 import SwiftUI
 import UIKit
 
+private final class BookCoverImageCache: @unchecked Sendable {
+    static let shared = BookCoverImageCache()
+
+    private let cache = NSCache<NSString, UIImage>()
+
+    private init() {
+        cache.countLimit = 48
+        cache.totalCostLimit = 32 * 1024 * 1024
+    }
+
+    func image(for dataURL: String) -> UIImage? {
+        let key = NSString(string: dataURL)
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let commaIndex = dataURL.firstIndex(of: ",") else {
+            return nil
+        }
+        let base64 = String(dataURL[dataURL.index(after: commaIndex)...])
+        guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters),
+              let image = UIImage(data: data) else {
+            return nil
+        }
+        let cost: Int
+        if let cgImage = image.cgImage {
+            cost = cgImage.bytesPerRow * cgImage.height
+        } else {
+            cost = data.count
+        }
+        cache.setObject(image, forKey: key, cost: cost)
+        return image
+    }
+}
+
 /// Hardcover book cover component matching Thư Các Hiện Đại `.book-cover-frame`
 /// with left spine crease gradient and subtle inner highlight border.
 public struct BookCoverView: View {
@@ -89,15 +123,10 @@ public struct BookCoverView: View {
 
     private var decodedDataURLImage: UIImage? {
         guard coverUrl.hasPrefix("data:image/"),
-              !coverUrl.hasPrefix("data:image/svg+xml"),
-              let commaIndex = coverUrl.firstIndex(of: ",") else {
+              !coverUrl.hasPrefix("data:image/svg+xml") else {
             return nil
         }
-        let base64 = String(coverUrl[coverUrl.index(after: commaIndex)...])
-        guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else {
-            return nil
-        }
-        return UIImage(data: data)
+        return BookCoverImageCache.shared.image(for: coverUrl)
     }
 
     private var validatedRemoteURL: URL? {

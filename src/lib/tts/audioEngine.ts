@@ -1440,11 +1440,14 @@ export class AudioEngine {
     const controller = new AbortController();
     this.currentAbort = controller;
 
-    // Low-latency Web Audio PCM streaming path for uncached Gemini 3.8 TTS
+    // Low-latency Web Audio PCM streaming path for uncached Gemini 3.8 TTS at 1.0x.
+    // When rate != 1.0x, prefer <audio> WAV playback which supports preservesPitch=true
+    // (AudioBufferSourceNode.playbackRate shifts pitch and distorts voice timbre).
     const wantsGeminiStream =
       !isOffline &&
       isGeminiVoiceId(settings.voiceId) &&
       settings.geminiStreaming !== false &&
+      Math.abs(settings.rate - 1.0) < 0.01 &&
       PcmStreamPlayer.isSupported() &&
       !this.getCachedBlob(key) &&
       !this.prefetchCache.has(key);

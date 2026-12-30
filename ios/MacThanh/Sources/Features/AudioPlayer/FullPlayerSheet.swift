@@ -9,6 +9,10 @@ public struct FullPlayerSheet: View {
 
     @State private var customSleepMinutes: Int = 25
     @State private var showCustomSleepSheet: Bool = false
+    @State private var draftRate: Double?
+    @State private var draftPitch: Double?
+    @State private var draftAmbientVolume: Double?
+    @State private var ttsUpdateTask: Task<Void, Never>?
 
     public init() {}
 
@@ -247,26 +251,39 @@ public struct FullPlayerSheet: View {
     }
 
     private var rateAndPitchSection: some View {
-        sectionCard(title: "Tốc độ, Cao độ & Phòng thu (EQ)") {
+        let displayedRate = draftRate ?? ttsSettings.rate
+        let displayedPitch = draftPitch ?? ttsSettings.pitch
+
+        return sectionCard(title: "Tốc độ, Cao độ & Phòng thu (EQ)") {
             VStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("Tốc độ đọc")
                             .font(.subheadline.weight(.medium))
                         Spacer()
-                        Text(String(format: "%.2fx", ttsSettings.rate))
+                        Text(String(format: "%.2fx", displayedRate))
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(palette.accent)
                     }
                     Slider(
                         value: Binding(
-                            get: { ttsSettings.rate },
+                            get: { displayedRate },
                             set: { newValue in
-                                updateTTSSettings { $0.rate = newValue }
+                                draftRate = newValue
+                                ttsController.previewLiveAudioTuning(
+                                    rate: newValue,
+                                    pitch: displayedPitch
+                                )
                             }
                         ),
                         in: 0.75...2.5,
-                        step: 0.05
+                        step: 0.05,
+                        onEditingChanged: { editing in
+                            if !editing, let committed = draftRate {
+                                draftRate = nil
+                                updateTTSSettings { $0.rate = committed }
+                            }
+                        }
                     )
                     .tint(palette.accent)
                 }
@@ -276,19 +293,29 @@ public struct FullPlayerSheet: View {
                         Text("Cao độ (Pitch)")
                             .font(.subheadline.weight(.medium))
                         Spacer()
-                        Text("\(Int(ttsSettings.pitch))")
+                        Text("\(Int(displayedPitch))")
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(palette.accent)
                     }
                     Slider(
                         value: Binding(
-                            get: { ttsSettings.pitch },
+                            get: { displayedPitch },
                             set: { newValue in
-                                updateTTSSettings { $0.pitch = newValue }
+                                draftPitch = newValue
+                                ttsController.previewLiveAudioTuning(
+                                    rate: displayedRate,
+                                    pitch: newValue
+                                )
                             }
                         ),
                         in: -10...10,
-                        step: 1
+                        step: 1,
+                        onEditingChanged: { editing in
+                            if !editing, let committed = draftPitch {
+                                draftPitch = nil
+                                updateTTSSettings { $0.pitch = committed }
+                            }
+                        }
                     )
                     .tint(palette.accent)
                 }
@@ -342,24 +369,35 @@ public struct FullPlayerSheet: View {
                 }
 
                 if (ttsSettings.ambientMode ?? .off) != .off {
+                    let displayedAmbientVolume = draftAmbientVolume ?? (ttsSettings.ambientVolume ?? 0.15)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Âm lượng nền")
                                 .font(.subheadline)
                             Spacer()
-                            Text("\(Int(((ttsSettings.ambientVolume ?? 0.15) * 100).rounded()))%")
+                            Text("\(Int((displayedAmbientVolume * 100).rounded()))%")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(palette.accent)
                         }
                         Slider(
                             value: Binding(
-                                get: { ttsSettings.ambientVolume ?? 0.15 },
+                                get: { displayedAmbientVolume },
                                 set: { newValue in
-                                    updateTTSSettings { $0.ambientVolume = newValue }
+                                    draftAmbientVolume = newValue
+                                    environment.ambientEngine.configure(
+                                        mode: ttsSettings.ambientMode ?? .off,
+                                        volume: newValue
+                                    )
                                 }
                             ),
                             in: 0.05...0.35,
-                            step: 0.01
+                            step: 0.01,
+                            onEditingChanged: { editing in
+                                if !editing, let committed = draftAmbientVolume {
+                                    draftAmbientVolume = nil
+                                    updateTTSSettings { $0.ambientVolume = committed }
+                                }
+                            }
                         )
                         .tint(palette.accent)
                     }
@@ -586,8 +624,11 @@ public struct FullPlayerSheet: View {
         themeManager.update(persistTo: environment.libraryStore) { settings in
             mutate(&settings.tts)
         }
-        Task {
-            await environment.ttsController.updateSettings(themeManager.settings.tts)
+        let snapshot = themeManager.settings.tts
+        ttsUpdateTask?.cancel()
+        ttsUpdateTask = Task {
+            await environment.ttsController.updateSettings(snapshot)
+            guard !Task.isCancelled else { return }
             await environment.syncWidgetSnapshot()
         }
     }

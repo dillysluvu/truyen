@@ -1,6 +1,7 @@
 import ActivityKit
 import AppIntents
 import BackgroundTasks
+import CryptoKit
 import Foundation
 import Observation
 import SwiftData
@@ -862,14 +863,31 @@ public final class AppEnvironment {
             (MacThanhKeychainKeys.azureSpeechRegion, BundledPersonalSecrets.azureSpeechRegion),
         ]
 
+        let defaults = UserDefaults.standard
         for (key, bundledValue) in pairs {
             guard !bundledValue.isEmpty else { continue }
+            let hashKey = "macthanh.bundledSecretHash.\(key)"
+            let bundledHash = Self.sha256Hex(bundledValue)
+            let lastSeededHash = defaults.string(forKey: hashKey)
             let existing = (try? keychain.loadSecret(forKey: key))?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+
             if existing == nil || existing?.isEmpty == true {
                 try? keychain.saveSecret(bundledValue, forKey: key)
+                defaults.set(bundledHash, forKey: hashKey)
+            } else if let existing,
+                      let lastSeededHash,
+                      Self.sha256Hex(existing) == lastSeededHash,
+                      bundledHash != lastSeededHash {
+                try? keychain.saveSecret(bundledValue, forKey: key)
+                defaults.set(bundledHash, forKey: hashKey)
             }
         }
+    }
+
+    private static func sha256Hex(_ value: String) -> String {
+        let digest = SHA256.hash(data: Data(value.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private func applyInitialBrightThemeIfNeeded() {

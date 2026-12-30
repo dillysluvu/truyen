@@ -343,6 +343,18 @@ public final class TTSPlaybackController: AudioEngineControlling {
         publishNowPlayingAndLiveActivity(isPlaying: isCurrentlyPlaying)
     }
 
+    /// Applies live rate/pitch directly to the audio engine during slider drags
+    /// without mutating `@Observable` settings, persisting SwiftData, or triggering
+    /// NowPlaying/LiveActivity/Widget IPC on every frame.
+    public func previewLiveAudioTuning(rate: Double, pitch: Double) {
+        guard !usingAVSpeechFallback else { return }
+        dualBusEngine.applyTimePitch(
+            rate: rate,
+            pitch: pitch,
+            applyClientSideRate: currentAppliedClientSideRate
+        )
+    }
+
     public func setSleepTimerDuration(minutes: Int) {
         sleepTimerController.startDuration(minutes: minutes)
         publishNowPlayingAndLiveActivity(isPlaying: isCurrentlyPlaying)

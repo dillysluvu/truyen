@@ -84,8 +84,8 @@ public struct SettingsView: View {
         let buildNumber = (info?["CFBundleVersion"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let commit = (info?["MacThanhBuildCommit"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let versionStr = (shortVersion?.isEmpty == false) ? shortVersion! : "1.3.2"
-        let buildStr = (buildNumber?.isEmpty == false) ? buildNumber! : "7"
+        let versionStr = (shortVersion?.isEmpty == false) ? shortVersion! : "1.3.3"
+        let buildStr = (buildNumber?.isEmpty == false) ? buildNumber! : "12"
 
         var variant = "Sideload"
         if let plugInsPath = Bundle.main.builtInPlugInsPath,

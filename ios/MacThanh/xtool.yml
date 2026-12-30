@@ -16,6 +16,7 @@ resources:
   - xtool-assets/AppIcon60x60@3x.png
   - xtool-assets/AppIcon76x76@2x~ipad.png
   - xtool-assets/AppIcon83.5x83.5@2x~ipad.png
+  - Resources/MacThanhLogo.png
   # Bundled Vietnamese reader fonts (FontRegistrar reads them from the bundle root).
   - Resources/Fonts/Literata-Regular.ttf
   - Resources/Fonts/Literata-Italic.ttf

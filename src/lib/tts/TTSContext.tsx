@@ -304,9 +304,44 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
   const switchTokenRef = useRef(0);
   const previewTokenRef = useRef(0);
   const switchAbortRef = useRef<AbortController | null>(null);
+  const persistSettingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const pendingPersistSettingsRef = useRef<TTSSettings | null>(null);
   const playSentenceAtIndexRef = useRef<(idx: number) => Promise<void>>(
     async () => {}
   );
+
+  const schedulePersistSettings = useCallback((nextSettings: TTSSettings) => {
+    pendingPersistSettingsRef.current = nextSettings;
+    if (persistSettingsTimerRef.current) {
+      clearTimeout(persistSettingsTimerRef.current);
+    }
+    persistSettingsTimerRef.current = setTimeout(() => {
+      persistSettingsTimerRef.current = null;
+      const snapshot = pendingPersistSettingsRef.current;
+      pendingPersistSettingsRef.current = null;
+      if (snapshot) {
+        void saveSettings({ tts: snapshot }).catch(() => {
+          // Ignore DB persistence errors
+        });
+      }
+    }, 220);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (persistSettingsTimerRef.current) {
+        clearTimeout(persistSettingsTimerRef.current);
+        persistSettingsTimerRef.current = null;
+      }
+      const pending = pendingPersistSettingsRef.current;
+      pendingPersistSettingsRef.current = null;
+      if (pending) {
+        void saveSettings({ tts: pending }).catch(() => {});
+      }
+    };
+  }, []);
 
   const cancelPendingVoiceSwitch = useCallback(() => {
     switchTokenRef.current += 1;
@@ -1413,10 +1448,8 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         setServerFallback(null);
       }
 
-      // Persist settings without blocking voice pre-fetch
-      const persistPromise = saveSettings({ tts: merged }).catch(() => {
-        // Ignore DB persistence errors
-      });
+      // Debounce settings persistence so rapid adjustments never block UI or spam IndexedDB
+      schedulePersistSettings(merged);
 
       if (!synthesisChanged) {
         if (
@@ -1427,7 +1460,6 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           // TikTok & Gemini adjust playbackRate client-side on <audio> (preservesPitch=true): instant 0ms update
           audioEngine.applyPlaybackRate(merged.voiceId, merged.rate, true);
         }
-        await persistPromise;
         return;
       }
 
@@ -1474,7 +1506,6 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           if (token === switchTokenRef.current) {
             setIsSwitchingVoice(false);
           }
-          await persistPromise;
           return;
         }
 
@@ -1591,7 +1622,6 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
           if (token === switchTokenRef.current) {
             setIsSwitchingVoice(false);
           }
-          await persistPromise;
         }
         return;
       }
@@ -1614,13 +1644,16 @@ export function TTSProvider({ children }: { children: React.ReactNode }) {
         setCurrentSentenceIndex(mappedIdx);
       }
 
-      await persistPromise;
-
       if (isPlayingRef.current) {
         await playSentenceAtIndex(sentenceIndexRef.current);
       }
     },
-    [playSentenceAtIndex, prewarmNextChapterIfNeeded, resolveVoiceSwitchTarget]
+    [
+      playSentenceAtIndex,
+      prewarmNextChapterIfNeeded,
+      resolveVoiceSwitchTarget,
+      schedulePersistSettings,
+    ]
   );
 
   const setSleepTimerDuration = useCallback((minutes: number) => {
