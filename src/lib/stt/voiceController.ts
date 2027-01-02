@@ -63,9 +63,7 @@ export interface ListenOnceResult {
   engine: VoiceEngineUsed;
 }
 
-async function captureViaTinyAsr(
-  maxDurationMs: number
-): Promise<string | null> {
+async function captureViaTinyAsr(maxDurationMs: number): Promise<string | null> {
   const model = await tryLoadTinyAsrModel();
   if (!model) return null;
   if (
@@ -80,26 +78,56 @@ async function captureViaTinyAsr(
   try {
     const AudioCtx =
       window.AudioContext ||
-      (window as Window & { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext;
+      (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
     const ctx = new AudioCtx();
     const source = ctx.createMediaStreamSource(stream);
     const chunks: Float32Array[] = [];
+    const durationMs = Math.min(8000, Math.max(1500, maxDurationMs));
 
-    // Use ScriptProcessorNode fallback only inside bounded one-shot capture
-    const processor = ctx.createScriptProcessor(4096, 1, 1);
-    processor.onaudioprocess = (event) => {
-      chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
-    };
-    source.connect(processor);
-    processor.connect(ctx.destination);
+    // Prefer dedicated AudioWorkletNode; fallback to ScriptProcessorNode if unavailable
+    let workletNode: AudioWorkletNode | null = null;
+    let scriptNode: ScriptProcessorNode | null = null;
+    if (ctx.audioWorklet && typeof AudioWorkletNode !== "undefined") {
+      try {
+        await ctx.audioWorklet.addModule("/worklets/mic-capture-processor.js");
+        workletNode = new AudioWorkletNode(ctx, "mic-capture-processor", {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+        });
+        workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
+          if (event.data instanceof Float32Array) {
+            chunks.push(event.data);
+          }
+        };
+        source.connect(workletNode);
+        workletNode.connect(ctx.destination);
+      } catch {
+        workletNode = null;
+      }
+    }
+
+    if (!workletNode) {
+      scriptNode = ctx.createScriptProcessor(4096, 1, 1);
+      scriptNode.onaudioprocess = (event) => {
+        chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+      };
+      source.connect(scriptNode);
+      scriptNode.connect(ctx.destination);
+    }
 
     await new Promise<void>((resolve) => {
-      window.setTimeout(resolve, Math.min(8000, Math.max(1500, maxDurationMs)));
+      window.setTimeout(resolve, durationMs);
     });
 
-    processor.disconnect();
+    if (workletNode) {
+      workletNode.port.onmessage = null;
+      workletNode.disconnect();
+    }
+    if (scriptNode) {
+      scriptNode.disconnect();
+    }
     source.disconnect();
     const sampleRate = ctx.sampleRate;
     await ctx.close();
@@ -112,10 +140,7 @@ async function captureViaTinyAsr(
       offset += c.length;
     }
 
-    const pcm16k = prependSilencePadding(
-      resampleTo16kMono(merged, sampleRate),
-      0.5
-    );
+    const pcm16k = prependSilencePadding(resampleTo16kMono(merged, sampleRate), 0.5);
     const session = model.createSession({
       enablePunctuation: true,
     });
@@ -139,15 +164,8 @@ export interface ActiveVoiceSession {
  * Uses Telegram TinyASR WASM when both the runtime and cached `vi.tzf.gz` model
  * are available, otherwise seamlessly uses Web Speech Recognition (`vi-VN`).
  */
-export function startVietnameseVoiceCapture(
-  options: ListenOnceOptions = {}
-): ActiveVoiceSession {
-  const {
-    preferTinyAsr = false,
-    lang = "vi-VN",
-    maxDurationMs = 5000,
-    onInterim,
-  } = options;
+export function startVietnameseVoiceCapture(options: ListenOnceOptions = {}): ActiveVoiceSession {
+  const { preferTinyAsr = false, lang = "vi-VN", maxDurationMs = 5000, onInterim } = options;
 
   let stopImpl: () => void = () => {};
 

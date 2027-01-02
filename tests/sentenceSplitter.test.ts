@@ -32,9 +32,9 @@ describe("splitVietnameseSentences", () => {
     expect(result.map((s) => s.sentenceIndex)).toEqual([0, 1, 2, 3]);
   });
 
-  it("keeps closing quotes (”, \", ») attached to their sentence instead of splitting them away", () => {
+  it('keeps closing quotes (”, ", ») attached to their sentence instead of splitting them away', () => {
     const paragraphs = [
-      "Lão già khẽ cười: “Tần Mục, ngươi đã sẵn sàng chưa?” Cậu bé gật đầu! \"Ta không sợ bóng tối.\" Hắn thì thầm: «Rồi mọi chuyện sẽ sáng tỏ…» Mọi người lặng im.",
+      'Lão già khẽ cười: “Tần Mục, ngươi đã sẵn sàng chưa?” Cậu bé gật đầu! "Ta không sợ bóng tối." Hắn thì thầm: «Rồi mọi chuyện sẽ sáng tỏ…» Mọi người lặng im.',
     ];
 
     const result = splitVietnameseSentences(paragraphs);
@@ -141,12 +141,8 @@ describe("splitVietnameseSentences", () => {
     }
 
     // Indices are sequential
-    expect(result.map((s) => s.sentenceIndex)).toEqual(
-      result.map((_, idx) => idx),
-    );
-    expect(result.map((s) => s.globalIndex)).toEqual(
-      result.map((_, idx) => idx),
-    );
+    expect(result.map((s) => s.sentenceIndex)).toEqual(result.map((_, idx) => idx));
+    expect(result.map((s) => s.globalIndex)).toEqual(result.map((_, idx) => idx));
 
     // Zero words dropped or reordered
     const originalWords = extractWords(longClause);
@@ -155,10 +151,7 @@ describe("splitVietnameseSentences", () => {
   });
 
   it("splits an extremely long punctuation-free Vietnamese run-on clause without dropping words", () => {
-    const runOn = Array.from(
-      { length: 70 },
-      (_, i) => `linhkhí${i + 1}`,
-    ).join(" ");
+    const runOn = Array.from({ length: 70 }, (_, i) => `linhkhí${i + 1}`).join(" ");
 
     const result = splitVietnameseSentences([runOn]);
     expect(result.length).toBeGreaterThan(1);
@@ -192,7 +185,10 @@ describe("groupSentencesForTTS", () => {
   });
 
   it("respects the max chunk length", () => {
-    const long = Array.from({ length: 8 }, (_, i) => `Câu số ${i} khá dài để kiểm tra giới hạn.`).join(" ");
+    const long = Array.from(
+      { length: 8 },
+      (_, i) => `Câu số ${i} khá dài để kiểm tra giới hạn.`
+    ).join(" ");
     const grouped = groupSentencesForTTS(splitVietnameseSentences([long]), 100);
     expect(grouped.length).toBeGreaterThan(1);
     for (const g of grouped) expect(g.text.length).toBeLessThanOrEqual(100);
@@ -268,11 +264,7 @@ describe("splitSwitchHeadChunk", () => {
       "Tần Mục bước chậm rãi qua cổng thôn Tàn Lão khi màn đêm vừa buông xuống. Ánh trăng bạc trải dài trên con đường đá cũ kỹ dẫn vào Đại Khư mênh mông, gió lạnh từng cơn thổi qua rặng cổ thụ nghe như tiếng thì thầm từ thời viễn cổ.",
       "Đoạn cuối tiếp theo.",
     ];
-    const chunks = groupSentencesForTTS(
-      splitVietnameseSentences(paragraphs),
-      260,
-      160
-    );
+    const chunks = groupSentencesForTTS(splitVietnameseSentences(paragraphs), 260, 160);
     const longIdx = chunks.findIndex((c) => c.text.length > 160);
     expect(longIdx).toBeGreaterThan(0);
 
@@ -283,9 +275,7 @@ describe("splitSwitchHeadChunk", () => {
     expect(res.chunks[longIdx].text.length).toBeLessThanOrEqual(150);
     expect(res.chunks[longIdx].text.endsWith(".")).toBe(true);
     expect(res.chunks[longIdx + 1].text.length).toBeGreaterThan(0);
-    expect(res.chunks.map((c) => c.globalIndex)).toEqual(
-      res.chunks.map((_, i) => i)
-    );
+    expect(res.chunks.map((c) => c.globalIndex)).toEqual(res.chunks.map((_, i) => i));
 
     const originalWords = paragraphs.flatMap((p) => extractWords(p));
     const splitWords = res.chunks.flatMap((c) => extractWords(c.text));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, ViewTransition } from "react";
+import { useEffect, useRef, useState, ViewTransition } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -12,6 +12,7 @@ import {
   getNovelById,
   getProgress,
   getSettings,
+  prefetchChapter,
 } from "@/lib/db/database";
 import { ReaderShell } from "@/components/reader/ReaderShell";
 import type {
@@ -37,14 +38,21 @@ export default function ReadChapterPage() {
   const params = useParams<{ novelId: string; chapterIndex: string }>();
   const novelId = params?.novelId ?? "";
   const parsedIndex = Number(params?.chapterIndex ?? "1");
-  const chapterIndex = Number.isFinite(parsedIndex) && parsedIndex >= 1 ? Math.floor(parsedIndex) : 1;
+  const chapterIndex =
+    Number.isFinite(parsedIndex) && parsedIndex >= 1 ? Math.floor(parsedIndex) : 1;
 
   const [data, setData] = useState<LoadedReaderData | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string>("");
+  const novelContextRef = useRef<{
+    novelId: string;
+    novel: Novel;
+    chapters: ChapterSummary[];
+  } | null>(null);
 
   const currentKey = `${novelId}::${chapterIndex}`;
   const loading = Boolean(novelId) && loadedKey !== currentKey;
+  const hasSameNovelData = data?.novel.id === novelId;
 
   useEffect(() => {
     if (!novelId) return;
@@ -53,10 +61,15 @@ export default function ReadChapterPage() {
     (async () => {
       try {
         await ensureSeeded();
+        const cachedNovelCtx =
+          novelContextRef.current?.novelId === novelId ? novelContextRef.current : null;
+
         const [novel, chapters, chapter, previousChapter, progress, bookmarks, settings] =
           await Promise.all([
-            getNovelById(novelId),
-            getChapterSummariesByNovel(novelId),
+            cachedNovelCtx ? Promise.resolve(cachedNovelCtx.novel) : getNovelById(novelId),
+            cachedNovelCtx
+              ? Promise.resolve(cachedNovelCtx.chapters)
+              : getChapterSummariesByNovel(novelId),
             getChapter(novelId, chapterIndex),
             chapterIndex > 1 ? getChapter(novelId, chapterIndex - 1) : Promise.resolve(undefined),
             getProgress(novelId),
@@ -69,7 +82,9 @@ export default function ReadChapterPage() {
         if (!novel || !chapter) {
           setNotFound(true);
           setData(null);
+          novelContextRef.current = null;
         } else {
+          novelContextRef.current = { novelId, novel, chapters };
           setNotFound(false);
           setData({
             novel,
@@ -96,7 +111,35 @@ export default function ReadChapterPage() {
     };
   }, [novelId, chapterIndex, currentKey]);
 
-  if (loading) {
+  // Speculatively prefetch next chapter during idle time for 0ms transitions
+  useEffect(() => {
+    if (!data || data.novel.id !== novelId) return;
+    if (chapterIndex >= data.chapters.length) return;
+    const nextIndex = chapterIndex + 1;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(
+        () => {
+          void prefetchChapter(novelId, nextIndex);
+        },
+        { timeout: 1200 }
+      );
+      return () => {
+        win.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(() => {
+      void prefetchChapter(novelId, nextIndex);
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [data, novelId, chapterIndex]);
+
+  if (loading && !hasSameNovelData) {
     return (
       <div
         className="min-h-dvh-safe flex flex-col items-center justify-center gap-3 px-4"
@@ -105,10 +148,7 @@ export default function ReadChapterPage() {
           color: "var(--reader-text)",
         }}
       >
-        <Loader2
-          className="h-7 w-7 animate-spin"
-          style={{ color: "var(--reader-accent)" }}
-        />
+        <Loader2 className="h-7 w-7 animate-spin" style={{ color: "var(--reader-accent)" }} />
         <p className="text-sm opacity-75">Đang tải nội dung chương...</p>
       </div>
     );

@@ -15,10 +15,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import {
-  VIETNAMESE_NEURAL_VOICES,
-  type CustomGeminiVoice,
-} from "@/types/novel";
+import { VIETNAMESE_NEURAL_VOICES, type CustomGeminiVoice } from "@/types/novel";
 import { getSettings } from "@/lib/db/database";
 import {
   loadCustomGeminiVoices,
@@ -93,8 +90,7 @@ async function fileToBase64Payload(file: File): Promise<{
 }
 
 function toCustomGeminiVoice(v: RemoteGeminiVoice): CustomGeminiVoice {
-  const localId =
-    v.type === "prebuilt" ? `gemini-ext:${v.id}` : `gemini-custom:${v.id}`;
+  const localId = v.type === "prebuilt" ? `gemini-ext:${v.id}` : `gemini-custom:${v.id}`;
   return {
     id: localId,
     upstreamId: v.id,
@@ -159,9 +155,7 @@ export function GeminiVoiceStudioModal({
   const [repBusy, setRepBusy] = useState(false);
   const [repError, setRepError] = useState<string | null>(null);
   const [repSuccess, setRepSuccess] = useState<string | null>(null);
-  const [recordingTarget, setRecordingTarget] = useState<
-    "source" | "consent" | null
-  >(null);
+  const [recordingTarget, setRecordingTarget] = useState<"source" | "consent" | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
 
@@ -225,9 +219,7 @@ export function GeminiVoiceStudioModal({
 
       const res = await fetch(`/api/tts/voices?${qs.toString()}`, {
         method: "GET",
-        headers: resolvedKey.trim()
-          ? { "x-gemini-api-key": resolvedKey.trim() }
-          : undefined,
+        headers: resolvedKey.trim() ? { "x-gemini-api-key": resolvedKey.trim() } : undefined,
       });
       const json = (await res.json()) as {
         ok?: boolean;
@@ -269,15 +261,10 @@ export function GeminiVoiceStudioModal({
   const handleDeleteCustomVoice = async (upstreamId: string, localId: string) => {
     setDeletingId(upstreamId);
     try {
-      const res = await fetch(
-        `/api/tts/voices?id=${encodeURIComponent(upstreamId)}`,
-        {
-          method: "DELETE",
-          headers: resolvedKey.trim()
-            ? { "x-gemini-api-key": resolvedKey.trim() }
-            : undefined,
-        }
-      );
+      const res = await fetch(`/api/tts/voices?id=${encodeURIComponent(upstreamId)}`, {
+        method: "DELETE",
+        headers: resolvedKey.trim() ? { "x-gemini-api-key": resolvedKey.trim() } : undefined,
+      });
       if (!res.ok) {
         const json = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(json.error || `HTTP ${res.status}`);
@@ -286,9 +273,7 @@ export function GeminiVoiceStudioModal({
       setCustomVoices(next);
       setRemoteVoices((prev) => prev.filter((v) => v.id !== upstreamId));
     } catch (err) {
-      setListError(
-        err instanceof Error ? err.message : "Không thể xóa giọng tùy chỉnh."
-      );
+      setListError(err instanceof Error ? err.message : "Không thể xóa giọng tùy chỉnh.");
     } finally {
       setDeletingId(null);
     }
@@ -337,13 +322,9 @@ export function GeminiVoiceStudioModal({
       }
 
       saveAndSelectRemoteVoice(json.voice);
-      setDesignSuccess(
-        `Đã tạo và chọn giọng "${json.voice.displayName}" (${json.voice.id}).`
-      );
+      setDesignSuccess(`Đã tạo và chọn giọng "${json.voice.displayName}" (${json.voice.id}).`);
     } catch (err) {
-      setDesignError(
-        err instanceof Error ? err.message : "Không thể tạo giọng thiết kế."
-      );
+      setDesignError(err instanceof Error ? err.message : "Không thể tạo giọng thiết kế.");
     } finally {
       setDesignBusy(false);
     }
@@ -377,9 +358,7 @@ export function GeminiVoiceStudioModal({
       recorder.start();
     } catch (err) {
       setRepError(
-        err instanceof Error
-          ? `Không mở được micro: ${err.message}`
-          : "Không thể truy cập micro."
+        err instanceof Error ? `Không mở được micro: ${err.message}` : "Không thể truy cập micro."
       );
       setRecordingTarget(null);
     }
@@ -427,13 +406,9 @@ export function GeminiVoiceStudioModal({
         throw new Error(json.error || `HTTP ${res.status}`);
       }
       saveAndSelectRemoteVoice({ ...json.voice, gender: repGender });
-      setRepSuccess(
-        `Đã nhân bản và lưu giọng "${json.voice.displayName}" (${json.voice.id}).`
-      );
+      setRepSuccess(`Đã nhân bản và lưu giọng "${json.voice.displayName}" (${json.voice.id}).`);
     } catch (err) {
-      setRepError(
-        err instanceof Error ? err.message : "Không thể nhân bản giọng."
-      );
+      setRepError(err instanceof Error ? err.message : "Không thể nhân bản giọng.");
     } finally {
       setRepBusy(false);
     }
@@ -443,9 +418,10 @@ export function GeminiVoiceStudioModal({
 
   const savedIds = new Set(customVoices.map((v) => v.upstreamId));
   const remixBaseOptions = [
-    ...VIETNAMESE_NEURAL_VOICES.filter(
-      (v) => v.engine === "gemini" && v.geminiVoice
-    ).map((v) => ({ id: v.geminiVoice!, label: `${v.name} (${v.geminiVoice})` })),
+    ...VIETNAMESE_NEURAL_VOICES.filter((v) => v.engine === "gemini" && v.geminiVoice).map((v) => ({
+      id: v.geminiVoice!,
+      label: `${v.name} (${v.geminiVoice})`,
+    })),
     ...customVoices
       .filter((v) => v.voiceType === "prompted")
       .map((v) => ({ id: v.upstreamId, label: `${v.name} (Tự tạo)` })),
@@ -485,13 +461,8 @@ export function GeminiVoiceStudioModal({
               <Sparkles className="h-4.5 w-4.5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold">
-                Phòng thu giọng Gemini 3.8
-              </h2>
-              <p
-                className="text-[11px]"
-                style={{ color: "var(--reader-muted, #8A909E)" }}
-              >
+              <h2 className="text-sm font-bold">Phòng thu giọng Gemini 3.8</h2>
+              <p className="text-[11px]" style={{ color: "var(--reader-muted, #8A909E)" }}>
                 Kho giọng mở rộng · Thiết kế &amp; Remix · Nhân bản giọng nói
               </p>
             </div>
@@ -533,9 +504,7 @@ export function GeminiVoiceStudioModal({
                   backgroundColor: active
                     ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))"
                     : "transparent",
-                  color: active
-                    ? "var(--reader-accent, #CFA25F)"
-                    : "var(--reader-muted, #8A909E)",
+                  color: active ? "var(--reader-accent, #CFA25F)" : "var(--reader-muted, #8A909E)",
                 }}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -572,9 +541,7 @@ export function GeminiVoiceStudioModal({
                 </div>
                 <select
                   value={langFilter}
-                  onChange={(e) =>
-                    setLangFilter(e.target.value === "all" ? "all" : "vi-VN")
-                  }
+                  onChange={(e) => setLangFilter(e.target.value === "all" ? "all" : "vi-VN")}
                   className="rounded-xl border px-2.5 py-1.5 text-xs outline-none"
                   style={{
                     backgroundColor: "var(--reader-bg, #121418)",
@@ -643,18 +610,16 @@ export function GeminiVoiceStudioModal({
                     color: "var(--reader-muted, #8A909E)",
                   }}
                 >
-                  Không tìm thấy giọng phù hợp. Thử chuyển sang &ldquo;Tất cả ngôn ngữ&rdquo; hoặc kiểm tra Gemini API Key tại Studio.
+                  Không tìm thấy giọng phù hợp. Thử chuyển sang &ldquo;Tất cả ngôn ngữ&rdquo; hoặc
+                  kiểm tra Gemini API Key tại Studio.
                 </div>
               ) : (
                 <div className="grid max-h-[50vh] grid-cols-1 gap-2 overflow-y-auto pr-0.5">
                   {remoteVoices.map((v) => {
                     const isSaved = savedIds.has(v.id);
-                    const isCustomRemote =
-                      v.type === "prompted" || v.type === "replicated";
+                    const isCustomRemote = v.type === "prompted" || v.type === "replicated";
                     const localId =
-                      v.type === "prebuilt"
-                        ? `gemini-ext:${v.id}`
-                        : `gemini-custom:${v.id}`;
+                      v.type === "prebuilt" ? `gemini-ext:${v.id}` : `gemini-custom:${v.id}`;
                     return (
                       <div
                         key={v.id}
@@ -666,9 +631,7 @@ export function GeminiVoiceStudioModal({
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-semibold">
-                              {v.displayName}
-                            </span>
+                            <span className="text-xs font-semibold">{v.displayName}</span>
                             <span
                               className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
                               style={{
@@ -687,8 +650,7 @@ export function GeminiVoiceStudioModal({
                               className="text-[10px]"
                               style={{ color: "var(--reader-muted, #8A909E)" }}
                             >
-                              {v.gender === "male" ? "Nam" : "Nữ"} ·{" "}
-                              {v.languageCode}
+                              {v.gender === "male" ? "Nam" : "Nữ"} · {v.languageCode}
                             </span>
                           </div>
                           {v.description && (
@@ -709,10 +671,8 @@ export function GeminiVoiceStudioModal({
                             }}
                             className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition hover:opacity-90"
                             style={{
-                              backgroundColor:
-                                "var(--reader-accent, #CFA25F)",
-                              color:
-                                "var(--reader-on-accent, var(--reader-bg, #121418))",
+                              backgroundColor: "var(--reader-accent, #CFA25F)",
+                              color: "var(--reader-on-accent, var(--reader-bg, #121418))",
                             }}
                           >
                             {isSaved && <CheckCircle2 className="h-3 w-3" />}
@@ -722,9 +682,7 @@ export function GeminiVoiceStudioModal({
                             <button
                               type="button"
                               disabled={deletingId === v.id}
-                              onClick={() =>
-                                void handleDeleteCustomVoice(v.id, localId)
-                              }
+                              onClick={() => void handleDeleteCustomVoice(v.id, localId)}
                               aria-label={`Xóa giọng ${v.displayName}`}
                               className="rounded-xl border p-1.5 text-red-400 hover:bg-red-500/10 disabled:opacity-50"
                               style={{
@@ -817,9 +775,7 @@ export function GeminiVoiceStudioModal({
                 />
                 <select
                   value={designGender}
-                  onChange={(e) =>
-                    setDesignGender(e.target.value === "male" ? "male" : "female")
-                  }
+                  onChange={(e) => setDesignGender(e.target.value === "male" ? "male" : "female")}
                   className="rounded-xl border px-3 py-2 text-xs outline-none"
                   style={{
                     backgroundColor: "var(--reader-bg, #121418)",
@@ -938,7 +894,10 @@ export function GeminiVoiceStudioModal({
                   color: "var(--reader-muted, #8A909E)",
                 }}
               >
-                Gemini 3.8 Voice Replication yêu cầu cả <strong>file giọng mẫu</strong> (WAV/MP3/WebM rõ tiếng, ~10–30 giây) và <strong>file ghi âm xác nhận đồng ý</strong> của chính người nói. Giọng lưu trên project Gemini API của bạn (tối đa 200 giọng, tự gia hạn 1 năm mỗi lần dùng).
+                Gemini 3.8 Voice Replication yêu cầu cả <strong>file giọng mẫu</strong>{" "}
+                (WAV/MP3/WebM rõ tiếng, ~10–30 giây) và <strong>file ghi âm xác nhận đồng ý</strong>{" "}
+                của chính người nói. Giọng lưu trên project Gemini API của bạn (tối đa 200 giọng, tự
+                gia hạn 1 năm mỗi lần dùng).
               </p>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -956,9 +915,7 @@ export function GeminiVoiceStudioModal({
                 />
                 <select
                   value={repGender}
-                  onChange={(e) =>
-                    setRepGender(e.target.value === "male" ? "male" : "female")
-                  }
+                  onChange={(e) => setRepGender(e.target.value === "male" ? "male" : "female")}
                   className="rounded-xl border px-3 py-2 text-xs outline-none"
                   style={{
                     backgroundColor: "var(--reader-bg, #121418)",
@@ -970,22 +927,20 @@ export function GeminiVoiceStudioModal({
                 </select>
               </div>
 
-              {(
-                [
-                  {
-                    target: "source" as const,
-                    label: "1. File giọng mẫu (source_audio)",
-                    payload: sourcePayload,
-                    setPayload: setSourcePayload,
-                  },
-                  {
-                    target: "consent" as const,
-                    label: "2. File xác nhận đồng ý (consent_audio)",
-                    payload: consentPayload,
-                    setPayload: setConsentPayload,
-                  },
-                ]
-              ).map(({ target, label, payload, setPayload }) => (
+              {[
+                {
+                  target: "source" as const,
+                  label: "1. File giọng mẫu (source_audio)",
+                  payload: sourcePayload,
+                  setPayload: setSourcePayload,
+                },
+                {
+                  target: "consent" as const,
+                  label: "2. File xác nhận đồng ý (consent_audio)",
+                  payload: consentPayload,
+                  setPayload: setConsentPayload,
+                },
+              ].map(({ target, label, payload, setPayload }) => (
                 <div
                   key={target}
                   className="space-y-2 rounded-2xl border p-3"
@@ -1025,13 +980,9 @@ export function GeminiVoiceStudioModal({
                       <button
                         type="button"
                         onClick={() =>
-                          recordingTarget === target
-                            ? stopRecording()
-                            : void startRecording(target)
+                          recordingTarget === target ? stopRecording() : void startRecording(target)
                         }
-                        disabled={
-                          recordingTarget !== null && recordingTarget !== target
-                        }
+                        disabled={recordingTarget !== null && recordingTarget !== target}
                         className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-semibold disabled:opacity-50"
                         style={{
                           borderColor:

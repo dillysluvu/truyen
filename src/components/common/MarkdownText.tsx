@@ -18,11 +18,7 @@ function isSafeHttpUrl(raw: string): boolean {
   }
 }
 
-function renderInline(
-  text: string,
-  keyPrefix: string,
-  depth = 0
-): React.ReactNode[] {
+function renderInline(text: string, keyPrefix: string, depth = 0): React.ReactNode[] {
   if (!text) return [];
   if (depth > 4) return [text];
 
@@ -117,10 +113,7 @@ function renderInline(
   return nodes;
 }
 
-function renderTextWithLineBreaks(
-  text: string,
-  keyPrefix: string
-): React.ReactNode {
+function renderTextWithLineBreaks(text: string, keyPrefix: string): React.ReactNode {
   const lines = text.split("\n");
   if (lines.length === 1) {
     return renderInline(text, keyPrefix);
@@ -209,11 +202,7 @@ function parseBlocks(source: string): Block[] {
     }
 
     // 3. GFM Table (header + separator + rows)
-    if (
-      idx + 1 < lines.length &&
-      isTableRow(trimmed) &&
-      isTableSeparator(lines[idx + 1])
-    ) {
+    if (idx + 1 < lines.length && isTableRow(trimmed) && isTableSeparator(lines[idx + 1])) {
       flushParagraph();
       const headers = splitTableCells(trimmed);
       const rows: string[][] = [];
@@ -306,8 +295,7 @@ function parseBlocks(source: string): Block[] {
     ) {
       const targetItem = lastBlock.items[lastBlock.items.length - 1];
       if (targetItem.children && targetItem.children.items.length > 0) {
-        const subLast =
-          targetItem.children.items[targetItem.children.items.length - 1];
+        const subLast = targetItem.children.items[targetItem.children.items.length - 1];
         subLast.text = `${subLast.text}\n${trimmed}`;
       } else {
         targetItem.text = `${targetItem.text}\n${trimmed}`;
@@ -345,12 +333,7 @@ function renderList(
           <li key={itemKey} className="leading-relaxed">
             <span>{renderTextWithLineBreaks(item.text, itemKey)}</span>
             {item.children &&
-              renderList(
-                item.children.ordered,
-                item.children.items,
-                `${itemKey}-sub`,
-                true
-              )}
+              renderList(item.children.ordered, item.children.items, `${itemKey}-sub`, true)}
           </li>
         );
       })}
@@ -358,19 +341,11 @@ function renderList(
   );
 }
 
-export function MarkdownText({
-  text,
-  className = "",
-}: {
-  text: string;
-  className?: string;
-}) {
+export function MarkdownText({ text, className = "" }: { text: string; className?: string }) {
   const blocks = parseBlocks(text);
 
   return (
-    <div
-      className={`space-y-3 text-[14.5px] leading-[1.7] break-words ${className}`}
-    >
+    <div className={`space-y-3 text-[14.5px] leading-[1.7] break-words ${className}`}>
       {blocks.map((block, idx) => {
         const key = `b-${idx}`;
         switch (block.type) {
@@ -406,9 +381,7 @@ export function MarkdownText({
                 }}
               >
                 {block.lines.map((line, lIdx) => (
-                  <p key={`${key}-q-${lIdx}`}>
-                    {renderInline(line, `${key}-q-${lIdx}`)}
-                  </p>
+                  <p key={`${key}-q-${lIdx}`}>{renderInline(line, `${key}-q-${lIdx}`)}</p>
                 ))}
               </blockquote>
             );

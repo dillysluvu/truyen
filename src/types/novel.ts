@@ -21,11 +21,7 @@ export type ReaderThemeId =
   | "rose-pine-dawn"
   | "warm-light";
 
-export type ReaderFontId =
-  | "literata"
-  | "lora"
-  | "merriweather"
-  | "be-vietnam-pro";
+export type ReaderFontId = "literata" | "lora" | "merriweather" | "be-vietnam-pro";
 
 export interface ReaderThemeSpec {
   id: ReaderThemeId;
@@ -46,8 +42,7 @@ export const READER_THEMES: Record<ReaderThemeId, ReaderThemeSpec> = {
   "solarized-osaka-dark": {
     id: "solarized-osaka-dark",
     label: "Osaka Đêm",
-    description:
-      "Solarized Osaka tối sâu xanh đại dương, dịu mắt tuyệt đối khi đọc đêm",
+    description: "Solarized Osaka tối sâu xanh đại dương, dịu mắt tuyệt đối khi đọc đêm",
     bg: "#001820",
     text: "#A3B6BA",
     muted: "#637D85",
@@ -61,8 +56,7 @@ export const READER_THEMES: Record<ReaderThemeId, ReaderThemeSpec> = {
   "solarized-osaka-light": {
     id: "solarized-osaka-light",
     label: "Osaka Sáng",
-    description:
-      "Solarized Osaka nền kem ấm cổ điển, sắc chữ xanh phiến sắc nét không chói",
+    description: "Solarized Osaka nền kem ấm cổ điển, sắc chữ xanh phiến sắc nét không chói",
     bg: "#FDF6E3",
     text: "#2E444B",
     muted: "#586E75",
@@ -76,8 +70,7 @@ export const READER_THEMES: Record<ReaderThemeId, ReaderThemeSpec> = {
   "soft-dark": {
     id: "soft-dark",
     label: "Mực Đêm",
-    description:
-      "Khuyến nghị ban đêm trên iPhone OLED, chống bóng mờ tím khi cuộn",
+    description: "Khuyến nghị ban đêm trên iPhone OLED, chống bóng mờ tím khi cuộn",
     bg: "#121418",
     text: "#D4D7DF",
     muted: "#8A909E",
@@ -105,8 +98,7 @@ export const READER_THEMES: Record<ReaderThemeId, ReaderThemeSpec> = {
   "everforest-dark": {
     id: "everforest-dark",
     label: "Rừng Sâu",
-    description:
-      "Everforest tối tông rêu ấm và chữ giấy ngà, giảm mỏi mắt khi đọc dài",
+    description: "Everforest tối tông rêu ấm và chữ giấy ngà, giảm mỏi mắt khi đọc dài",
     bg: "#232A2E",
     text: "#D3C6AA",
     muted: "#859289",
@@ -176,8 +168,7 @@ export const READER_THEMES: Record<ReaderThemeId, ReaderThemeSpec> = {
   "rose-pine-dawn": {
     id: "rose-pine-dawn",
     label: "Hồng Mai",
-    description:
-      "Rosé Pine Dawn giấy kem ánh hồng cổ điển, dịu dàng cho ngôn tình & văn học",
+    description: "Rosé Pine Dawn giấy kem ánh hồng cổ điển, dịu dàng cho ngôn tình & văn học",
     bg: "#FAF4ED",
     text: "#46415C",
     muted: "#797593",
@@ -218,15 +209,11 @@ export const THEME_ORDER: ReaderThemeId[] = [
   "warm-light",
 ];
 
-export function isSupportedThemeId(
-  id: string | undefined
-): id is ReaderThemeId {
+export function isSupportedThemeId(id: string | undefined): id is ReaderThemeId {
   return !!id && Object.prototype.hasOwnProperty.call(READER_THEMES, id);
 }
 
-export function resolveSupportedThemeId(
-  id: string | undefined
-): ReaderThemeId {
+export function resolveSupportedThemeId(id: string | undefined): ReaderThemeId {
   if (isSupportedThemeId(id)) return id;
   return "soft-dark";
 }
@@ -409,23 +396,11 @@ export interface BackupPayload {
 // 3. Text-to-Speech & Sleep Timer
 // ---------------------------------------------------------------------------
 
-export type TTSProviderId =
-  | "edge-tts"
-  | "web-speech"
-  | "google-cloud"
-  | "fpt-ai"
-  | "elevenlabs";
+export type TTSProviderId = "edge-tts" | "web-speech" | "google-cloud" | "fpt-ai" | "elevenlabs";
 
 export type VoiceRegion = "bac" | "trung" | "nam" | "quoc-te";
 
-export type VoiceEngine =
-  | "edge"
-  | "tiktok"
-  | "gemini"
-  | "gcloud"
-  | "elevenlabs"
-  | "fpt"
-  | "vieneu";
+export type VoiceEngine = "edge" | "tiktok" | "gemini" | "gcloud" | "elevenlabs" | "fpt" | "vieneu";
 
 export interface CustomGeminiVoice {
   /** Local app ID: "gemini-custom:<voice_...>" or "gemini-ext:<upstream_id>" */
@@ -555,7 +530,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "AI Studio",
-    description: "Giọng nữ Hà Nội phòng thu AI, biểu cảm hội thoại liền mạch như người đọc (có thể tự chuyển giọng dự phòng khi hết lượt)",
+    description:
+      "Giọng nữ Hà Nội phòng thu AI, biểu cảm hội thoại liền mạch như người đọc (có thể tự chuyển giọng dự phòng khi hết lượt)",
     nativeVietnamese: true,
     recommendedGenres: ["Ngôn tình", "Văn học"],
     recommendedRate: 1.1,
@@ -619,7 +595,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "AI Studio",
-    description: "Giọng nam Bắc phòng thu AI, rõ chữ, kể chuyện mượt mà cho tiên hiệp và kiếm hiệp (có thể tự chuyển giọng dự phòng khi hết lượt)",
+    description:
+      "Giọng nam Bắc phòng thu AI, rõ chữ, kể chuyện mượt mà cho tiên hiệp và kiếm hiệp (có thể tự chuyển giọng dự phòng khi hết lượt)",
     nativeVietnamese: true,
     recommendedGenres: ["Tiên hiệp", "Kiếm hiệp", "Huyền huyễn"],
     recommendedRate: 1.1,
@@ -638,7 +615,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "AI Studio",
-    description: "Giọng nữ Sulafat ấm dịu, sâu lắng của Gemini 3.8 TTS, hợp văn học & ngôn tình đêm khuya",
+    description:
+      "Giọng nữ Sulafat ấm dịu, sâu lắng của Gemini 3.8 TTS, hợp văn học & ngôn tình đêm khuya",
     nativeVietnamese: true,
     recommendedGenres: ["Ngôn tình", "Đêm khuya"],
     recommendedRate: 1.05,
@@ -657,7 +635,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "AI Studio",
-    description: "Giọng nữ Vindemiatrix mềm mại, tinh tế của Gemini 3.8 TTS, giàu cảm xúc hội thoại",
+    description:
+      "Giọng nữ Vindemiatrix mềm mại, tinh tế của Gemini 3.8 TTS, giàu cảm xúc hội thoại",
     nativeVietnamese: true,
     recommendedGenres: ["Ngôn tình", "Cổ trang"],
     recommendedRate: 1.05,
@@ -676,7 +655,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "AI Studio",
-    description: "Giọng nam Charon rõ nét, đĩnh đạc của Gemini 3.8 TTS, chuẩn sắc thái kể chuyện kiếm hiệp",
+    description:
+      "Giọng nam Charon rõ nét, đĩnh đạc của Gemini 3.8 TTS, chuẩn sắc thái kể chuyện kiếm hiệp",
     nativeVietnamese: true,
     recommendedGenres: ["Kiếm hiệp", "Lịch sử"],
     recommendedRate: 1.05,
@@ -695,7 +675,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "AI Studio",
-    description: "Giọng nam Enceladus hơi thở nhẹ tự nhiên của Gemini 3.8 TTS, rất cuốn cho tiên hiệp dài tập",
+    description:
+      "Giọng nam Enceladus hơi thở nhẹ tự nhiên của Gemini 3.8 TTS, rất cuốn cho tiên hiệp dài tập",
     nativeVietnamese: true,
     recommendedGenres: ["Tiên hiệp", "Huyền huyễn"],
     recommendedRate: 1.05,
@@ -715,7 +696,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "Chirp 3 HD",
-    description: "Google Cloud Chirp 3: HD sắc nét, tự nhiên vượt trội so với Neural2 (tự dự phòng Neural2 nếu lỗi)",
+    description:
+      "Google Cloud Chirp 3: HD sắc nét, tự nhiên vượt trội so với Neural2 (tự dự phòng Neural2 nếu lỗi)",
     nativeVietnamese: true,
     recommendedGenres: ["Đô thị", "Ngôn tình"],
     recommendedRate: 1.05,
@@ -747,7 +729,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "Chirp 3 HD",
-    description: "Google Cloud Chirp 3: HD giọng nam rõ ràng, dày dặn, rất hợp tiên hiệp & kiếm hiệp",
+    description:
+      "Google Cloud Chirp 3: HD giọng nam rõ ràng, dày dặn, rất hợp tiên hiệp & kiếm hiệp",
     nativeVietnamese: true,
     recommendedGenres: ["Tiên hiệp", "Kiếm hiệp"],
     recommendedRate: 1.05,
@@ -763,7 +746,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "Chirp 3 HD",
-    description: "Google Cloud Chirp 3: HD giọng nam Orus rắn rỏi, dứt khoát cho cảnh giao chiến kịch tính",
+    description:
+      "Google Cloud Chirp 3: HD giọng nam Orus rắn rỏi, dứt khoát cho cảnh giao chiến kịch tính",
     nativeVietnamese: true,
     recommendedGenres: ["Huyền huyễn", "Hành động"],
     recommendedRate: 1.05,
@@ -780,7 +764,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "FPT.AI",
-    description: "Giọng nữ miền Bắc kinh điển của FPT.AI, phát âm Hán-Việt chuẩn xác (cần khóa FPT.AI)",
+    description:
+      "Giọng nữ miền Bắc kinh điển của FPT.AI, phát âm Hán-Việt chuẩn xác (cần khóa FPT.AI)",
     nativeVietnamese: true,
     recommendedGenres: ["Ngôn tình", "Văn học"],
     recommendedRate: 1.05,
@@ -812,7 +797,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "FPT.AI",
-    description: "Giọng nam miền Bắc trầm tĩnh của FPT.AI, hợp tiên hiệp & kiếm hiệp (cần khóa FPT.AI)",
+    description:
+      "Giọng nam miền Bắc trầm tĩnh của FPT.AI, hợp tiên hiệp & kiếm hiệp (cần khóa FPT.AI)",
     nativeVietnamese: true,
     recommendedGenres: ["Tiên hiệp", "Kiếm hiệp"],
     recommendedRate: 1.05,
@@ -880,7 +866,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "ElevenLabs",
-    description: "ElevenLabs Multilingual v2 giọng nữ mịn ấm, giàu biểu cảm điện ảnh (cần khóa ElevenLabs)",
+    description:
+      "ElevenLabs Multilingual v2 giọng nữ mịn ấm, giàu biểu cảm điện ảnh (cần khóa ElevenLabs)",
     nativeVietnamese: false,
     recommendedGenres: ["Văn học", "Ngôn tình"],
     recommendedRate: 1.05,
@@ -896,7 +883,8 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     locale: "vi-VN",
     provider: "edge-tts",
     badge: "ElevenLabs",
-    description: "ElevenLabs Multilingual v2 giọng nam trầm vang kiểu audiobook quốc tế (cần khóa ElevenLabs)",
+    description:
+      "ElevenLabs Multilingual v2 giọng nam trầm vang kiểu audiobook quốc tế (cần khóa ElevenLabs)",
     nativeVietnamese: false,
     recommendedGenres: ["Kiếm hiệp", "Khoa huyễn"],
     recommendedRate: 1.05,
@@ -912,13 +900,13 @@ export const LEGACY_VOICE_MAP: Record<string, string> = {
   // Legacy Edge vi-VN & raw upstream voice IDs mapped to curated roster
   "vi-VN-HoaiMyNeural": "tiktok-huong",
   "vi-VN-NamMinhNeural": "tiktok-bv075",
-  "vi_female_huong": "tiktok-huong",
+  vi_female_huong: "tiktok-huong",
   "en-US-EmmaMultilingualNeural": "edge-emma",
   "en-US-AvaMultilingualNeural": "edge-ava",
   "en-US-BrianMultilingualNeural": "edge-brian",
-  "BV560_streaming": "tiktok-bv560",
-  "BV075_streaming": "tiktok-bv075",
-  "BV074_streaming": "tiktok-bv074",
+  BV560_streaming: "tiktok-bv560",
+  BV075_streaming: "tiktok-bv075",
+  BV074_streaming: "tiktok-bv074",
   // Pruned / redundant voices mapped to closest ear-verified acoustic match
   "pro-nu-bac-am": "tiktok-huong",
   "pro-nu-bac-em": "tiktok-huong",
@@ -956,9 +944,7 @@ export function extractDynamicGeminiUpstreamId(id: string): string | null {
 
 export function getVoiceEngineForId(voiceId: string): VoiceEngine {
   if (isDynamicGeminiVoiceId(voiceId)) return "gemini";
-  return (
-    VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine ?? "tiktok"
-  );
+  return VIETNAMESE_NEURAL_VOICES.find((v) => v.id === voiceId)?.engine ?? "tiktok";
 }
 
 export function resolveVoiceSpec(
@@ -975,9 +961,7 @@ export function resolveVoiceSpec(
       id: customMatch.id,
       name: customMatch.name,
       gender: customMatch.gender,
-      region: customMatch.languageCode?.toLowerCase().startsWith("vi")
-        ? "bac"
-        : "quoc-te",
+      region: customMatch.languageCode?.toLowerCase().startsWith("vi") ? "bac" : "quoc-te",
       locale: customMatch.languageCode || "vi-VN",
       provider: "edge-tts",
       badge:
@@ -986,9 +970,7 @@ export function resolveVoiceSpec(
           : customMatch.voiceType === "prompted"
             ? "Tự tạo"
             : "Mở rộng",
-      description:
-        customMatch.description ||
-        "Giọng Gemini 3.8 tùy chỉnh từ Phòng thu giọng AI",
+      description: customMatch.description || "Giọng Gemini 3.8 tùy chỉnh từ Phòng thu giọng AI",
       nativeVietnamese: true,
       recommendedRate: 1.05,
       recommendedPitch: 0,
@@ -1037,10 +1019,7 @@ export function resolveVoiceSpec(
 export function isSupportedVoiceId(id: string | undefined): boolean {
   if (!id) return false;
   const trimmed = id.trim();
-  return (
-    isDynamicGeminiVoiceId(trimmed) ||
-    VIETNAMESE_NEURAL_VOICES.some((v) => v.id === trimmed)
-  );
+  return isDynamicGeminiVoiceId(trimmed) || VIETNAMESE_NEURAL_VOICES.some((v) => v.id === trimmed);
 }
 
 export function resolveSupportedVoiceId(id: string | undefined): string {
@@ -1131,11 +1110,7 @@ export interface ParsedImportResult {
 }
 
 export type AIActionType =
-  | "generate-metadata"
-  | "summarize-chapter"
-  | "explain-term"
-  | "smooth-convert"
-  | "extract-lore";
+  "generate-metadata" | "summarize-chapter" | "explain-term" | "smooth-convert" | "extract-lore";
 
 export interface AIRequestPayload {
   action: AIActionType;

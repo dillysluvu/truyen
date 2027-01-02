@@ -4,11 +4,7 @@ import { normalizeVietnameseForTTS } from "./textNormalizer";
 export interface TTSAdapter {
   readonly id: TTSProviderId;
   readonly label: string;
-  synthesizeToBlob(
-    text: string,
-    settings: TTSSettings,
-    signal?: AbortSignal
-  ): Promise<Blob>;
+  synthesizeToBlob(text: string, settings: TTSSettings, signal?: AbortSignal): Promise<Blob>;
 }
 
 export interface ExternalTTSAdapterConfig {
@@ -62,11 +58,7 @@ export class EdgeTTSAdapter implements TTSAdapter {
     return headers;
   }
 
-  private buildBody(
-    text: string,
-    settings: TTSSettings,
-    stream: boolean
-  ): string {
+  private buildBody(text: string, settings: TTSSettings, stream: boolean): string {
     return JSON.stringify({
       text,
       voice: settings.voiceId,
@@ -108,9 +100,7 @@ export class EdgeTTSAdapter implements TTSAdapter {
 
     const isPcmStream =
       response.headers.get("x-tts-stream") === "1" ||
-      (response.headers.get("content-type") ?? "")
-        .toLowerCase()
-        .includes("audio/l16");
+      (response.headers.get("content-type") ?? "").toLowerCase().includes("audio/l16");
 
     extra?.onResponseHeaders?.(response.headers);
     return {
@@ -171,9 +161,7 @@ export class WebSpeechFallbackAdapter implements TTSAdapter {
   }
 
   async synthesizeToBlob(): Promise<Blob> {
-    throw new Error(
-      "Web Speech API phát trực tiếp qua trình duyệt, không tạo tệp Blob MP3."
-    );
+    throw new Error("Web Speech API phát trực tiếp qua trình duyệt, không tạo tệp Blob MP3.");
   }
 
   private pickVietnameseVoice(preferredVoiceId?: string): SpeechSynthesisVoice | null {
@@ -186,21 +174,13 @@ export class WebSpeechFallbackAdapter implements TTSAdapter {
       if (exact) return exact;
     }
 
-    const viVoice = voices.find((v) =>
-      v.lang.toLowerCase().startsWith("vi")
-    );
+    const viVoice = voices.find((v) => v.lang.toLowerCase().startsWith("vi"));
     return viVoice ?? null;
   }
 
-  speak(
-    text: string,
-    settings: TTSSettings,
-    callbacks: WebSpeechCallbacks = {}
-  ): () => void {
+  speak(text: string, settings: TTSSettings, callbacks: WebSpeechCallbacks = {}): () => void {
     if (!this.isSupported()) {
-      callbacks.onError?.(
-        new Error("Trình duyệt không hỗ trợ Web Speech API.")
-      );
+      callbacks.onError?.(new Error("Trình duyệt không hỗ trợ Web Speech API."));
       return () => {};
     }
 
@@ -265,15 +245,9 @@ export class GoogleCloudTTSAdapter implements TTSAdapter {
 
   constructor(private readonly config: ExternalTTSAdapterConfig = {}) {}
 
-  async synthesizeToBlob(
-    text: string,
-    settings: TTSSettings,
-    signal?: AbortSignal
-  ): Promise<Blob> {
+  async synthesizeToBlob(text: string, settings: TTSSettings, signal?: AbortSignal): Promise<Blob> {
     if (!this.config.apiKey && !this.config.endpoint) {
-      throw new Error(
-        "Google Cloud TTS chưa được cấu hình API key hoặc endpoint."
-      );
+      throw new Error("Google Cloud TTS chưa được cấu hình API key hoặc endpoint.");
     }
 
     const endpoint =
@@ -321,17 +295,12 @@ export class FptAiTTSAdapter implements TTSAdapter {
 
   constructor(private readonly config: ExternalTTSAdapterConfig = {}) {}
 
-  async synthesizeToBlob(
-    text: string,
-    settings: TTSSettings,
-    signal?: AbortSignal
-  ): Promise<Blob> {
+  async synthesizeToBlob(text: string, settings: TTSSettings, signal?: AbortSignal): Promise<Blob> {
     if (!this.config.apiKey) {
       throw new Error("FPT.AI TTS chưa được cấu hình API key.");
     }
 
-    const endpoint =
-      this.config.endpoint ?? "https://api.fpt.ai/hmi/tts/v5";
+    const endpoint = this.config.endpoint ?? "https://api.fpt.ai/hmi/tts/v5";
 
     const res = await fetch(endpoint, {
       method: "POST",
@@ -367,11 +336,7 @@ export class ElevenLabsTTSAdapter implements TTSAdapter {
 
   constructor(private readonly config: ExternalTTSAdapterConfig = {}) {}
 
-  async synthesizeToBlob(
-    text: string,
-    settings: TTSSettings,
-    signal?: AbortSignal
-  ): Promise<Blob> {
+  async synthesizeToBlob(text: string, settings: TTSSettings, signal?: AbortSignal): Promise<Blob> {
     if (!this.config.apiKey) {
       throw new Error("ElevenLabs TTS chưa được cấu hình API key.");
     }
@@ -379,9 +344,7 @@ export class ElevenLabsTTSAdapter implements TTSAdapter {
     const voiceId = settings.voiceId || "21m00Tcm4TlvDq8ikWAM";
     const endpoint =
       this.config.endpoint ??
-      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(
-        voiceId
-      )}`;
+      `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`;
 
     const res = await fetch(endpoint, {
       method: "POST",

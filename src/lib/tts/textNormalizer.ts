@@ -142,10 +142,7 @@ const HOMOGLYPH_MAP: Record<string, string> = {
   "\u0405": "S", // Cyrillic Ѕ
 };
 
-const HOMOGLYPH_RE = new RegExp(
-  `[${Object.keys(HOMOGLYPH_MAP).join("")}]`,
-  "g"
-);
+const HOMOGLYPH_RE = new RegExp(`[${Object.keys(HOMOGLYPH_MAP).join("")}]`, "g");
 
 /**
  * Replaces Cyrillic/lookalike homoglyph characters with their standard Latin
@@ -181,9 +178,7 @@ function isAllCapsVietnameseWord(word: string): boolean {
   if (PRESERVED_ACRONYMS.has(word)) return false;
   if (ROMAN_NUMERAL_WORD_RE.test(word)) return false;
   const lowered = word.toLocaleLowerCase("vi-VN");
-  return Array.from(lowered).some((ch) =>
-    VIETNAMESE_LOWERCASE_VOWELS.has(ch)
-  );
+  return Array.from(lowered).some((ch) => VIETNAMESE_LOWERCASE_VOWELS.has(ch));
 }
 
 /**
@@ -216,17 +211,14 @@ function normalizeAllCapsVietnamese(text: string): string {
     let adjacentAllCapsVn = false;
     if (i > 0 && shouldLowercase[i - 1]) {
       const prevEnd =
-        (matches[i - 1].index ?? 0) +
-        matches[i - 1][1].length +
-        matches[i - 1][2].length;
+        (matches[i - 1].index ?? 0) + matches[i - 1][1].length + matches[i - 1][2].length;
       const gap = text.slice(prevEnd, tokenStart);
       if (/^[\s-]+$/.test(gap)) {
         adjacentAllCapsVn = true;
       }
     }
     if (!adjacentAllCapsVn && i + 1 < matches.length && shouldLowercase[i + 1]) {
-      const nextStart =
-        (matches[i + 1].index ?? 0) + matches[i + 1][1].length;
+      const nextStart = (matches[i + 1].index ?? 0) + matches[i + 1][1].length;
       const gap = text.slice(tokenEnd, nextStart);
       if (/^[\s-]+$/.test(gap)) {
         adjacentAllCapsVn = true;
@@ -246,9 +238,7 @@ function normalizeAllCapsVietnamese(text: string): string {
     const prefix = m[1];
     const word = m[2];
     out += text.slice(cursor, idx);
-    out += shouldLowercase[i]
-      ? `${prefix}${word.toLocaleLowerCase("vi-VN")}`
-      : m[0];
+    out += shouldLowercase[i] ? `${prefix}${word.toLocaleLowerCase("vi-VN")}` : m[0];
     cursor = idx + m[0].length;
   }
   out += text.slice(cursor);
@@ -261,28 +251,24 @@ function normalizeAllCapsVietnamese(text: string): string {
  * standard Title Case, ALL-CAPS acronyms, and known brands untouched.
  */
 function normalizeMixedCaseVietnamese(text: string): string {
-  return text.replace(
-    MIXED_CASE_WORD_RE,
-    (full, prefix: string, word: string) => {
-      if (PRESERVED_BRAND_WORDS.has(word)) return full;
-      if (PRESERVED_ACRONYMS.has(word.toUpperCase())) return full;
+  return text.replace(MIXED_CASE_WORD_RE, (full, prefix: string, word: string) => {
+    if (PRESERVED_BRAND_WORDS.has(word)) return full;
+    if (PRESERVED_ACRONYMS.has(word.toUpperCase())) return full;
 
-      const lowered = word.toLocaleLowerCase("vi-VN");
-      if (word === lowered) return full;
+    const lowered = word.toLocaleLowerCase("vi-VN");
+    if (word === lowered) return full;
 
-      const uppered = word.toLocaleUpperCase("vi-VN");
-      if (word === uppered) return full;
+    const uppered = word.toLocaleUpperCase("vi-VN");
+    if (word === uppered) return full;
 
-      const titleCased =
-        lowered[0].toLocaleUpperCase("vi-VN") + lowered.slice(1);
-      if (word === titleCased) return full;
+    const titleCased = lowered[0].toLocaleUpperCase("vi-VN") + lowered.slice(1);
+    if (word === titleCased) return full;
 
-      if (isValidVietnameseSyllable(lowered)) {
-        return `${prefix}${lowered}`;
-      }
-      return full;
+    if (isValidVietnameseSyllable(lowered)) {
+      return `${prefix}${lowered}`;
     }
-  );
+    return full;
+  });
 }
 
 function normalizeParagraph(rawParagraph: string): string {
@@ -327,10 +313,7 @@ function normalizeParagraph(rawParagraph: string): string {
   text = text
     .replace(/[“”«»「」『』]/g, '"')
     .replace(/[‘’]/g, "'")
-    .replace(
-      /(^|[^\p{L}\p{N}])'([^'\n]+?)'(?=$|[^\p{L}\p{N}])/gu,
-      '$1"$2"'
-    )
+    .replace(/(^|[^\p{L}\p{N}])'([^'\n]+?)'(?=$|[^\p{L}\p{N}])/gu, '$1"$2"')
     .replace(/"\s*([^"\n]+?)\s*"/g, '"$1"');
 
   // Convert Roman numerals following Vietnamese section/cultivation words (Chương IV -> Chương 4)
@@ -344,9 +327,7 @@ function normalizeParagraph(rawParagraph: string): string {
 
   // Strip Vietnamese thousands separators (100.000 -> 100000) while preserving
   // decimals (1.5) and multi-part version numbers (2.0.1)
-  text = text.replace(/(?<![\d.])(\d{1,3}(?:\.\d{3})+)(?![\d.])/g, (num) =>
-    num.replace(/\./g, "")
-  );
+  text = text.replace(/(?<![\d.])(\d{1,3}(?:\.\d{3})+)(?![\d.])/g, (num) => num.replace(/\./g, ""));
 
   // Expand common Vietnamese abbreviations & units using Unicode boundaries
   text = text
@@ -371,16 +352,10 @@ function normalizeParagraph(rawParagraph: string): string {
       /(?<!\p{L})(?:ngày\s+)?(\d{1,2})\/(\d{1,2})\/(\d{4})(?!\p{N})/giu,
       "ngày $1 tháng $2 năm $3"
     )
-    .replace(
-      /(?<!\p{L})(\d{1,2})[hg](\d{1,2})(?=$|[^\p{L}\p{N}])/giu,
-      "$1 giờ $2 "
-    )
+    .replace(/(?<!\p{L})(\d{1,2})[hg](\d{1,2})(?=$|[^\p{L}\p{N}])/giu, "$1 giờ $2 ")
     .replace(/(?<!\p{L})(\d{1,2})h(?=$|[^\p{L}\p{N}])/giu, "$1 giờ ")
     .replace(/(\d+(?:[.,]\d+)?)\s*%\s*/g, "$1 phần trăm ")
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*°\s*C(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 độ C "
-    )
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*°\s*C(?=$|[^\p{L}\p{N}])\s*/giu, "$1 độ C ")
     .replace(
       /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*km\s*\/\s*h(?=$|[^\p{L}\p{N}])\s*/giu,
       "$1 ki-lô-mét trên giờ "
@@ -389,50 +364,17 @@ function normalizeParagraph(rawParagraph: string): string {
       /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*km(?:2|²)(?=$|[^\p{L}\p{N}])\s*/giu,
       "$1 ki-lô-mét vuông "
     )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*km(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 ki-lô-mét "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*cm(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 xăng-ti-mét "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*mm(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 mi-li-mét "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*kg(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 ki-lô-gam "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*mg(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 mi-li-gam "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*ml(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 mi-li-lít "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*m(?:2|²)(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 mét vuông "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*m(?:3|³)(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 mét khối "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*m(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 mét "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*(?:VNĐ|VND|₫|đ)(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 đồng "
-    )
-    .replace(
-      /(?<!\p{L})(\d+(?:[.,]\d+)?)\s*USD(?=$|[^\p{L}\p{N}])\s*/giu,
-      "$1 đô la Mỹ "
-    )
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*km(?=$|[^\p{L}\p{N}])\s*/giu, "$1 ki-lô-mét ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*cm(?=$|[^\p{L}\p{N}])\s*/giu, "$1 xăng-ti-mét ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*mm(?=$|[^\p{L}\p{N}])\s*/giu, "$1 mi-li-mét ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*kg(?=$|[^\p{L}\p{N}])\s*/giu, "$1 ki-lô-gam ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*mg(?=$|[^\p{L}\p{N}])\s*/giu, "$1 mi-li-gam ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*ml(?=$|[^\p{L}\p{N}])\s*/giu, "$1 mi-li-lít ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*m(?:2|²)(?=$|[^\p{L}\p{N}])\s*/giu, "$1 mét vuông ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*m(?:3|³)(?=$|[^\p{L}\p{N}])\s*/giu, "$1 mét khối ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*m(?=$|[^\p{L}\p{N}])\s*/giu, "$1 mét ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*(?:VNĐ|VND|₫|đ)(?=$|[^\p{L}\p{N}])\s*/giu, "$1 đồng ")
+    .replace(/(?<!\p{L})(\d+(?:[.,]\d+)?)\s*USD(?=$|[^\p{L}\p{N}])\s*/giu, "$1 đô la Mỹ ")
     // Numeric ranges (3-5 ngày -> 3 đến 5 ngày), excluding 3-part hyphenated dates
     .replace(
       /(?<![\p{L}\d-])(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)(?!\s*[-–—]\s*\d|[\p{L}\d])/gu,
@@ -462,10 +404,7 @@ function normalizeParagraph(rawParagraph: string): string {
     .replace(/[!?]{2,}/g, "!")
     // Ensure a space after glued punctuation between letters (protecting domains)
     .replace(/([,;!?])(?=\p{L})/gu, "$1 ")
-    .replace(
-      /(?<=\p{Ll}{2,})\.(?=\p{L})(?!(?:com|vn|net|org|io|edu|gov|COM|VN)\b)/gu,
-      ". "
-    )
+    .replace(/(?<=\p{Ll}{2,})\.(?=\p{L})(?!(?:com|vn|net|org|io|edu|gov|COM|VN)\b)/gu, ". ")
     // Clean colliding commas around terminal punctuation or colons
     .replace(/([.!?…:])\s*,+/g, "$1")
     .replace(/,+\s*([.!?…])/g, "$1")
@@ -508,9 +447,7 @@ export function normalizeVietnameseForTTS(raw: string): string {
 
   // Preserve paragraph boundaries (\n\n) so TTS produces natural ~1.0s breath pauses
   // between scenes or between dialogue and narration
-  return paragraphs
-    .map((p) => (/[.!?…":]$/.test(p) ? p : `${p}.`))
-    .join("\n\n");
+  return paragraphs.map((p) => (/[.!?…":]$/.test(p) ? p : `${p}.`)).join("\n\n");
 }
 
 /**
@@ -605,10 +542,7 @@ export function buildEdgeSsml(params: {
   const { text, voice, rateProsody, pitchProsody } = params;
   const localeMatch = /\b[a-z]{2,}-[A-Z]{2}\b/.exec(voice);
   const voiceLocale = localeMatch ? localeMatch[0] : "en-US";
-  const escapedBody = escapeEdgeSsmlText(text).replace(
-    /\n{2,}/g,
-    '<break time="500ms"/>'
-  );
+  const escapedBody = escapeEdgeSsmlText(text).replace(/\n{2,}/g, '<break time="500ms"/>');
   return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="${voiceLocale}"><voice name="${escapeXmlAttribute(
     voice
   )}"><prosody pitch="${escapeXmlAttribute(
@@ -629,9 +563,7 @@ const HAS_ALNUM_UNICODE_RE = /[\p{L}\p{N}]/u;
  * Non-alphanumeric fragments attach to neighboring turns, consecutive turns
  * with the same role merge, and turn count is capped at 12.
  */
-export function splitDialogueTurnsForMultiSpeaker(
-  normalizedText: string
-): DialogueTurn[] {
+export function splitDialogueTurnsForMultiSpeaker(normalizedText: string): DialogueTurn[] {
   if (!normalizedText || !normalizedText.trim()) return [];
   const quoteRegex = /"([^"\n]+)"/g;
   const rawTurns: DialogueTurn[] = [];
@@ -718,7 +650,10 @@ function maxUtf8PrefixLength(str: string, maxBytes: number): number {
  * 300-byte upstream limit) at natural sentence/clause/whitespace boundaries.
  */
 export function splitChunksByUtf8Bytes(text: string, maxBytes: number): string[] {
-  const collapsed = text.replace(/\n+/g, " ").replace(/[ \t]+/g, " ").trim();
+  const collapsed = text
+    .replace(/\n+/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .trim();
   if (!collapsed) return [];
   if (Buffer.byteLength(collapsed, "utf8") <= maxBytes) return [collapsed];
 

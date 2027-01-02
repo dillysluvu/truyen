@@ -1,12 +1,6 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import type {
-  Bookmark,
-  PronunciationRule,
-  ReaderSettings,
-  ReadingProgress,
-} from "@/types/novel";
+import { loadRawSyncPayload, saveRawSyncPayload, type SyncStorageMode } from "@/lib/db/syncStorage";
+import type { Bookmark, PronunciationRule, ReaderSettings, ReadingProgress } from "@/types/novel";
 
 export const dynamic = "force-dynamic";
 export const preferredRegion = "sin1";
@@ -20,7 +14,6 @@ interface SyncPayloadWire {
   pronunciationRules?: PronunciationRule[];
 }
 
-const SYNC_FILE_PATH = path.join(process.cwd(), ".mac-thanh-sync.json");
 const REDACTED_KEYS = new Set([
   "geminiApiKey",
   "googleCloudApiKey",
@@ -32,18 +25,15 @@ const REDACTED_KEYS = new Set([
   "updatedAt",
 ]);
 
-let inMemoryPayload: SyncPayloadWire | null = null;
-let writeQueue: Promise<void> = Promise.resolve();
-
-function corsHeaders(): HeadersInit {
+function corsHeaders(storageMode?: SyncStorageMode): HeadersInit {
   return {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers":
-      "Content-Type, Authorization, X-MacThanh-Token",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-MacThanh-Token",
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     Vary: "Accept-Encoding",
+    ...(storageMode ? { "X-Sync-Storage": storageMode } : {}),
   };
 }
 
@@ -52,16 +42,12 @@ function isAuthorized(req: NextRequest): boolean {
   if (!configuredToken) return true;
 
   const authHeader = req.headers.get("authorization")?.trim() ?? "";
-  const bearer = authHeader.toLowerCase().startsWith("bearer ")
-    ? authHeader.slice(7).trim()
-    : "";
+  const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
   const customToken = req.headers.get("x-macthanh-token")?.trim() ?? "";
   return bearer === configuredToken || customToken === configuredToken;
 }
 
-function sanitizeSettings(
-  raw: unknown
-): Record<string, unknown> | undefined {
+function sanitizeSettings(raw: unknown): Record<string, unknown> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return undefined;
   }
@@ -99,12 +85,8 @@ function sanitizeProgress(raw: unknown): ReadingProgress[] | null {
     list.push({
       novelId: rec.novelId.trim(),
       chapterIndex: Math.floor(chapterIndex),
-      paragraphIndex: Number.isFinite(paragraphIndex)
-        ? Math.max(0, Math.floor(paragraphIndex))
-        : 0,
-      scrollPercent: Number.isFinite(scrollPercent)
-        ? Math.min(100, Math.max(0, scrollPercent))
-        : 0,
+      paragraphIndex: Number.isFinite(paragraphIndex) ? Math.max(0, Math.floor(paragraphIndex)) : 0,
+      scrollPercent: Number.isFinite(scrollPercent) ? Math.min(100, Math.max(0, scrollPercent)) : 0,
       lastReadAt: Number.isFinite(lastReadAt) && lastReadAt > 0 ? lastReadAt : 0,
     });
   }
@@ -131,22 +113,17 @@ function sanitizeBookmarks(raw: unknown): Bookmark[] | null {
         typeof rec.chapterTitle === "string" && rec.chapterTitle
           ? rec.chapterTitle
           : `Chương ${Math.floor(chapterIndex)}`,
-      paragraphIndex: Number.isFinite(paragraphIndex)
-        ? Math.max(0, Math.floor(paragraphIndex))
-        : 0,
+      paragraphIndex: Number.isFinite(paragraphIndex) ? Math.max(0, Math.floor(paragraphIndex)) : 0,
       excerpt: typeof rec.excerpt === "string" ? rec.excerpt : "",
       note: typeof rec.note === "string" ? rec.note : "",
-      createdAt:
-        Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
+      createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
     });
   }
   return list;
 }
 
 function bookmarkDedupeKey(bm: Bookmark): string {
-  return `${bm.novelId}::${bm.chapterIndex}::${bm.paragraphIndex}::${bm.note
-    .trim()
-    .toLowerCase()}`;
+  return `${bm.novelId}::${bm.chapterIndex}::${bm.paragraphIndex}::${bm.note.trim().toLowerCase()}`;
 }
 
 function sanitizePronunciationRules(raw: unknown): PronunciationRule[] {
@@ -162,18 +139,14 @@ function sanitizePronunciationRules(raw: unknown): PronunciationRule[] {
     list.push({
       id: typeof rec.id === "string" ? rec.id.trim() : "",
       novelId:
-        typeof rec.novelId === "string" && rec.novelId.trim()
-          ? rec.novelId.trim()
-          : undefined,
+        typeof rec.novelId === "string" && rec.novelId.trim() ? rec.novelId.trim() : undefined,
       pattern: rec.pattern.trim(),
       replacement: rec.replacement,
       isRegex: Boolean(rec.isRegex),
       isCaseSensitive: Boolean(rec.isCaseSensitive),
       isEnabled: rec.isEnabled !== false,
-      createdAt:
-        Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
-      updatedAt:
-        Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now(),
+      createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
+      updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now(),
     });
   }
   return list;
@@ -204,8 +177,7 @@ function mergePayloads(
 
   for (const bm of [...(existing?.bookmarks ?? []), ...incoming.bookmarks]) {
     const key = bookmarkDedupeKey(bm);
-    const existingIdx =
-      (bm.id ? indexById.get(bm.id) : undefined) ?? indexByKey.get(key);
+    const existingIdx = (bm.id ? indexById.get(bm.id) : undefined) ?? indexByKey.get(key);
     if (existingIdx !== undefined) {
       const prev = mergedBookmarks[existingIdx];
       if ((bm.createdAt ?? 0) > (prev.createdAt ?? 0)) {
@@ -221,8 +193,7 @@ function mergePayloads(
     indexByKey.set(key, nextIdx);
   }
 
-  const preferIncomingSettings =
-    (incoming.exportedAt ?? 0) >= (existing?.exportedAt ?? 0);
+  const preferIncomingSettings = (incoming.exportedAt ?? 0) >= (existing?.exportedAt ?? 0);
   const mergedSettings = preferIncomingSettings
     ? (incoming.settings ?? existing?.settings ?? undefined)
     : (existing?.settings ?? incoming.settings ?? undefined);
@@ -235,8 +206,7 @@ function mergePayloads(
     ...(incoming.pronunciationRules ?? []),
   ]) {
     const key = pronunciationDedupeKey(rule);
-    const existingIdx =
-      (rule.id ? ruleIdxById.get(rule.id) : undefined) ?? ruleIdxByKey.get(key);
+    const existingIdx = (rule.id ? ruleIdxById.get(rule.id) : undefined) ?? ruleIdxByKey.get(key);
     if (existingIdx !== undefined) {
       if ((rule.updatedAt ?? 0) > (mergedRules[existingIdx].updatedAt ?? 0)) {
         mergedRules[existingIdx] = rule;
@@ -261,48 +231,40 @@ function mergePayloads(
   };
 }
 
-async function loadStoredPayload(): Promise<SyncPayloadWire | null> {
-  if (inMemoryPayload) return inMemoryPayload;
+async function loadStoredPayload(): Promise<{
+  payload: SyncPayloadWire | null;
+  mode: SyncStorageMode;
+}> {
+  const { raw, mode } = await loadRawSyncPayload();
+  if (!raw) return { payload: null, mode };
   try {
-    const raw = await fs.readFile(SYNC_FILE_PATH, "utf8");
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (parsed && (parsed.v === 1 || parsed.version === 1)) {
       const progress = sanitizeProgress(parsed.progress) ?? [];
       const bookmarks = sanitizeBookmarks(parsed.bookmarks) ?? [];
       const settings = sanitizeSettings(parsed.settings);
-      const pronunciationRules = sanitizePronunciationRules(
-        parsed.pronunciationRules
-      );
-      inMemoryPayload = {
-        v: 1,
-        exportedAt:
-          typeof parsed.exportedAt === "number" ? parsed.exportedAt : Date.now(),
-        progress,
-        bookmarks,
-        ...(settings ? { settings } : {}),
-        ...(pronunciationRules.length > 0 ? { pronunciationRules } : {}),
+      const pronunciationRules = sanitizePronunciationRules(parsed.pronunciationRules);
+      return {
+        payload: {
+          v: 1,
+          exportedAt: typeof parsed.exportedAt === "number" ? parsed.exportedAt : Date.now(),
+          progress,
+          bookmarks,
+          ...(settings ? { settings } : {}),
+          ...(pronunciationRules.length > 0 ? { pronunciationRules } : {}),
+        },
+        mode,
       };
-      return inMemoryPayload;
     }
   } catch {
-    // Ignore missing or unreadable file on read-only/ephemeral hosts
+    // Ignore malformed JSON
   }
-  return null;
+  return { payload: null, mode };
 }
 
-async function persistPayload(payload: SyncPayloadWire): Promise<void> {
-  inMemoryPayload = payload;
+async function persistPayload(payload: SyncPayloadWire): Promise<SyncStorageMode> {
   const serialized = JSON.stringify(payload, null, 2);
-  writeQueue = writeQueue
-    .then(async () => {
-      const tmpPath = `${SYNC_FILE_PATH}.tmp`;
-      await fs.writeFile(tmpPath, serialized, "utf8");
-      await fs.rename(tmpPath, SYNC_FILE_PATH);
-    })
-    .catch(() => {
-      // Best-effort persistence on disk; in-memory state remains authoritative
-    });
-  await writeQueue;
+  return saveRawSyncPayload(serialized);
 }
 
 export async function OPTIONS(): Promise<NextResponse> {
@@ -317,18 +279,15 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const payload = await loadStoredPayload();
+  const { payload, mode } = await loadStoredPayload();
   if (!payload) {
     return NextResponse.json(
       { ok: true, payload: null },
-      { status: 200, headers: corsHeaders() }
+      { status: 200, headers: corsHeaders(mode) }
     );
   }
 
-  return NextResponse.json(
-    { ok: true, payload },
-    { status: 200, headers: corsHeaders() }
-  );
+  return NextResponse.json({ ok: true, payload }, { status: 200, headers: corsHeaders(mode) });
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -373,9 +332,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const settings = sanitizeSettings(
-    rec.settings as Partial<ReaderSettings> | undefined
-  );
+  const settings = sanitizeSettings(rec.settings as Partial<ReaderSettings> | undefined);
   const pronunciationRules = sanitizePronunciationRules(rec.pronunciationRules);
   const incoming: SyncPayloadWire = {
     v: 1,
@@ -389,12 +346,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     ...(pronunciationRules.length > 0 ? { pronunciationRules } : {}),
   };
 
-  const existing = await loadStoredPayload();
+  const { payload: existing } = await loadStoredPayload();
   const merged = mergePayloads(existing, incoming);
-  await persistPayload(merged);
+  const mode = await persistPayload(merged);
 
   return NextResponse.json(
     { ok: true, payload: merged },
-    { status: 200, headers: corsHeaders() }
+    { status: 200, headers: corsHeaders(mode) }
   );
 }

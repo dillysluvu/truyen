@@ -90,12 +90,8 @@ export function PagedChapter({
   const [isDragging, setIsDragging] = useState(false);
 
   const isTTSInThisChapter = isTTSActive && activeChapterId === chapter.id;
-  const ttsStartPara = isTTSInThisChapter
-    ? (activeSentence?.paragraphIndex ?? ttsParaIndex)
-    : -1;
-  const ttsEndPara = isTTSInThisChapter
-    ? (activeSentence?.endParagraphIndex ?? ttsStartPara)
-    : -1;
+  const ttsStartPara = isTTSInThisChapter ? (activeSentence?.paragraphIndex ?? ttsParaIndex) : -1;
+  const ttsEndPara = isTTSInThisChapter ? (activeSentence?.endParagraphIndex ?? ttsStartPara) : -1;
 
   const handleImageLoad = useCallback(() => {
     setLayoutVersion((v) => v + 1);
@@ -186,8 +182,7 @@ export function PagedChapter({
       }
     }
     setFirstParagraphByPage((prev) =>
-      prev.length === firstByPage.length &&
-      prev.every((value, i) => value === firstByPage[i])
+      prev.length === firstByPage.length && prev.every((value, i) => value === firstByPage[i])
         ? prev
         : firstByPage
     );
@@ -197,8 +192,7 @@ export function PagedChapter({
     const isInitialMount = prevJump === null;
     const chapterChanged = prevJump !== null && prevJump.chapterId !== chapter.id;
     const jumpChanged =
-      prevJump !== null &&
-      (prevJump.paragraph !== jumpParagraph || prevJump.nonce !== jumpSeq);
+      prevJump !== null && (prevJump.paragraph !== jumpParagraph || prevJump.nonce !== jumpSeq);
 
     if (isInitialMount || chapterChanged || jumpChanged) {
       lastHandledJumpRef.current = {
@@ -208,10 +202,7 @@ export function PagedChapter({
       };
       if (jumpChanged || jumpParagraph > 0) {
         setCurrentPage(
-          Math.max(
-            0,
-            Math.min(total - 1, pageIndexForParagraph(firstByPage, jumpParagraph))
-          )
+          Math.max(0, Math.min(total - 1, pageIndexForParagraph(firstByPage, jumpParagraph)))
         );
       } else {
         setCurrentPage(0);
@@ -384,8 +375,7 @@ export function PagedChapter({
     const dy = t.clientY - start.y;
     const elapsed = Math.max(Date.now() - start.t, 1);
     const horizontal = start.axis === "x";
-    const validSwipe =
-      horizontal || (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4);
+    const validSwipe = horizontal || (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4);
     const width = metrics.width || 1;
     const threshold = Math.min(72, width * 0.18);
     const flick = Math.abs(dx / elapsed) > 0.45 && Math.abs(dx) > 28;
@@ -497,12 +487,9 @@ export function PagedChapter({
           }
           const isOpening = idx === opening.count;
           const isBookmarked = bookmarkedParagraphSet.has(idx);
-          const isTTSSpoken =
-            ttsStartPara >= 0 && idx >= ttsStartPara && idx <= ttsEndPara;
+          const isTTSSpoken = ttsStartPara >= 0 && idx >= ttsStartPara && idx <= ttsEndPara;
           const highlightedBg =
-            isTTSSpoken || isBookmarked
-              ? "var(--reader-highlight-bg)"
-              : "transparent";
+            isTTSSpoken || isBookmarked ? "var(--reader-highlight-bg)" : "transparent";
           return (
             <p
               key={`${chapter.id}-paged-${idx}`}
@@ -522,9 +509,7 @@ export function PagedChapter({
                       backgroundColor: highlightedBg,
                     }
                   : {
-                      backgroundColor: isTTSSpoken
-                        ? "var(--reader-highlight-bg)"
-                        : "transparent",
+                      backgroundColor: isTTSSpoken ? "var(--reader-highlight-bg)" : "transparent",
                       borderLeft:
                         isTTSSpoken || isBookmarked
                           ? "3px solid var(--reader-accent)"
@@ -532,9 +517,7 @@ export function PagedChapter({
                     }),
               }}
             >
-              {bookLayout && isOpening
-                ? renderDropcapParagraph(paragraph)
-                : paragraph}
+              {bookLayout && isOpening ? renderDropcapParagraph(paragraph) : paragraph}
             </p>
           );
         })}

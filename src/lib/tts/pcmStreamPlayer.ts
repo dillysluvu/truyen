@@ -4,10 +4,7 @@
  * Packages raw signed 16-bit little-endian mono PCM bytes into a standard
  * RIFF/WAVE Blob so streamed audio can be cached cleanly for instant replay.
  */
-export function pcm16ToWavBlob(
-  pcmBytes: Uint8Array,
-  sampleRate = 24000
-): Blob {
+export function pcm16ToWavBlob(pcmBytes: Uint8Array, sampleRate = 24000): Blob {
   const evenLength = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
   const header = new ArrayBuffer(44);
   const view = new DataView(header);
@@ -427,21 +424,16 @@ export class PcmStreamPlayer {
         const sampleCount = aligned.byteLength >> 1;
         if (sampleCount === 0) continue;
 
-        const view = new DataView(
-          aligned.buffer,
-          aligned.byteOffset,
-          aligned.byteLength
-        );
+        const view = new DataView(aligned.buffer, aligned.byteOffset, aligned.byteLength);
 
         if (workletNode) {
           const samples = new Float32Array(sampleCount);
           for (let i = 0; i < sampleCount; i++) {
             samples[i] = view.getInt16(i * 2, true) / 32768;
           }
-          workletNode.port.postMessage(
-            { type: "push", samples, sourceRate: sampleRate },
-            [samples.buffer]
-          );
+          workletNode.port.postMessage({ type: "push", samples, sourceRate: sampleRate }, [
+            samples.buffer,
+          ]);
         } else {
           const audioBuffer = ctx.createBuffer(1, sampleCount, sampleRate);
           const channel = audioBuffer.getChannelData(0);

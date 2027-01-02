@@ -47,15 +47,11 @@ export function parseVietnameseVoiceCommand(raw: string): ParsedVoiceCommand {
   }
 
   // Sleep timer cancellation & end-of-chapter
-  if (
-    /\b(huy|tat|bo|xoa)\s*(hen gio|dem nguoc|dong ho|tat ngu)\b/.test(folded)
-  ) {
+  if (/\b(huy|tat|bo|xoa)\s*(hen gio|dem nguoc|dong ho|tat ngu)\b/.test(folded)) {
     return { type: "sleep-timer", minutes: 0 };
   }
   if (
-    /\b(hen gio|tat khi|dung khi|ngung khi)\b.*\b(het chuong|cuoi chuong)\b/.test(
-      folded
-    ) ||
+    /\b(hen gio|tat khi|dung khi|ngung khi)\b.*\b(het chuong|cuoi chuong)\b/.test(folded) ||
     /\b(het chuong)\s*(thi)?\s*(tat|dung|ngung)\b/.test(folded)
   ) {
     return { type: "sleep-timer", minutes: "end-of-chapter" };
@@ -93,21 +89,13 @@ export function parseVietnameseVoiceCommand(raw: string): ParsedVoiceCommand {
   }
 
   // Playback speed controls
-  if (
-    /\b(toc do binh thuong|toc do mac dinh|toc do chuan|ve 1x|binh thuong)\b/.test(
-      folded
-    )
-  ) {
+  if (/\b(toc do binh thuong|toc do mac dinh|toc do chuan|ve 1x|binh thuong)\b/.test(folded)) {
     return { type: "speed", delta: "reset" };
   }
   if (/\b(doc nhanh hon|nhanh hon|tang toc|tang toc do)\b/.test(folded)) {
     return { type: "speed", delta: "faster" };
   }
-  if (
-    /\b(doc cham lai|doc cham hon|cham lai|cham hon|giam toc|giam toc do)\b/.test(
-      folded
-    )
-  ) {
+  if (/\b(doc cham lai|doc cham hon|cham lai|cham hon|giam toc|giam toc do)\b/.test(folded)) {
     return { type: "speed", delta: "slower" };
   }
 
@@ -119,32 +107,20 @@ export function parseVietnameseVoiceCommand(raw: string): ParsedVoiceCommand {
   ) {
     return { type: "next-chapter" };
   }
-  if (
-    /\b(chuong truoc|lui chuong|ve chuong truoc|quay lai chuong truoc)\b/.test(
-      folded
-    )
-  ) {
+  if (/\b(chuong truoc|lui chuong|ve chuong truoc|quay lai chuong truoc)\b/.test(folded)) {
     return { type: "prev-chapter" };
   }
 
   // Paragraph navigation
-  if (
-    /\b(doan sau|doan tiep|doan tiep theo|bo qua doan|qua doan)\b/.test(folded)
-  ) {
+  if (/\b(doan sau|doan tiep|doan tiep theo|bo qua doan|qua doan)\b/.test(folded)) {
     return { type: "next-paragraph" };
   }
-  if (
-    /\b(doan truoc|lui lai|doc lai|doc lai doan|quay lai doan)\b/.test(folded)
-  ) {
+  if (/\b(doan truoc|lui lai|doc lai|doc lai doan|quay lai doan)\b/.test(folded)) {
     return { type: "prev-paragraph" };
   }
 
   // Play / Pause controls
-  if (
-    /\b(tam dung|dung lai|ngung doc|ngung lai|tat tieng|dung doc|nghi doc)\b/.test(
-      folded
-    )
-  ) {
+  if (/\b(tam dung|dung lai|ngung doc|ngung lai|tat tieng|dung doc|nghi doc)\b/.test(folded)) {
     return { type: "pause" };
   }
   if (

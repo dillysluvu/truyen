@@ -1,4 +1,4 @@
-export type OpfsFolder = "audio" | "models";
+export type OpfsFolder = "audio" | "models" | "images";
 
 export interface OpfsFolderStats {
   fileCount: number;
@@ -84,10 +84,7 @@ export async function opfsReadBlob(
   }
 }
 
-export async function opfsHasFile(
-  folder: OpfsFolder,
-  key: string
-): Promise<boolean> {
+export async function opfsHasFile(folder: OpfsFolder, key: string): Promise<boolean> {
   const dir = await getFolderHandle(folder, false);
   if (!dir) return false;
   try {
@@ -99,10 +96,7 @@ export async function opfsHasFile(
   }
 }
 
-export async function opfsDeleteFile(
-  folder: OpfsFolder,
-  key: string
-): Promise<boolean> {
+export async function opfsDeleteFile(folder: OpfsFolder, key: string): Promise<boolean> {
   const dir = await getFolderHandle(folder, false);
   if (!dir) return false;
   try {
@@ -114,9 +108,7 @@ export async function opfsDeleteFile(
   }
 }
 
-export async function opfsGetFolderStats(
-  folder: OpfsFolder
-): Promise<OpfsFolderStats> {
+export async function opfsGetFolderStats(folder: OpfsFolder): Promise<OpfsFolderStats> {
   const dir = await getFolderHandle(folder, false);
   if (!dir) return { fileCount: 0, totalBytes: 0 };
 

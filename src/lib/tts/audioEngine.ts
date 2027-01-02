@@ -4,11 +4,7 @@ import {
   type TTSSettings,
   type VoiceEngine,
 } from "@/types/novel";
-import {
-  edgeTTSAdapter,
-  getTTSAdapter,
-  webSpeechFallbackAdapter,
-} from "./adapters";
+import { edgeTTSAdapter, getTTSAdapter, webSpeechFallbackAdapter } from "./adapters";
 import { PcmStreamPlayer } from "./pcmStreamPlayer";
 
 /**
@@ -166,8 +162,7 @@ export class AudioEngine {
   setAzureSpeechConfig(key?: string, region?: string): void {
     const nextKey = (key ?? "").trim();
     const nextRegion = (region ?? "").trim() || "southeastasia";
-    const changed =
-      nextKey !== this.azureSpeechKey || nextRegion !== this.azureSpeechRegion;
+    const changed = nextKey !== this.azureSpeechKey || nextRegion !== this.azureSpeechRegion;
     this.azureSpeechKey = nextKey;
     this.azureSpeechRegion = nextRegion;
     if (changed) {
@@ -285,19 +280,12 @@ export class AudioEngine {
   }
 
   private ensureVisibilityListener(): void {
-    if (
-      this.visibilityListenerBound ||
-      typeof document === "undefined"
-    ) {
+    if (this.visibilityListenerBound || typeof document === "undefined") {
       return;
     }
     this.visibilityListenerBound = true;
     document.addEventListener("visibilitychange", () => {
-      if (
-        document.visibilityState === "visible" &&
-        this.isPlayingState &&
-        this.keepAwakeEnabled
-      ) {
+      if (document.visibilityState === "visible" && this.isPlayingState && this.keepAwakeEnabled) {
         void this.acquireWakeLock();
       }
     });
@@ -344,11 +332,7 @@ export class AudioEngine {
    * playbackRate của thẻ <audio> duy nhất (giữ nguyên cao độ). Giọng Edge/Azure
    * đã áp tốc độ phía server nên đặt playbackRate = 1 để tránh nhân đôi tốc độ.
    */
-  applyPlaybackRate(
-    voiceId: string,
-    rate: number,
-    forceClientSideRate?: boolean
-  ): void {
+  applyPlaybackRate(voiceId: string, rate: number, forceClientSideRate?: boolean): void {
     const audio = this.audioEl;
     if (!audio) return;
     const useClientRate =
@@ -454,10 +438,7 @@ export class AudioEngine {
     return `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.globalIndex}|${sentence.text}`;
   }
 
-  private buildPersistentCacheUrl(
-    sentence: TTSSentence,
-    settings: TTSSettings
-  ): string {
+  private buildPersistentCacheUrl(sentence: TTSSentence, settings: TTSSettings): string {
     const tuning = this.buildCacheTuningTag(settings);
     const raw = `${settings.provider}|${settings.voiceId}|${tuning}|${sentence.text}`;
     return `/__tts_cache__/v3/${hashCacheString(raw)}`;
@@ -544,9 +525,7 @@ export class AudioEngine {
       const keys = await cache.keys();
       if (keys.length > PERSISTENT_CACHE_MAX_ENTRIES) {
         const overflow = keys.length - PERSISTENT_CACHE_MAX_ENTRIES;
-        await Promise.all(
-          keys.slice(0, overflow).map((req) => cache.delete(req))
-        );
+        await Promise.all(keys.slice(0, overflow).map((req) => cache.delete(req)));
       }
     } catch {
       // Ignore quota / Safari private mode errors
@@ -572,8 +551,7 @@ export class AudioEngine {
       return diskHit;
     }
 
-    const useEdge =
-      settings.provider === "web-speech" || settings.provider === "edge-tts";
+    const useEdge = settings.provider === "web-speech" || settings.provider === "edge-tts";
     let fellBackFromPro = false;
     let serverFallback: string | null = null;
     let responseEngine = "";
@@ -591,8 +569,7 @@ export class AudioEngine {
             const fallback = headers.get("x-tts-fallback");
             responseEngine = engine;
             serverFallback = fallback ? fallback.trim() : null;
-            fellBackFromPro =
-              Boolean(serverFallback) && isGeminiVoiceId(settings.voiceId);
+            fellBackFromPro = Boolean(serverFallback) && isGeminiVoiceId(settings.voiceId);
             if (
               engine === "edge" ||
               engine === "azure" ||
@@ -610,11 +587,7 @@ export class AudioEngine {
             }
           },
         })
-      : await getTTSAdapter(settings.provider).synthesizeToBlob(
-          sentence.text,
-          settings,
-          signal
-        );
+      : await getTTSAdapter(settings.provider).synthesizeToBlob(sentence.text, settings, signal);
 
     // 2. Persist real neural audio blobs to Cache API (never persist emergency gtranslate)
     if (!signal.aborted && responseEngine !== "gtranslate") {
@@ -719,10 +692,7 @@ export class AudioEngine {
     if (signal?.aborted) {
       return;
     }
-    if (
-      typeof navigator !== "undefined" &&
-      navigator.onLine === false
-    ) {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
       return;
     }
     if (settings.provider === "web-speech") {
@@ -754,11 +724,7 @@ export class AudioEngine {
       serverFallback: null,
       clientSideRate: isClientSideRateVoiceId(settings.voiceId),
       controller,
-      promise: this.fetchSentenceObjectUrl(
-        sentence,
-        settings,
-        controller.signal
-      ).then((res) => {
+      promise: this.fetchSentenceObjectUrl(sentence, settings, controller.signal).then((res) => {
         this.prefetchCache.delete(key);
         if (controller.signal.aborted) {
           try {
@@ -791,15 +757,8 @@ export class AudioEngine {
    * Prefetches the next 1-2 sentences into Blob ObjectURLs to prevent gaps
    * and keep iOS background playback alive between sentences.
    */
-  prefetchUpcoming(
-    sentences: TTSSentence[],
-    currentIndex: number,
-    settings: TTSSettings
-  ): void {
-    if (
-      typeof navigator !== "undefined" &&
-      navigator.onLine === false
-    ) {
+  prefetchUpcoming(sentences: TTSSentence[], currentIndex: number, settings: TTSSettings): void {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
       return;
     }
 
@@ -822,11 +781,7 @@ export class AudioEngine {
         serverFallback: null,
         clientSideRate: isClientSideRateVoiceId(settings.voiceId),
         controller,
-        promise: this.fetchSentenceObjectUrl(
-          sentence,
-          settings,
-          controller.signal
-        ).then((res) => {
+        promise: this.fetchSentenceObjectUrl(sentence, settings, controller.signal).then((res) => {
           this.prefetchCache.delete(key);
           if (controller.signal.aborted) {
             try {
@@ -860,13 +815,8 @@ export class AudioEngine {
    * Optionally keeps one matching in-flight entry alive (e.g. a pre-warmed target
    * voice the user just clicked) so prepareSentence joins it with zero wasted work.
    */
-  clearPendingPrefetches(preserve?: {
-    sentence: TTSSentence;
-    settings: TTSSettings;
-  }): void {
-    const preserveKey = preserve
-      ? this.buildCacheKey(preserve.sentence, preserve.settings)
-      : null;
+  clearPendingPrefetches(preserve?: { sentence: TTSSentence; settings: TTSSettings }): void {
+    const preserveKey = preserve ? this.buildCacheKey(preserve.sentence, preserve.settings) : null;
 
     for (const [key, entry] of this.prefetchCache) {
       if (preserveKey && key === preserveKey) {
@@ -947,11 +897,7 @@ export class AudioEngine {
     signal?.addEventListener("abort", onExternalAbort, { once: true });
 
     try {
-      const fetched = await this.fetchSentenceObjectUrl(
-        sentence,
-        settings,
-        localController.signal
-      );
+      const fetched = await this.fetchSentenceObjectUrl(sentence, settings, localController.signal);
       if (signal?.aborted || localController.signal.aborted) {
         try {
           URL.revokeObjectURL(fetched.url);
@@ -1086,13 +1032,7 @@ export class AudioEngine {
         this.isUnlocked = false;
         this.isPlayingState = false;
         this.setPlaybackState("paused");
-        this.scheduleAutoplayRetry(
-          audio,
-          controller,
-          settings,
-          prepared.clientSideRate,
-          onPlaying
-        );
+        this.scheduleAutoplayRetry(audio, controller, settings, prepared.clientSideRate, onPlaying);
         onAutoplayBlocked?.();
         return;
       }
@@ -1280,10 +1220,7 @@ export class AudioEngine {
       this.isUnlocked = true;
     } catch (err) {
       this.setVolumeFactor(this.targetVolumeFactor);
-      if (
-        controller.signal.aborted ||
-        (err instanceof DOMException && err.name === "AbortError")
-      ) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
         finishOnce();
         return;
       }
@@ -1345,18 +1282,13 @@ export class AudioEngine {
       this.stopPreviewInternal();
     }
 
-    const isOffline =
-      typeof navigator !== "undefined" && navigator.onLine === false;
+    const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
 
     const audio = this.audioEl;
     const key = this.buildCacheKey(sentence, settings);
 
     // Fast path: resume a paused Gemini PCM stream in-place
-    if (
-      !forceFallback &&
-      this.pcmPlayer.isPaused() &&
-      this.activeStreamCacheKey === key
-    ) {
+    if (!forceFallback && this.pcmPlayer.isPaused() && this.activeStreamCacheKey === key) {
       this.isPlayingState = true;
       this.pcmPlayer.setPlaybackRate(settings.rate);
       this.pcmPlayer.setVolume(this.targetVolumeFactor);
@@ -1676,11 +1608,72 @@ export class AudioEngine {
             this.putCachedBlob(key, fetched);
           }
         } else {
-          fetched = await this.fetchSentenceObjectUrl(
-            sentence,
-            settings,
-            controller.signal
-          );
+          const canStreamEdgeDirect =
+            getVoiceEngine(settings.voiceId) === "edge" &&
+            !settings.dialogueMode &&
+            !this.azureSpeechKey &&
+            !this.googleCloudApiKey;
+
+          let streamedEdge = false;
+          if (canStreamEdgeDirect) {
+            const diskHit = await this.readPersistentCache(sentence, settings);
+            if (controller.signal.aborted) {
+              if (diskHit) {
+                try {
+                  URL.revokeObjectURL(diskHit.url);
+                } catch {
+                  // ignore
+                }
+              }
+              return;
+            }
+            if (diskHit) {
+              this.putCachedBlob(key, diskHit);
+              fetched = diskHit;
+              streamedEdge = false;
+            } else {
+              const streamParams = new URLSearchParams({
+                stream: "1",
+                voice: settings.voiceId,
+                rate: settings.rate.toFixed(2),
+                pitch: String(settings.pitch),
+                text: sentence.text,
+              });
+              const streamUrl = `/api/tts?${streamParams.toString()}`;
+              if (streamUrl.length <= 1800) {
+                onProFallback?.(false);
+                onServerFallback?.(null);
+                this.revokePreviousUrl(undefined);
+                this.activeCacheKey = key;
+                this.activeFellBackFromPro = false;
+                this.activeServerFallback = null;
+                this.activeClientSideRate = false;
+                audio.onended = () => {
+                  if (controller.signal.aborted) return;
+                  onEnded();
+                };
+                audio.onerror = () => {
+                  if (controller.signal.aborted) return;
+                  onFallbackActivated(
+                    "Không thể phát luồng MP3 trực tiếp, chuyển sang giọng đọc dự phòng của trình duyệt."
+                  );
+                  this.playWithWebSpeech(sentence.text, settings, onPlaying, onEnded, onError);
+                };
+                audio.src = streamUrl;
+                this.applyPlaybackRate(settings.voiceId, settings.rate, false);
+                await audio.play();
+                if (controller.signal.aborted) return;
+                this.isUnlocked = true;
+                this.setPlaybackState("playing");
+                onPlaying?.();
+                streamedEdge = true;
+                return;
+              }
+            }
+          }
+
+          if (streamedEdge) return;
+          fetched = await this.fetchSentenceObjectUrl(sentence, settings, controller.signal);
           if (!controller.signal.aborted) {
             this.putCachedBlob(key, fetched);
           } else {
@@ -1734,10 +1727,7 @@ export class AudioEngine {
       this.setPlaybackState("playing");
       onPlaying?.();
     } catch (err) {
-      if (
-        controller.signal.aborted ||
-        (err instanceof DOMException && err.name === "AbortError")
-      ) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
         return;
       }
       if (isNotAllowedError(err)) {
@@ -1746,13 +1736,7 @@ export class AudioEngine {
         this.setPlaybackState("paused");
         const clientSideRate =
           this.activeClientSideRate ?? isClientSideRateVoiceId(settings.voiceId);
-        this.scheduleAutoplayRetry(
-          audio,
-          controller,
-          settings,
-          clientSideRate,
-          onPlaying
-        );
+        this.scheduleAutoplayRetry(audio, controller, settings, clientSideRate, onPlaying);
         onAutoplayBlocked?.();
         return;
       }
@@ -1862,8 +1846,7 @@ export class AudioEngine {
 
     // Non-SVG URLs (PNG/JPEG/WebP) can be used directly
     const isSvg =
-      coverUrl.startsWith("data:image/svg+xml") ||
-      coverUrl.toLowerCase().endsWith(".svg");
+      coverUrl.startsWith("data:image/svg+xml") || coverUrl.toLowerCase().endsWith(".svg");
     if (!isSvg) {
       return coverUrl;
     }
@@ -1902,9 +1885,7 @@ export class AudioEngine {
     }
   }
 
-  async updateMediaSessionMetadata(
-    input: MediaSessionMetadataInput
-  ): Promise<void> {
+  async updateMediaSessionMetadata(input: MediaSessionMetadataInput): Promise<void> {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) {
       return;
     }
@@ -1934,10 +1915,7 @@ export class AudioEngine {
       return;
     }
 
-    const setHandler = (
-      action: MediaSessionAction,
-      fn: MediaSessionActionHandler | null
-    ) => {
+    const setHandler = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {
       try {
         navigator.mediaSession.setActionHandler(action, fn);
       } catch {
@@ -1947,22 +1925,13 @@ export class AudioEngine {
 
     setHandler("play", () => handlers.onPlay());
     setHandler("pause", () => handlers.onPause());
-    setHandler(
-      "previoustrack",
-      handlers.onPrevChapter ? () => handlers.onPrevChapter?.() : null
-    );
-    setHandler(
-      "nexttrack",
-      handlers.onNextChapter ? () => handlers.onNextChapter?.() : null
-    );
+    setHandler("previoustrack", handlers.onPrevChapter ? () => handlers.onPrevChapter?.() : null);
+    setHandler("nexttrack", handlers.onNextChapter ? () => handlers.onNextChapter?.() : null);
     setHandler(
       "seekbackward",
       handlers.onPrevParagraph ? () => handlers.onPrevParagraph?.() : null
     );
-    setHandler(
-      "seekforward",
-      handlers.onNextParagraph ? () => handlers.onNextParagraph?.() : null
-    );
+    setHandler("seekforward", handlers.onNextParagraph ? () => handlers.onNextParagraph?.() : null);
   }
 
   setPlaybackState(state: MediaSessionPlaybackState): void {
@@ -1990,11 +1959,7 @@ export class AudioEngine {
   }
 
   async acquireWakeLock(): Promise<void> {
-    if (
-      typeof navigator === "undefined" ||
-      !("wakeLock" in navigator) ||
-      this.wakeLockSentinel
-    ) {
+    if (typeof navigator === "undefined" || !("wakeLock" in navigator) || this.wakeLockSentinel) {
       return;
     }
     try {

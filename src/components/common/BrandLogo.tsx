@@ -37,9 +37,7 @@ export function BrandLogo({
   className = "",
 }: BrandLogoProps) {
   return (
-    <span
-      className={`inline-flex items-center gap-2.5 select-none ${className}`.trim()}
-    >
+    <span className={`inline-flex items-center gap-2.5 select-none ${className}`.trim()}>
       <BrandMark size={compact ? 32 : 38} />
       <span className="flex flex-col leading-none">
         <span

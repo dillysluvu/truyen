@@ -5,7 +5,9 @@ import { MarkdownText } from "@/components/common/MarkdownText";
 describe("MarkdownText", () => {
   it("renders bullets, bold and italic without leaking raw markdown symbols", () => {
     const html = renderToStaticMarkup(
-      <MarkdownText text={"*   **Tần Mục** rời làng.\n*   Gặp *Câm điếc* ở lò rèn.\n\n1. Bước một\n2. Bước hai"} />
+      <MarkdownText
+        text={"*   **Tần Mục** rời làng.\n*   Gặp *Câm điếc* ở lò rèn.\n\n1. Bước một\n2. Bước hai"}
+      />
     );
     expect(html).toContain("<ul");
     expect(html).toContain("<strong");

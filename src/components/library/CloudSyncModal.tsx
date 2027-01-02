@@ -2,11 +2,7 @@
 
 import { useState } from "react";
 import { Cloud, Loader2, RefreshCw, X } from "lucide-react";
-import {
-  performCloudSync,
-  type CloudSyncResult,
-  type CloudSyncTarget,
-} from "@/lib/db/cloudSync";
+import { performCloudSync, type CloudSyncResult, type CloudSyncTarget } from "@/lib/db/cloudSync";
 import {
   loadStoredSyncConfig,
   saveStoredSyncConfig,
@@ -19,11 +15,7 @@ interface CloudSyncModalProps {
   onSynced?: (result: CloudSyncResult) => Promise<void> | void;
 }
 
-export default function CloudSyncModal({
-  open,
-  onClose,
-  onSynced,
-}: CloudSyncModalProps) {
+export default function CloudSyncModal({ open, onClose, onSynced }: CloudSyncModalProps) {
   const [config, setConfig] = useState<StoredSyncConfig>(loadStoredSyncConfig);
   const [wasOpen, setWasOpen] = useState(open);
   const [syncing, setSyncing] = useState(false);
@@ -92,9 +84,7 @@ export default function CloudSyncModal({
       );
       await onSynced?.(result);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Đồng bộ thất bại. Vui lòng thử lại."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Đồng bộ thất bại. Vui lòng thử lại.");
     } finally {
       setSyncing(false);
     }
@@ -117,10 +107,7 @@ export default function CloudSyncModal({
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Cloud
-              className="h-5 w-5"
-              style={{ color: "var(--reader-accent, #D99B52)" }}
-            />
+            <Cloud className="h-5 w-5" style={{ color: "var(--reader-accent, #D99B52)" }} />
             <h2 className="text-base font-bold">Đồng bộ Đám mây / LAN</h2>
           </div>
           <button
@@ -137,8 +124,7 @@ export default function CloudSyncModal({
           className="mt-1.5 text-xs leading-relaxed"
           style={{ color: "var(--reader-muted, #848B98)" }}
         >
-          Đồng bộ 2 chiều tiến độ đọc, dấu trang và cài đặt. Token chỉ lưu cục
-          bộ trong trình duyệt.
+          Đồng bộ 2 chiều tiến độ đọc, dấu trang và cài đặt. Token chỉ lưu cục bộ trong trình duyệt.
         </p>
 
         <div
@@ -162,9 +148,7 @@ export default function CloudSyncModal({
               className="rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors"
               style={{
                 backgroundColor:
-                  config.mode === m.id
-                    ? "var(--reader-accent, #D99B52)"
-                    : "transparent",
+                  config.mode === m.id ? "var(--reader-accent, #D99B52)" : "transparent",
                 color: config.mode === m.id ? "#FFFFFF" : "inherit",
               }}
             >
@@ -177,15 +161,11 @@ export default function CloudSyncModal({
           {config.mode === "lan" && (
             <div className="space-y-2.5">
               <div>
-                <label className="mb-1 block text-xs font-medium">
-                  Endpoint LAN
-                </label>
+                <label className="mb-1 block text-xs font-medium">Endpoint LAN</label>
                 <input
                   type="text"
                   value={config.lanEndpoint}
-                  onChange={(e) =>
-                    saveConfig({ ...config, lanEndpoint: e.target.value })
-                  }
+                  onChange={(e) => saveConfig({ ...config, lanEndpoint: e.target.value })}
                   placeholder="/api/sync"
                   className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
                   style={{
@@ -202,9 +182,7 @@ export default function CloudSyncModal({
                 <input
                   type="password"
                   value={config.lanToken}
-                  onChange={(e) =>
-                    saveConfig({ ...config, lanToken: e.target.value })
-                  }
+                  onChange={(e) => saveConfig({ ...config, lanToken: e.target.value })}
                   placeholder="Để trống nếu máy chủ không đặt MACTHANH_SYNC_TOKEN"
                   className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
                   style={{
@@ -220,15 +198,11 @@ export default function CloudSyncModal({
           {config.mode === "webdav" && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-medium">
-                  URL tệp WebDAV
-                </label>
+                <label className="mb-1 block text-xs font-medium">URL tệp WebDAV</label>
                 <input
                   type="url"
                   value={config.webdavUrl}
-                  onChange={(e) =>
-                    saveConfig({ ...config, webdavUrl: e.target.value })
-                  }
+                  onChange={(e) => saveConfig({ ...config, webdavUrl: e.target.value })}
                   placeholder="https://dav.example.com/mac-thanh-sync.json"
                   className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
                   style={{
@@ -240,15 +214,11 @@ export default function CloudSyncModal({
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="mb-1 block text-xs font-medium">
-                    Tên đăng nhập
-                  </label>
+                  <label className="mb-1 block text-xs font-medium">Tên đăng nhập</label>
                   <input
                     type="text"
                     value={config.webdavUsername}
-                    onChange={(e) =>
-                      saveConfig({ ...config, webdavUsername: e.target.value })
-                    }
+                    onChange={(e) => saveConfig({ ...config, webdavUsername: e.target.value })}
                     className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
@@ -258,15 +228,11 @@ export default function CloudSyncModal({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">
-                    Mật khẩu
-                  </label>
+                  <label className="mb-1 block text-xs font-medium">Mật khẩu</label>
                   <input
                     type="password"
                     value={config.webdavPassword}
-                    onChange={(e) =>
-                      saveConfig({ ...config, webdavPassword: e.target.value })
-                    }
+                    onChange={(e) => saveConfig({ ...config, webdavPassword: e.target.value })}
                     className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
@@ -282,15 +248,11 @@ export default function CloudSyncModal({
           {config.mode === "github-gist" && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-medium">
-                  GitHub Token (quyền gist)
-                </label>
+                <label className="mb-1 block text-xs font-medium">GitHub Token (quyền gist)</label>
                 <input
                   type="password"
                   value={config.gistToken}
-                  onChange={(e) =>
-                    saveConfig({ ...config, gistToken: e.target.value })
-                  }
+                  onChange={(e) => saveConfig({ ...config, gistToken: e.target.value })}
                   placeholder="ghp_..."
                   className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
                   style={{
@@ -308,9 +270,7 @@ export default function CloudSyncModal({
                   <input
                     type="text"
                     value={config.gistId}
-                    onChange={(e) =>
-                      saveConfig({ ...config, gistId: e.target.value })
-                    }
+                    onChange={(e) => saveConfig({ ...config, gistId: e.target.value })}
                     placeholder="Tùy chọn"
                     className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
                     style={{
@@ -321,15 +281,11 @@ export default function CloudSyncModal({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium">
-                    Tên tệp Gist
-                  </label>
+                  <label className="mb-1 block text-xs font-medium">Tên tệp Gist</label>
                   <input
                     type="text"
                     value={config.gistFilename}
-                    onChange={(e) =>
-                      saveConfig({ ...config, gistFilename: e.target.value })
-                    }
+                    onChange={(e) => saveConfig({ ...config, gistFilename: e.target.value })}
                     className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
@@ -352,28 +308,21 @@ export default function CloudSyncModal({
         >
           <div>
             <div className="font-semibold">Tự động đồng bộ ngầm</div>
-            <div
-              className="mt-0.5 text-[11px]"
-              style={{ color: "var(--reader-muted, #848B98)" }}
-            >
+            <div className="mt-0.5 text-[11px]" style={{ color: "var(--reader-muted, #848B98)" }}>
               Tự đồng bộ khi đổi chương, tạm dừng nghe hoặc ẩn tab
             </div>
           </div>
           <input
             type="checkbox"
             checked={config.autoSyncEnabled}
-            onChange={(e) =>
-              saveConfig({ ...config, autoSyncEnabled: e.target.checked })
-            }
+            onChange={(e) => saveConfig({ ...config, autoSyncEnabled: e.target.checked })}
             className="h-4 w-4 shrink-0 cursor-pointer"
             style={{ accentColor: "var(--reader-accent, #D99B52)" }}
           />
         </label>
 
         {errorMsg && (
-          <p className="mt-3 rounded-xl bg-red-500/15 px-3 py-2 text-xs text-red-400">
-            {errorMsg}
-          </p>
+          <p className="mt-3 rounded-xl bg-red-500/15 px-3 py-2 text-xs text-red-400">{errorMsg}</p>
         )}
 
         {statusMsg && (
@@ -383,12 +332,8 @@ export default function CloudSyncModal({
         )}
 
         {config.lastSyncedAt && (
-          <p
-            className="mt-2.5 text-[11px]"
-            style={{ color: "var(--reader-muted, #848B98)" }}
-          >
-            Lần đồng bộ gần nhất:{" "}
-            {new Date(config.lastSyncedAt).toLocaleString("vi-VN")}
+          <p className="mt-2.5 text-[11px]" style={{ color: "var(--reader-muted, #848B98)" }}>
+            Lần đồng bộ gần nhất: {new Date(config.lastSyncedAt).toLocaleString("vi-VN")}
           </p>
         )}
 

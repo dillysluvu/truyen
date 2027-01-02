@@ -35,10 +35,7 @@ import {
   updateNovelMetadata,
 } from "@/lib/db/database";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
-import {
-  isChapterImageMarker,
-  stripChapterImageMarkers,
-} from "@/lib/reading/chapterImages";
+import { isChapterImageMarker, stripChapterImageMarkers } from "@/lib/reading/chapterImages";
 import type { Chapter, Novel } from "@/types/novel";
 
 const CHAPTER_HEADING_REGEX =
@@ -69,11 +66,7 @@ function cleanHeadingForMatch(text: string): string {
 }
 
 function countWordsInLines(lines: string[]): number {
-  return lines
-    .join(" ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length;
+  return lines.join(" ").trim().split(/\s+/).filter(Boolean).length;
 }
 
 interface JunkChapterMatch {
@@ -102,8 +95,7 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
     } else if (
       !hasExplicitChapter &&
       (NON_CHAPTER_HEADING_REGEX.test(cleanedTitle) ||
-        (firstPara.length <= 60 &&
-          NON_CHAPTER_HEADING_REGEX.test(cleanHeadingForMatch(firstPara))))
+        (firstPara.length <= 60 && NON_CHAPTER_HEADING_REGEX.test(cleanHeadingForMatch(firstPara))))
     ) {
       reason = "Trang mở đầu / mục lục / bản quyền";
     } else if (words < MIN_EPUB_CHAPTER_WORDS) {
@@ -140,8 +132,7 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
       if (metaLines > 0) {
         const proseWords = countWordsInLines(nonMeta);
         if (
-          (metaLines >= 2 &&
-            (proseWords < 40 || metaLines >= paragraphs.length * 0.45)) ||
+          (metaLines >= 2 && (proseWords < 40 || metaLines >= paragraphs.length * 0.45)) ||
           proseWords < MIN_EPUB_CHAPTER_WORDS
         ) {
           reason = "Trang thông tin / metadata";
@@ -149,11 +140,7 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
       }
     }
 
-    if (
-      !reason &&
-      !hasExplicitChapter &&
-      VOLUME_DIVIDER_REGEX.test(ch.title.trim())
-    ) {
+    if (!reason && !hasExplicitChapter && VOLUME_DIVIDER_REGEX.test(ch.title.trim())) {
       const remainder = stripChapterImageMarkers(
         stripDuplicateChapterTitle(ch.title, ch.paragraphs)
       );
@@ -166,10 +153,7 @@ function detectEpubJunkChapters(chapters: Chapter[]): {
       junk.push({ chapter: ch, reason });
     } else {
       const stripped = stripDuplicateChapterTitle(ch.title, ch.paragraphs);
-      if (
-        stripChapterImageMarkers(stripped).length > 0 &&
-        stripped.length < ch.paragraphs.length
-      ) {
+      if (stripChapterImageMarkers(stripped).length > 0 && stripped.length < ch.paragraphs.length) {
         duplicateTitleCount += 1;
       }
     }
@@ -187,10 +171,7 @@ function stripDiacritics(input: string): string {
     .toLowerCase();
 }
 
-function findMatchRange(
-  text: string,
-  query: string
-): { start: number; end: number } | null {
+function findMatchRange(text: string, query: string): { start: number; end: number } | null {
   const trimmed = query.trim();
   if (!trimmed) return null;
 
@@ -220,10 +201,7 @@ function findMatchRange(
   return { start, end };
 }
 
-function renderHighlightedSnippet(
-  paragraph: string,
-  query: string
-): ReactNode {
+function renderHighlightedSnippet(paragraph: string, query: string): ReactNode {
   const range = findMatchRange(paragraph, query);
   if (!range) return paragraph.slice(0, 140);
 
@@ -245,8 +223,7 @@ function renderHighlightedSnippet(
       <mark
         className="rounded px-0.5 font-semibold"
         style={{
-          backgroundColor:
-            "color-mix(in srgb, var(--reader-accent, #D99B52) 32%, transparent)",
+          backgroundColor: "color-mix(in srgb, var(--reader-accent, #D99B52) 32%, transparent)",
           color: "inherit",
         }}
       >
@@ -294,15 +271,11 @@ function ManageNovelDialog({
   onRequestAddChapters: (novelId: string) => void;
   onChanged: (message: string) => Promise<void> | void;
 }) {
-  const [activeTab, setActiveTab] = useState<"chapters" | "info" | "danger">(
-    "chapters"
-  );
+  const [activeTab, setActiveTab] = useState<"chapters" | "info" | "danger">("chapters");
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [bookmarkCount, setBookmarkCount] = useState(0);
   const [loadingChapters, setLoadingChapters] = useState(true);
-  const [selectedChapterIndices, setSelectedChapterIndices] = useState<
-    Set<number>
-  >(new Set());
+  const [selectedChapterIndices, setSelectedChapterIndices] = useState<Set<number>>(new Set());
   const [deletingChapters, setDeletingChapters] = useState(false);
 
   // In-novel search state
@@ -310,9 +283,7 @@ function ManageNovelDialog({
   const [searchQuery, setSearchQuery] = useState("");
 
   // Inline chapter rename state
-  const [editingChapterIndex, setEditingChapterIndex] = useState<number | null>(
-    null
-  );
+  const [editingChapterIndex, setEditingChapterIndex] = useState<number | null>(null);
   const [editingChapterTitle, setEditingChapterTitle] = useState("");
   const [renamingChapter, setRenamingChapter] = useState(false);
 
@@ -392,9 +363,7 @@ function ManageNovelDialog({
       setEditingChapterIndex(null);
       await onChanged(`Đã xóa ${removed} chương và đánh số lại mục lục.`);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Không thể xóa chương đã chọn."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Không thể xóa chương đã chọn.");
     } finally {
       setDeletingChapters(false);
     }
@@ -423,17 +392,13 @@ function ManageNovelDialog({
     try {
       await renameChapter(novel.id, chapterIndex, trimmed);
       setChapters((prev) =>
-        prev.map((ch) =>
-          ch.index === chapterIndex ? { ...ch, title: trimmed } : ch
-        )
+        prev.map((ch) => (ch.index === chapterIndex ? { ...ch, title: trimmed } : ch))
       );
       setEditingChapterIndex(null);
       setEditingChapterTitle("");
       await onChanged(`Đã đổi tên chương ${chapterIndex} thành "${trimmed}".`);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Không thể đổi tên chương."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Không thể đổi tên chương.");
     } finally {
       setRenamingChapter(false);
     }
@@ -470,9 +435,7 @@ function ManageNovelDialog({
       setShowCleanerPreview(false);
       await onChanged(message);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Không thể dọn chương rác EPUB."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Không thể dọn chương rác EPUB.");
     } finally {
       setCleaningEpub(false);
     }
@@ -543,9 +506,7 @@ function ManageNovelDialog({
       await onChanged(`Đã cập nhật thông tin "${cleanTitle}".`);
       onClose();
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Không thể lưu thông tin truyện."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Không thể lưu thông tin truyện.");
     } finally {
       setSavingMeta(false);
     }
@@ -559,9 +520,7 @@ function ManageNovelDialog({
       await onChanged(`Đã xóa truyện "${novel.title}".`);
       onClose();
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Không thể xóa truyện."
-      );
+      setErrorMsg(err instanceof Error ? err.message : "Không thể xóa truyện.");
     } finally {
       setDeletingNovel(false);
     }
@@ -626,8 +585,7 @@ function ManageNovelDialog({
             aria-label="Đóng"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-opacity hover:opacity-80"
             style={{
-              backgroundColor:
-                "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
+              backgroundColor: "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
               borderColor: "var(--reader-border, #2E313B)",
             }}
           >
@@ -653,9 +611,7 @@ function ManageNovelDialog({
               className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors"
               style={{
                 backgroundColor:
-                  activeTab === "chapters"
-                    ? "var(--reader-accent, #D99B52)"
-                    : "transparent",
+                  activeTab === "chapters" ? "var(--reader-accent, #D99B52)" : "transparent",
                 color: activeTab === "chapters" ? "#FFFFFF" : "inherit",
               }}
             >
@@ -668,9 +624,7 @@ function ManageNovelDialog({
               className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors"
               style={{
                 backgroundColor:
-                  activeTab === "info"
-                    ? "var(--reader-accent, #D99B52)"
-                    : "transparent",
+                  activeTab === "info" ? "var(--reader-accent, #D99B52)" : "transparent",
                 color: activeTab === "info" ? "#FFFFFF" : "inherit",
               }}
             >
@@ -682,8 +636,7 @@ function ManageNovelDialog({
               onClick={() => setActiveTab("danger")}
               className="inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors"
               style={{
-                backgroundColor:
-                  activeTab === "danger" ? "#DC2626" : "transparent",
+                backgroundColor: activeTab === "danger" ? "#DC2626" : "transparent",
                 color: activeTab === "danger" ? "#FFFFFF" : "#F87171",
               }}
             >
@@ -739,8 +692,7 @@ function ManageNovelDialog({
                           ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))"
                           : "var(--reader-bg, #16171A)",
                         borderColor:
-                          epubScan.junk.length > 0 ||
-                          epubScan.duplicateTitleCount > 0
+                          epubScan.junk.length > 0 || epubScan.duplicateTitleCount > 0
                             ? "var(--reader-accent, #D99B52)"
                             : "var(--reader-border, #2E313B)",
                       }}
@@ -750,8 +702,7 @@ function ManageNovelDialog({
                         style={{ color: "var(--reader-accent, #D99B52)" }}
                       />
                       <span>Dọn chương rác EPUB</span>
-                      {(epubScan.junk.length > 0 ||
-                        epubScan.duplicateTitleCount > 0) && (
+                      {(epubScan.junk.length > 0 || epubScan.duplicateTitleCount > 0) && (
                         <span
                           className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums"
                           style={{
@@ -801,8 +752,7 @@ function ManageNovelDialog({
                 <div
                   className="rounded-xl border px-3.5 py-2.5 text-xs font-medium"
                   style={{
-                    backgroundColor:
-                      "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
+                    backgroundColor: "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
                     borderColor: "var(--reader-accent, #D99B52)",
                   }}
                 >
@@ -815,8 +765,7 @@ function ManageNovelDialog({
                 <div
                   className="space-y-3 rounded-2xl border p-4"
                   style={{
-                    backgroundColor:
-                      "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
+                    backgroundColor: "var(--reader-surface-elevated, var(--reader-bg, #16171A))",
                     borderColor: "var(--reader-accent, #D99B52)",
                   }}
                 >
@@ -830,20 +779,15 @@ function ManageNovelDialog({
                         style={{ color: "var(--reader-muted, #848B98)" }}
                       >
                         Phát hiện{" "}
-                        <strong
-                          style={{ color: "var(--reader-text, #C4C8D0)" }}
-                        >
+                        <strong style={{ color: "var(--reader-text, #C4C8D0)" }}>
                           {epubScan.junk.length} chương rác
                         </strong>{" "}
-                        (Mục lục, Giới thiệu, Bản quyền, &lt;25 từ, danh sách
-                        chỉ mục)
+                        (Mục lục, Giới thiệu, Bản quyền, &lt;25 từ, danh sách chỉ mục)
                         {epubScan.duplicateTitleCount > 0 ? (
                           <>
                             {" "}
                             và{" "}
-                            <strong
-                              style={{ color: "var(--reader-text, #C4C8D0)" }}
-                            >
+                            <strong style={{ color: "var(--reader-text, #C4C8D0)" }}>
                               {epubScan.duplicateTitleCount} chương
                             </strong>{" "}
                             bị lặp tiêu đề ở đầu đoạn.
@@ -893,8 +837,7 @@ function ManageNovelDialog({
                     </div>
                   )}
 
-                  {epubScan.junk.length === 0 &&
-                  epubScan.duplicateTitleCount === 0 ? (
+                  {epubScan.junk.length === 0 && epubScan.duplicateTitleCount === 0 ? (
                     <div
                       className="rounded-xl border px-3 py-2 text-xs"
                       style={{
@@ -902,8 +845,7 @@ function ManageNovelDialog({
                         color: "var(--reader-muted, #848B98)",
                       }}
                     >
-                      Tuyệt vời! Bộ truyện này không có chương rác EPUB hay tiêu
-                      đề lặp nào.
+                      Tuyệt vời! Bộ truyện này không có chương rác EPUB hay tiêu đề lặp nào.
                     </div>
                   ) : (
                     <button
@@ -922,13 +864,8 @@ function ManageNovelDialog({
                       )}
                       <span>
                         Dọn sạch trong 1 chạm (
-                        {epubScan.junk.length > 0
-                          ? `xóa ${epubScan.junk.length} chương rác`
-                          : ""}
-                        {epubScan.junk.length > 0 &&
-                        epubScan.duplicateTitleCount > 0
-                          ? " + "
-                          : ""}
+                        {epubScan.junk.length > 0 ? `xóa ${epubScan.junk.length} chương rác` : ""}
+                        {epubScan.junk.length > 0 && epubScan.duplicateTitleCount > 0 ? " + " : ""}
                         {epubScan.duplicateTitleCount > 0
                           ? `sửa ${epubScan.duplicateTitleCount} tiêu đề lặp`
                           : ""}
@@ -955,9 +892,7 @@ function ManageNovelDialog({
                       className="rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors"
                       style={{
                         backgroundColor:
-                          searchMode === "title"
-                            ? "var(--reader-accent, #D99B52)"
-                            : "transparent",
+                          searchMode === "title" ? "var(--reader-accent, #D99B52)" : "transparent",
                         borderColor:
                           searchMode === "title"
                             ? "var(--reader-accent, #D99B52)"
@@ -1038,8 +973,7 @@ function ManageNovelDialog({
                     color: "var(--reader-muted, #848B98)",
                   }}
                 >
-                  Truyện này hiện chưa có chương nào. Hãy bấm &ldquo;Thêm chương
-                  mới&rdquo;.
+                  Truyện này hiện chưa có chương nào. Hãy bấm &ldquo;Thêm chương mới&rdquo;.
                 </div>
               ) : searchMode === "content" ? (
                 !trimmedQuery ? (
@@ -1073,9 +1007,7 @@ function ManageNovelDialog({
                       style={{ color: "var(--reader-muted, #848B98)" }}
                     >
                       Tìm thấy trong {contentSearchResults.length} chương
-                      {contentSearchResults.length >= 80
-                        ? " (hiển thị 80 chương đầu tiên)"
-                        : ""}
+                      {contentSearchResults.length >= 80 ? " (hiển thị 80 chương đầu tiên)" : ""}
                     </div>
                     <div
                       className="divide-y overflow-hidden rounded-2xl border"
@@ -1084,56 +1016,48 @@ function ManageNovelDialog({
                         borderColor: "var(--reader-border, #2E313B)",
                       }}
                     >
-                      {contentSearchResults.map(
-                        ({ chapter: ch, snippetParagraph, matchCount }) => (
-                          <div
-                            key={ch.id}
-                            className="space-y-1.5 px-3.5 py-3"
-                            style={{
-                              borderColor: "var(--reader-border, #2E313B)",
-                            }}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <div className="truncate text-sm font-semibold">
-                                  {ch.title}
-                                </div>
-                                <div
-                                  className="text-[11px] tabular-nums"
-                                  style={{
-                                    color: "var(--reader-muted, #848B98)",
-                                  }}
-                                >
-                                  Chương {ch.index} · {matchCount} đoạn khớp
-                                </div>
-                              </div>
-                              <Link
-                                href={`/read/${novel.id}/${ch.index}`}
-                                onClick={onClose}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-white"
+                      {contentSearchResults.map(({ chapter: ch, snippetParagraph, matchCount }) => (
+                        <div
+                          key={ch.id}
+                          className="space-y-1.5 px-3.5 py-3"
+                          style={{
+                            borderColor: "var(--reader-border, #2E313B)",
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-sm font-semibold">{ch.title}</div>
+                              <div
+                                className="text-[11px] tabular-nums"
                                 style={{
-                                  backgroundColor:
-                                    "var(--reader-accent, #D99B52)",
+                                  color: "var(--reader-muted, #848B98)",
                                 }}
                               >
-                                <BookOpen className="h-3.5 w-3.5" />
-                                <span>Mở đọc</span>
-                              </Link>
+                                Chương {ch.index} · {matchCount} đoạn khớp
+                              </div>
                             </div>
-                            <p
-                              className="text-xs leading-relaxed"
+                            <Link
+                              href={`/read/${novel.id}/${ch.index}`}
+                              onClick={onClose}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-white"
                               style={{
-                                color: "var(--reader-muted, #848B98)",
+                                backgroundColor: "var(--reader-accent, #D99B52)",
                               }}
                             >
-                              {renderHighlightedSnippet(
-                                snippetParagraph,
-                                trimmedQuery
-                              )}
-                            </p>
+                              <BookOpen className="h-3.5 w-3.5" />
+                              <span>Mở đọc</span>
+                            </Link>
                           </div>
-                        )
-                      )}
+                          <p
+                            className="text-xs leading-relaxed"
+                            style={{
+                              color: "var(--reader-muted, #848B98)",
+                            }}
+                          >
+                            {renderHighlightedSnippet(snippetParagraph, trimmedQuery)}
+                          </p>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )
@@ -1191,9 +1115,7 @@ function ManageNovelDialog({
                             <input
                               type="text"
                               value={editingChapterTitle}
-                              onChange={(e) =>
-                                setEditingChapterTitle(e.target.value)
-                              }
+                              onChange={(e) => setEditingChapterTitle(e.target.value)}
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") {
                                   e.preventDefault();
@@ -1215,16 +1137,13 @@ function ManageNovelDialog({
                             />
                             <button
                               type="button"
-                              onClick={() =>
-                                void handleSaveChapterRename(ch.index)
-                              }
+                              onClick={() => void handleSaveChapterRename(ch.index)}
                               disabled={renamingChapter}
                               title="Lưu tên chương"
                               aria-label="Lưu tên chương"
                               className="rounded-lg p-1.5 text-white disabled:opacity-50"
                               style={{
-                                backgroundColor:
-                                  "var(--reader-accent, #D99B52)",
+                                backgroundColor: "var(--reader-accent, #D99B52)",
                               }}
                             >
                               {renamingChapter ? (
@@ -1253,9 +1172,7 @@ function ManageNovelDialog({
                               onClick={onClose}
                               className="min-w-0 flex-1"
                             >
-                              <div className="truncate text-sm font-medium">
-                                {ch.title}
-                              </div>
+                              <div className="truncate text-sm font-medium">{ch.title}</div>
                               <div
                                 className="text-[11px] tabular-nums"
                                 style={{
@@ -1284,9 +1201,7 @@ function ManageNovelDialog({
                             </Link>
                             <button
                               type="button"
-                              onClick={() =>
-                                void handleDeleteSelectedChapters([ch.index])
-                              }
+                              onClick={() => void handleDeleteSelectedChapters([ch.index])}
                               disabled={deletingChapters}
                               title="Xóa chương này"
                               className="rounded-lg p-1.5 text-red-400/80 transition-colors hover:bg-red-500/15 hover:text-red-400 disabled:opacity-40"
@@ -1315,11 +1230,7 @@ function ManageNovelDialog({
               >
                 <div className="book-cover-frame relative aspect-[2/3] w-[68px] shrink-0 overflow-hidden rounded-r-lg rounded-l-[3px] shadow-md">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={coverUrl}
-                    alt={title}
-                    className="h-full w-full object-cover"
-                  />
+                  <img src={coverUrl} alt={title} className="h-full w-full object-cover" />
                 </div>
                 <div className="min-w-0 flex-1 space-y-2.5">
                   <div className="text-xs font-semibold">Đổi ảnh bìa</div>
@@ -1368,9 +1279,7 @@ function ManageNovelDialog({
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium">
-                    Tên truyện
-                  </label>
+                  <label className="mb-1.5 block text-xs font-medium">Tên truyện</label>
                   <input
                     type="text"
                     value={title}
@@ -1384,9 +1293,7 @@ function ManageNovelDialog({
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium">
-                    Tác giả
-                  </label>
+                  <label className="mb-1.5 block text-xs font-medium">Tác giả</label>
                   <input
                     type="text"
                     value={author}
@@ -1403,9 +1310,7 @@ function ManageNovelDialog({
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium">
-                    Thể loại
-                  </label>
+                  <label className="mb-1.5 block text-xs font-medium">Thể loại</label>
                   <input
                     type="text"
                     value={genres}
@@ -1419,14 +1324,10 @@ function ManageNovelDialog({
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-medium">
-                    Trạng thái
-                  </label>
+                  <label className="mb-1.5 block text-xs font-medium">Trạng thái</label>
                   <select
                     value={status}
-                    onChange={(e) =>
-                      setStatus(e.target.value as "ongoing" | "completed")
-                    }
+                    onChange={(e) => setStatus(e.target.value as "ongoing" | "completed")}
                     className="w-full rounded-xl border px-3.5 py-2.5 text-base outline-none transition-colors focus:border-[var(--reader-accent)]"
                     style={{
                       backgroundColor: "var(--reader-bg, #16171A)",
@@ -1441,9 +1342,7 @@ function ManageNovelDialog({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium">
-                  Mô tả
-                </label>
+                <label className="mb-1.5 block text-xs font-medium">Mô tả</label>
                 <textarea
                   rows={3}
                   value={description}
@@ -1489,10 +1388,9 @@ function ManageNovelDialog({
                     className="mt-1.5 text-xs leading-relaxed"
                     style={{ color: "var(--reader-muted, #848B98)" }}
                   >
-                    Hành động này sẽ xóa toàn bộ{" "}
-                    <strong>{chapters.length} chương</strong>, tiến độ đọc và{" "}
-                    <strong>{bookmarkCount} dấu trang</strong> của truyện khỏi
-                    bộ nhớ thiết bị.
+                    Hành động này sẽ xóa toàn bộ <strong>{chapters.length} chương</strong>, tiến độ
+                    đọc và <strong>{bookmarkCount} dấu trang</strong> của truyện khỏi bộ nhớ thiết
+                    bị.
                     {novel.isSeeded
                       ? " (Bạn vẫn có thể khôi phục lại 3 truyện mẫu bất cứ lúc nào từ Tủ truyện.)"
                       : ""}

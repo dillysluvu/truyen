@@ -64,8 +64,7 @@ function openVaultDB(): Promise<IDBDatabase | null> {
       }
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.error ?? new Error("Không thể mở Offline Vault."));
+    request.onerror = () => reject(request.error ?? new Error("Không thể mở Offline Vault."));
   });
 }
 
@@ -155,10 +154,8 @@ export async function getOfflineAudio(
 
     if (voiceId) {
       const req = store.get(makeRecordId(novelId, chapterIndex, voiceId));
-      req.onsuccess = () =>
-        resolve((req.result as StoredOfflineAudioRow | undefined) ?? null);
-      req.onerror = () =>
-        reject(req.error ?? new Error("Lỗi đọc âm thanh offline."));
+      req.onsuccess = () => resolve((req.result as StoredOfflineAudioRow | undefined) ?? null);
+      req.onerror = () => reject(req.error ?? new Error("Lỗi đọc âm thanh offline."));
       return;
     }
 
@@ -173,8 +170,7 @@ export async function getOfflineAudio(
       results.sort((a, b) => b.savedAt - a.savedAt);
       resolve(results[0]);
     };
-    req.onerror = () =>
-      reject(req.error ?? new Error("Lỗi đọc âm thanh offline."));
+    req.onerror = () => reject(req.error ?? new Error("Lỗi đọc âm thanh offline."));
   });
 
   return hydrateRecord(row);
@@ -201,8 +197,7 @@ export async function getDownloadedChapterIndices(
       }
       resolve([...set].sort((a, b) => a - b));
     };
-    req.onerror = () =>
-      reject(req.error ?? new Error("Lỗi liệt kê chương offline."));
+    req.onerror = () => reject(req.error ?? new Error("Lỗi liệt kê chương offline."));
   });
 }
 
@@ -233,9 +228,7 @@ export async function deleteNovelOfflineAudio(novelId: string): Promise<number> 
   });
 
   if (opfsKeysToDelete.length > 0 && isOpfsSupported()) {
-    await Promise.all(
-      opfsKeysToDelete.map((key) => opfsDeleteFile("audio", key))
-    );
+    await Promise.all(opfsKeysToDelete.map((key) => opfsDeleteFile("audio", key)));
   }
 
   return deleted;
@@ -264,7 +257,6 @@ export async function getOfflineVaultStats(): Promise<OfflineVaultStats> {
         novelCounts,
       });
     };
-    req.onerror = () =>
-      reject(req.error ?? new Error("Lỗi thống kê Offline Vault."));
+    req.onerror = () => reject(req.error ?? new Error("Lỗi thống kê Offline Vault."));
   });
 }

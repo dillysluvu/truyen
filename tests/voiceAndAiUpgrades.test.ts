@@ -20,10 +20,7 @@ vi.mock("@google/genai", () => ({
   },
 }));
 
-import {
-  clearGeminiModelCooldowns,
-  runGeminiAction,
-} from "@/lib/ai/geminiClient";
+import { clearGeminiModelCooldowns, runGeminiAction } from "@/lib/ai/geminiClient";
 
 describe("applyPronunciationRules", () => {
   it("prioritizes novel-specific rules over global rules, respects Unicode word boundaries, and ignores invalid regex", () => {
@@ -67,9 +64,9 @@ describe("applyPronunciationRules", () => {
     expect(
       applyPronunciationRules("Đột phá Trúc Cơ cảnh giới. Cơ hội hiếm.", rules, "tien-nghich")
     ).toBe("Đột phá chút cơ riêng cảnh giới. kơ hội hiếm.");
-    expect(
-      applyPronunciationRules("Đột phá Trúc Cơ cảnh.", rules, "other-novel")
-    ).toBe("Đột phá trúc cơ toàn cục cảnh.");
+    expect(applyPronunciationRules("Đột phá Trúc Cơ cảnh.", rules, "other-novel")).toBe(
+      "Đột phá trúc cơ toàn cục cảnh."
+    );
   });
 });
 
@@ -85,7 +82,7 @@ describe("dialogue splitting & pause tags", () => {
     ]);
   });
 
-  it("injects Gemini <short pause> tags and Edge SSML <break time=\"500ms\"/>", () => {
+  it('injects Gemini <short pause> tags and Edge SSML <break time="500ms"/>', () => {
     expect(injectGeminiPauseTags("Đoạn một.\n\nĐoạn hai.")).toBe(
       "Đoạn một. <short pause> Đoạn hai."
     );
@@ -155,7 +152,9 @@ describe("/api/tts Gemini 3.8 multi-speaker, fast-start, and Google Cloud Neural
     expect(shortRes.headers.get("X-TTS-Model")).toBe("gemini-3.8-flash-lite-tts");
     expect(shortRes.headers.get("X-TTS-Dialogue")).toBe("1");
     expect(seenBodies[0].store).toBe(false);
-    const speechCfg = (seenBodies[0].generation_config as { speech_config: { speakers: unknown[] } }).speech_config;
+    const speechCfg = (
+      seenBodies[0].generation_config as { speech_config: { speakers: unknown[] } }
+    ).speech_config;
     expect(Array.isArray(speechCfg.speakers)).toBe(true);
     expect(speechCfg.speakers).toHaveLength(2);
 
@@ -179,12 +178,14 @@ describe("/api/tts Gemini 3.8 multi-speaker, fast-start, and Google Cloud Neural
 
   it("uses Google Cloud Neural2 fast-path when x-google-tts-key header is provided", async () => {
     const fakeMp3 = Buffer.from("ID3-GCLOUD-NEURAL2");
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({ audioContent: fakeMp3.toString("base64") }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      )
-    );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ audioContent: fakeMp3.toString("base64") }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
 
     const req = new NextRequest("http://localhost:3000/api/tts", {
       method: "POST",
@@ -212,29 +213,27 @@ describe("runGeminiAction Gemini 4 Interactions API cascade", () => {
 
   it("falls back neon -> argon -> hydrogen -> flash-lite with store=false and clamps lore firstSeenChapterIndex", async () => {
     const triedModels: string[] = [];
-    mockInteractionsCreate.mockImplementation(
-      async (params: { model: string; store: boolean }) => {
-        triedModels.push(params.model);
-        expect(params.store).toBe(false);
-        if (params.model !== "gemini-3.5-flash-lite") {
-          const err = new Error("quota exceeded") as Error & { status: number };
-          err.status = 429;
-          throw err;
-        }
-        return {
-          output_text: JSON.stringify([
-            {
-              name: "Trần Bình An",
-              aliases: ["Bình An"],
-              category: "character",
-              role: "Nhân vật chính",
-              summary: "Thiếu niên trấn nhỏ.",
-              firstSeenChapterIndex: 999,
-            },
-          ]),
-        };
+    mockInteractionsCreate.mockImplementation(async (params: { model: string; store: boolean }) => {
+      triedModels.push(params.model);
+      expect(params.store).toBe(false);
+      if (params.model !== "gemini-3.5-flash-lite") {
+        const err = new Error("quota exceeded") as Error & { status: number };
+        err.status = 429;
+        throw err;
       }
-    );
+      return {
+        output_text: JSON.stringify([
+          {
+            name: "Trần Bình An",
+            aliases: ["Bình An"],
+            category: "character",
+            role: "Nhân vật chính",
+            summary: "Thiếu niên trấn nhỏ.",
+            firstSeenChapterIndex: 999,
+          },
+        ]),
+      };
+    });
 
     const res = await runGeminiAction("test-key-cascade", {
       action: "extract-lore",

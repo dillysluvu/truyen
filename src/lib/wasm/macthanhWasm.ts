@@ -6,11 +6,7 @@ interface MacthanhWasmExports {
   count_words: (text: string) => number;
   strip_spam_lines_json: (rawText: string) => string;
   parse_txt_chapters_json: (rawText: string, fallbackTitle: string) => string;
-  search_novel_paragraphs_json: (
-    chaptersJson: string,
-    query: string,
-    limit: number
-  ) => string;
+  search_novel_paragraphs_json: (chaptersJson: string, query: string, limit: number) => string;
 }
 
 export interface SearchableChapterBatchItem {
@@ -35,6 +31,8 @@ const SPAM_PATTERN_FALLBACK = new RegExp(
   SPAM_PATTERNS_FALLBACK.map((p) => `(?:${p.source})`).join("|"),
   "i"
 );
+
+export const WASM_ASSET_VERSION = "2";
 
 let wasmModule: MacthanhWasmExports | null = null;
 let wasmInitPromise: Promise<boolean> | null = null;
@@ -82,14 +80,12 @@ export async function initMacthanhWasm(): Promise<boolean> {
   wasmInitPromise = (async () => {
     try {
       const origin =
-        typeof self !== "undefined" && self.location?.origin
-          ? self.location.origin
-          : "";
+        typeof self !== "undefined" && self.location?.origin ? self.location.origin : "";
       if (!origin || origin === "null") {
         return false;
       }
-      const jsUrl = `${origin}/wasm/macthanh_wasm.js`;
-      const bgUrl = `${origin}/wasm/macthanh_wasm_bg.wasm`;
+      const jsUrl = `${origin}/wasm/macthanh_wasm.js?v=${WASM_ASSET_VERSION}`;
+      const bgUrl = `${origin}/wasm/macthanh_wasm_bg.wasm?v=${WASM_ASSET_VERSION}`;
       const mod = await importPublicWasmModule(jsUrl);
       await mod.default({ module_or_path: bgUrl });
       wasmModule = mod;

@@ -19,9 +19,8 @@ export default function ReadNovelRedirectPage() {
         await ensureSeeded();
         const progress = await getProgress(novelId);
         if (!active) return;
-        const targetChapter = progress?.chapterIndex && progress.chapterIndex >= 1
-          ? progress.chapterIndex
-          : 1;
+        const targetChapter =
+          progress?.chapterIndex && progress.chapterIndex >= 1 ? progress.chapterIndex : 1;
         router.replace(`/read/${novelId}/${targetChapter}`);
       } catch {
         if (active) {
@@ -43,10 +42,7 @@ export default function ReadNovelRedirectPage() {
         color: "var(--reader-text)",
       }}
     >
-      <Loader2
-        className="h-7 w-7 animate-spin"
-        style={{ color: "var(--reader-accent)" }}
-      />
+      <Loader2 className="h-7 w-7 animate-spin" style={{ color: "var(--reader-accent)" }} />
       <p className="text-sm opacity-75">Đang mở chương đọc gần nhất...</p>
     </div>
   );

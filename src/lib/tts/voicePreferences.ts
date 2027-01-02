@@ -1,7 +1,4 @@
-import {
-  isSupportedVoiceId,
-  type CustomGeminiVoice,
-} from "@/types/novel";
+import { isSupportedVoiceId, type CustomGeminiVoice } from "@/types/novel";
 
 export const FAVORITE_VOICES_STORAGE_KEY = "mac-thanh-favorite-voices";
 export const RECENT_VOICES_STORAGE_KEY = "mac-thanh-recent-voices";
@@ -51,11 +48,7 @@ export function loadFavoriteVoices(): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of parsed) {
-    if (
-      typeof item === "string" &&
-      isSupportedVoiceId(item) &&
-      !seen.has(item)
-    ) {
+    if (typeof item === "string" && isSupportedVoiceId(item) && !seen.has(item)) {
       seen.add(item);
       out.push(item);
     }
@@ -82,11 +75,7 @@ export function loadRecentVoices(): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of parsed) {
-    if (
-      typeof item === "string" &&
-      isSupportedVoiceId(item) &&
-      !seen.has(item)
-    ) {
+    if (typeof item === "string" && isSupportedVoiceId(item) && !seen.has(item)) {
       seen.add(item);
       out.push(item);
       if (out.length >= MAX_RECENT_VOICES) break;
@@ -109,9 +98,7 @@ export function loadNovelVoiceMap(): Record<string, string> {
     return {};
   }
   const result: Record<string, string> = {};
-  for (const [novelId, voiceId] of Object.entries(
-    parsed as Record<string, unknown>
-  )) {
+  for (const [novelId, voiceId] of Object.entries(parsed as Record<string, unknown>)) {
     if (
       typeof novelId === "string" &&
       novelId.trim().length > 0 &&
@@ -154,13 +141,10 @@ export function loadCustomGeminiVoices(): CustomGeminiVoice[] {
       name: raw.name,
       gender: raw.gender === "male" ? "male" : "female",
       voiceType:
-        raw.voiceType === "replicated" || raw.voiceType === "prompted"
-          ? raw.voiceType
-          : "prebuilt",
+        raw.voiceType === "replicated" || raw.voiceType === "prompted" ? raw.voiceType : "prebuilt",
       description: typeof raw.description === "string" ? raw.description : "",
       baseVoice: typeof raw.baseVoice === "string" ? raw.baseVoice : undefined,
-      languageCode:
-        typeof raw.languageCode === "string" ? raw.languageCode : "vi-VN",
+      languageCode: typeof raw.languageCode === "string" ? raw.languageCode : "vi-VN",
       createdAt:
         typeof raw.createdAt === "number" && Number.isFinite(raw.createdAt)
           ? raw.createdAt
@@ -170,9 +154,7 @@ export function loadCustomGeminiVoices(): CustomGeminiVoice[] {
   return out.sort((a, b) => b.createdAt - a.createdAt);
 }
 
-export function saveCustomGeminiVoices(
-  voices: CustomGeminiVoice[]
-): CustomGeminiVoice[] {
+export function saveCustomGeminiVoices(voices: CustomGeminiVoice[]): CustomGeminiVoice[] {
   const seen = new Set<string>();
   const sanitized = voices
     .filter((v) => {
@@ -186,9 +168,7 @@ export function saveCustomGeminiVoices(
   return sanitized;
 }
 
-export function upsertCustomGeminiVoice(
-  voice: CustomGeminiVoice
-): CustomGeminiVoice[] {
+export function upsertCustomGeminiVoice(voice: CustomGeminiVoice): CustomGeminiVoice[] {
   const current = loadCustomGeminiVoices().filter((v) => v.id !== voice.id);
   return saveCustomGeminiVoices([voice, ...current]);
 }

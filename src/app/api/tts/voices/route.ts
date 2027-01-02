@@ -5,8 +5,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 export const preferredRegion = "sin1";
 
-const GEMINI_VOICES_BASE =
-  "https://generativelanguage.googleapis.com/v1beta/voices";
+const GEMINI_VOICES_BASE = "https://generativelanguage.googleapis.com/v1beta/voices";
 const VOICE_ID_RE = /^[A-Za-z0-9_-]{3,128}$/;
 const MAX_AUDIO_BASE64_BYTES = 14 * 1024 * 1024; // ~14 MB base64 string cap per audio file
 
@@ -47,11 +46,7 @@ interface NormalizedVoiceItem {
 }
 
 function getGeminiApiKey(req: NextRequest): string {
-  return (
-    req.headers.get("x-gemini-api-key")?.trim() ||
-    process.env.GEMINI_API_KEY?.trim() ||
-    ""
-  );
+  return req.headers.get("x-gemini-api-key")?.trim() || process.env.GEMINI_API_KEY?.trim() || "";
 }
 
 function normalizeUpstreamVoice(raw: UpstreamVoice): NormalizedVoiceItem | null {
@@ -59,18 +54,11 @@ function normalizeUpstreamVoice(raw: UpstreamVoice): NormalizedVoiceItem | null 
   if (!id) return null;
   const rawType = typeof raw.type === "string" ? raw.type.toLowerCase() : "";
   const type: NormalizedVoiceItem["type"] =
-    rawType === "replicated"
-      ? "replicated"
-      : rawType === "prompted"
-        ? "prompted"
-        : "prebuilt";
-  const gender: "female" | "male" =
-    raw.gender?.toLowerCase() === "male" ? "male" : "female";
-  const displayName =
-    (typeof raw.display_name === "string" && raw.display_name.trim()) || id;
+    rawType === "replicated" ? "replicated" : rawType === "prompted" ? "prompted" : "prebuilt";
+  const gender: "female" | "male" = raw.gender?.toLowerCase() === "male" ? "male" : "female";
+  const displayName = (typeof raw.display_name === "string" && raw.display_name.trim()) || id;
   const languageCode =
-    (typeof raw.language_code === "string" && raw.language_code.trim()) ||
-    "vi-VN";
+    (typeof raw.language_code === "string" && raw.language_code.trim()) || "vi-VN";
   const description =
     (typeof raw.description === "string" && raw.description.trim()) ||
     (typeof raw.prompted?.input === "string" && raw.prompted.input.trim()) ||
@@ -86,18 +74,11 @@ function normalizeUpstreamVoice(raw: UpstreamVoice): NormalizedVoiceItem | null 
     accent: typeof raw.accent === "string" ? raw.accent : undefined,
     pitch: typeof raw.pitch === "string" ? raw.pitch : undefined,
     description,
-    baseVoice:
-      typeof raw.prompted?.base_voice === "string"
-        ? raw.prompted.base_voice
-        : undefined,
+    baseVoice: typeof raw.prompted?.base_voice === "string" ? raw.prompted.base_voice : undefined,
     sampleAudioBase64:
-      typeof raw.sample_audio?.data === "string"
-        ? raw.sample_audio.data
-        : undefined,
+      typeof raw.sample_audio?.data === "string" ? raw.sample_audio.data : undefined,
     sampleAudioMimeType:
-      typeof raw.sample_audio?.mime_type === "string"
-        ? raw.sample_audio.mime_type
-        : undefined,
+      typeof raw.sample_audio?.mime_type === "string" ? raw.sample_audio.mime_type : undefined,
   };
 }
 
@@ -157,10 +138,7 @@ async function fetchUpstreamVoiceList(
     };
     return {
       voices: Array.isArray(json.voices) ? json.voices : [],
-      nextPageToken:
-        typeof json.next_page_token === "string"
-          ? json.next_page_token
-          : undefined,
+      nextPageToken: typeof json.next_page_token === "string" ? json.next_page_token : undefined,
     };
   } finally {
     clearTimeout(timer);
@@ -188,9 +166,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const pageToken = searchParams.get("page_token")?.trim() || "";
   const includeCustom = searchParams.get("includeCustom") === "1";
   const rawPageSize = parseInt(searchParams.get("page_size") ?? "100", 10);
-  const pageSize = Number.isFinite(rawPageSize)
-    ? Math.min(200, Math.max(1, rawPageSize))
-    : 100;
+  const pageSize = Number.isFinite(rawPageSize) ? Math.min(200, Math.max(1, rawPageSize)) : 100;
 
   try {
     if (includeCustom && typeParam === "all" && !pageToken) {
@@ -232,9 +208,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }
 
     const types =
-      typeParam === "prebuilt" ||
-      typeParam === "prompted" ||
-      typeParam === "replicated"
+      typeParam === "prebuilt" || typeParam === "prompted" || typeParam === "replicated"
         ? [typeParam]
         : undefined;
     const data = await fetchUpstreamVoiceList(
@@ -261,10 +235,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         ok: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : "Không thể tải danh sách giọng từ Gemini API.",
+        error: err instanceof Error ? err.message : "Không thể tải danh sách giọng từ Gemini API.",
       },
       { status: 502 }
     );
@@ -277,8 +248,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         ok: false,
-        error:
-          "Thiếu Gemini API Key. Vui lòng nhập khóa tại trang Studio trước khi tạo giọng.",
+        error: "Thiếu Gemini API Key. Vui lòng nhập khóa tại trang Studio trước khi tạo giọng.",
       },
       { status: 400 }
     );
@@ -288,15 +258,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
     body = (await req.json()) as Record<string, unknown>;
   } catch {
-    return NextResponse.json(
-      { ok: false, error: "Payload JSON không hợp lệ." },
-      { status: 400 }
-    );
+    return NextResponse.json({ ok: false, error: "Payload JSON không hợp lệ." }, { status: 400 });
   }
 
   const mode = typeof body.mode === "string" ? body.mode.trim() : "";
-  const displayName =
-    typeof body.displayName === "string" ? body.displayName.trim() : "";
+  const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
   const gender = body.gender === "male" ? "male" : "female";
   const languageCode =
     typeof body.languageCode === "string" && body.languageCode.trim()
@@ -338,8 +304,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       },
     };
   } else if (mode === "remix") {
-    const baseVoice =
-      typeof body.baseVoice === "string" ? body.baseVoice.trim() : "";
+    const baseVoice = typeof body.baseVoice === "string" ? body.baseVoice.trim() : "";
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (!baseVoice) {
       return NextResponse.json(
@@ -368,16 +333,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       },
     };
   } else if (mode === "replicate") {
-    const sourceAudio = body.sourceAudio as
-      | { data?: unknown; mimeType?: unknown }
-      | undefined;
-    const consentAudio = body.consentAudio as
-      | { data?: unknown; mimeType?: unknown }
-      | undefined;
-    const sourceData =
-      typeof sourceAudio?.data === "string" ? sourceAudio.data.trim() : "";
-    const consentData =
-      typeof consentAudio?.data === "string" ? consentAudio.data.trim() : "";
+    const sourceAudio = body.sourceAudio as { data?: unknown; mimeType?: unknown } | undefined;
+    const consentAudio = body.consentAudio as { data?: unknown; mimeType?: unknown } | undefined;
+    const sourceData = typeof sourceAudio?.data === "string" ? sourceAudio.data.trim() : "";
+    const consentData = typeof consentAudio?.data === "string" ? consentAudio.data.trim() : "";
     const sourceMime =
       typeof sourceAudio?.mimeType === "string" && sourceAudio.mimeType.trim()
         ? sourceAudio.mimeType.trim()
@@ -397,10 +356,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         { status: 400 }
       );
     }
-    if (
-      sourceData.length > MAX_AUDIO_BASE64_BYTES ||
-      consentData.length > MAX_AUDIO_BASE64_BYTES
-    ) {
+    if (sourceData.length > MAX_AUDIO_BASE64_BYTES || consentData.length > MAX_AUDIO_BASE64_BYTES) {
       return NextResponse.json(
         {
           ok: false,
@@ -473,10 +429,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         ok: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : "Không thể kết nối tới Gemini Voices API.",
+        error: err instanceof Error ? err.message : "Không thể kết nối tới Gemini Voices API.",
       },
       { status: 502 }
     );
@@ -500,10 +453,7 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id")?.trim() ?? "";
   if (!VOICE_ID_RE.test(id)) {
-    return NextResponse.json(
-      { ok: false, error: "Mã giọng không hợp lệ." },
-      { status: 400 }
-    );
+    return NextResponse.json({ ok: false, error: "Mã giọng không hợp lệ." }, { status: 400 });
   }
 
   const controller = new AbortController();
@@ -529,8 +479,7 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         ok: false,
-        error:
-          err instanceof Error ? err.message : "Lỗi kết nối khi xóa giọng.",
+        error: err instanceof Error ? err.message : "Lỗi kết nối khi xóa giọng.",
       },
       { status: 502 }
     );

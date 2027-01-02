@@ -56,10 +56,7 @@ interface AIAssistDrawerProps {
   autoExplainNonce?: number;
 }
 
-type LastCachedAction =
-  | { kind: "summary" }
-  | { kind: "term"; term: string }
-  | null;
+type LastCachedAction = { kind: "summary" } | { kind: "term"; term: string } | null;
 
 export function AIAssistDrawer({
   open,
@@ -92,6 +89,26 @@ export function AIAssistDrawer({
   const [copied, setCopied] = useState(false);
 
   const lastHandledNonceRef = useRef<number>(0);
+  const streamAbortRef = useRef<AbortController | null>(null);
+
+  const abortActiveStream = useCallback(() => {
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+      streamAbortRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      abortActiveStream();
+    }
+  }, [open, abortActiveStream]);
+
+  useEffect(() => {
+    return () => {
+      abortActiveStream();
+    };
+  }, [abortActiveStream]);
 
   const callAI = useCallback(
     async (payload: AIRequestPayload): Promise<AIResponsePayload> => {
@@ -115,6 +132,95 @@ export function AIAssistDrawer({
       return data;
     },
     [geminiApiKey]
+  );
+
+  const streamAI = useCallback(
+    async (
+      payload: AIRequestPayload,
+      handlers: {
+        onMeta?: (modelUsed: string) => void;
+        onDelta?: (chunk: string, accumulated: string) => void;
+      }
+    ): Promise<{ result: string; modelUsed: string }> => {
+      abortActiveStream();
+      const controller = new AbortController();
+      streamAbortRef.current = controller;
+
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (geminiApiKey?.trim()) {
+        headers["x-gemini-api-key"] = geminiApiKey.trim();
+      }
+
+      try {
+        const res = await fetch("/api/ai", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ...payload, stream: true }),
+          signal: controller.signal,
+        });
+
+        const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+        if (res.ok && contentType.includes("text/event-stream") && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let accumulated = "";
+          let modelUsed = "";
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() ?? "";
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith("data:")) continue;
+              const rawJson = trimmed.slice(5).trim();
+              if (!rawJson) continue;
+              let event: {
+                type?: string;
+                modelUsed?: string;
+                text?: string;
+                error?: string;
+              };
+              try {
+                event = JSON.parse(rawJson) as typeof event;
+              } catch {
+                continue;
+              }
+              if (event.type === "meta" && event.modelUsed) {
+                modelUsed = event.modelUsed;
+                handlers.onMeta?.(modelUsed);
+              } else if (event.type === "delta" && event.text) {
+                accumulated += event.text;
+                handlers.onDelta?.(event.text, accumulated);
+              } else if (event.type === "error") {
+                throw new Error(event.error || "Luồng phản hồi AI bị gián đoạn.");
+              }
+            }
+          }
+
+          return { result: accumulated.trim(), modelUsed };
+        }
+
+        const data = (await res.json()) as AIResponsePayload;
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Không thể kết nối Trợ lý AI.");
+        }
+        const text = (data.result || "").trim();
+        if (data.modelUsed) handlers.onMeta?.(data.modelUsed);
+        if (text) handlers.onDelta?.(text, text);
+        return { result: text, modelUsed: data.modelUsed || "" };
+      } finally {
+        if (streamAbortRef.current === controller) {
+          streamAbortRef.current = null;
+        }
+      }
+    },
+    [abortActiveStream, geminiApiKey]
   );
 
   const runSummarize = useCallback(
@@ -143,19 +249,26 @@ export function AIAssistDrawer({
       }
 
       setLoadingAction("summarize-chapter");
+      setResultHeading(heading);
+      setResultText("");
+      setResultModelUsed("");
+      setResultFromCache(false);
+      setLastAction({ kind: "summary" });
       try {
-        const data = await callAI({
-          action: "summarize-chapter",
-          novelTitle,
-          chapterTitle: target.title,
-          content: stripChapterImageMarkers(target.paragraphs).join("\n\n").slice(0, 12000),
-        });
-        const result = (data.result || "").trim();
-        setResultHeading(heading);
+        const { result, modelUsed } = await streamAI(
+          {
+            action: "summarize-chapter",
+            novelTitle,
+            chapterTitle: target.title,
+            content: stripChapterImageMarkers(target.paragraphs).join("\n\n").slice(0, 12000),
+          },
+          {
+            onMeta: (m) => setResultModelUsed(m),
+            onDelta: (_chunk, acc) => setResultText(acc),
+          }
+        );
         setResultText(result);
-        setResultModelUsed(data.modelUsed || "");
-        setResultFromCache(false);
-        setLastAction({ kind: "summary" });
+        setResultModelUsed(modelUsed);
 
         if (result) {
           try {
@@ -171,12 +284,13 @@ export function AIAssistDrawer({
           }
         }
       } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         setError(err instanceof Error ? err.message : "Lỗi gọi AI.");
       } finally {
         setLoadingAction(null);
       }
     },
-    [callAI, currentChapter, novelId, novelTitle, previousChapter]
+    [currentChapter, novelId, novelTitle, previousChapter, streamAI]
   );
 
   const runExplainTerm = useCallback(
@@ -204,20 +318,29 @@ export function AIAssistDrawer({
       }
 
       setLoadingAction("explain-term");
+      setResultHeading(`Giải thích: ${cleanedTerm}`);
+      setResultText("");
+      setResultModelUsed("");
+      setResultFromCache(false);
+      setLastAction({ kind: "term", term: cleanedTerm });
       try {
-        const data = await callAI({
-          action: "explain-term",
-          novelTitle,
-          chapterTitle: currentChapter.title,
-          term: cleanedTerm,
-          content: stripChapterImageMarkers(currentChapter.paragraphs).join("\n\n").slice(0, 8000),
-        });
-        const result = (data.result || "").trim();
-        setResultHeading(`Giải thích: ${cleanedTerm}`);
+        const { result, modelUsed } = await streamAI(
+          {
+            action: "explain-term",
+            novelTitle,
+            chapterTitle: currentChapter.title,
+            term: cleanedTerm,
+            content: stripChapterImageMarkers(currentChapter.paragraphs)
+              .join("\n\n")
+              .slice(0, 8000),
+          },
+          {
+            onMeta: (m) => setResultModelUsed(m),
+            onDelta: (_chunk, acc) => setResultText(acc),
+          }
+        );
         setResultText(result);
-        setResultModelUsed(data.modelUsed || "");
-        setResultFromCache(false);
-        setLastAction({ kind: "term", term: cleanedTerm });
+        setResultModelUsed(modelUsed);
 
         if (result) {
           try {
@@ -229,31 +352,26 @@ export function AIAssistDrawer({
               term: cleanedTerm,
               result,
             });
-            setGlossary((prev) => [
-              saved,
-              ...prev.filter((item) => item.id !== saved.id),
-            ]);
+            setGlossary((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
           } catch {
             // Ignore cache write errors
           }
         }
       } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
         setError(err instanceof Error ? err.message : "Lỗi gọi AI.");
       } finally {
         setLoadingAction(null);
       }
     },
-    [callAI, currentChapter, novelId, novelTitle]
+    [currentChapter, novelId, novelTitle, streamAI]
   );
 
   // Load saved novel glossary & anti-spoiler character lore whenever drawer opens
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    Promise.all([
-      getNovelGlossary(novelId),
-      getVisibleCharacterLore(novelId, currentChapter.index),
-    ])
+    Promise.all([getNovelGlossary(novelId), getVisibleCharacterLore(novelId, currentChapter.index)])
       .then(([entries, visibleLore]) => {
         if (!cancelled) {
           setGlossary(entries);
@@ -336,10 +454,7 @@ export function AIAssistDrawer({
     setLastAction({ kind: "term", term: label });
   };
 
-  const handleDeleteGlossaryEntry = async (
-    e: React.MouseEvent,
-    entry: AICacheEntry
-  ) => {
+  const handleDeleteGlossaryEntry = async (e: React.MouseEvent, entry: AICacheEntry) => {
     e.stopPropagation();
     try {
       await deleteAICache(entry.id);
@@ -364,12 +479,9 @@ export function AIAssistDrawer({
       const maxIdx = currentChapter.index;
       const sampleIndices = Array.from(
         new Set(
-          [
-            1,
-            Math.max(1, maxIdx - 2),
-            Math.max(1, maxIdx - 1),
-            maxIdx,
-          ].filter((idx) => idx >= 1 && idx <= maxIdx)
+          [1, Math.max(1, maxIdx - 2), Math.max(1, maxIdx - 1), maxIdx].filter(
+            (idx) => idx >= 1 && idx <= maxIdx
+          )
         )
       ).sort((a, b) => a - b);
 
@@ -382,9 +494,7 @@ export function AIAssistDrawer({
               ? previousChapter
               : await getChapter(novelId, idx);
         if (!ch) continue;
-        const body = stripChapterImageMarkers(ch.paragraphs)
-          .join("\n")
-          .slice(0, 5200);
+        const body = stripChapterImageMarkers(ch.paragraphs).join("\n").slice(0, 5200);
         excerpts.push(`### Chương ${ch.index}: ${ch.title}\n${body}`);
       }
 
@@ -398,11 +508,7 @@ export function AIAssistDrawer({
 
       setResultModelUsed(data.modelUsed || "");
       if (data.lore && data.lore.length > 0) {
-        const updated = await upsertCharacterLoreEntries(
-          novelId,
-          data.lore,
-          maxIdx
-        );
+        const updated = await upsertCharacterLoreEntries(novelId, data.lore, maxIdx);
         setLoreEntries(updated);
         setLoreExpanded(true);
         setResultHeading(`Đã cập nhật Sổ tay (≤ Ch. ${maxIdx})`);
@@ -425,14 +531,25 @@ export function AIAssistDrawer({
   const handleSmoothConvert = async () => {
     setLoadingAction("smooth-convert");
     setError(null);
+    setResultHeading("Đang biên tập mượt chương hiện tại...");
+    setResultText("");
+    setResultModelUsed("");
+    setResultFromCache(false);
+    setLastAction(null);
     try {
-      const data = await callAI({
-        action: "smooth-convert",
-        novelTitle,
-        chapterTitle: currentChapter.title,
-        content: stripChapterImageMarkers(currentChapter.paragraphs).join("\n\n").slice(0, 14000),
-      });
-      const smoothed = (data.result || "")
+      const { result, modelUsed } = await streamAI(
+        {
+          action: "smooth-convert",
+          novelTitle,
+          chapterTitle: currentChapter.title,
+          content: stripChapterImageMarkers(currentChapter.paragraphs).join("\n\n").slice(0, 14000),
+        },
+        {
+          onMeta: (m) => setResultModelUsed(m),
+          onDelta: (_chunk, acc) => setResultText(acc),
+        }
+      );
+      const smoothed = result
         .split(/\n{2,}/)
         .map((p) => p.trim())
         .filter(Boolean);
@@ -441,14 +558,13 @@ export function AIAssistDrawer({
         onApplySmoothed(smoothed);
         onToggleSmoothedView(true);
         setResultHeading("Đã biên tập mượt chương hiện tại");
-        setResultText(
-          `Đã làm mượt ${smoothed.length} đoạn văn và bật chế độ xem bản biên tập.`
-        );
-        setResultModelUsed(data.modelUsed || "");
+        setResultText(`Đã làm mượt ${smoothed.length} đoạn văn và bật chế độ xem bản biên tập.`);
+        setResultModelUsed(modelUsed);
         setResultFromCache(false);
         setLastAction(null);
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       setError(err instanceof Error ? err.message : "Lỗi gọi AI.");
     } finally {
       setLoadingAction(null);
@@ -462,10 +578,7 @@ export function AIAssistDrawer({
       aria-modal="true"
       aria-label="Trợ lý AI đọc truyện"
     >
-      <div
-        className="fixed inset-0 bg-black/60"
-        onClick={onClose}
-      />
+      <div className="fixed inset-0 bg-black/60" onClick={onClose} />
 
       <aside
         className="overscroll-contain-sheet gpu-transition relative z-10 flex h-dvh-safe w-[90vw] max-w-md flex-col border-l shadow-2xl"
@@ -486,8 +599,7 @@ export function AIAssistDrawer({
               style={{
                 backgroundColor:
                   "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
-                borderColor:
-                  "color-mix(in srgb, var(--reader-accent) 28%, transparent)",
+                borderColor: "color-mix(in srgb, var(--reader-accent) 28%, transparent)",
                 color: "var(--reader-accent)",
               }}
             >
@@ -503,8 +615,7 @@ export function AIAssistDrawer({
             aria-label="Đóng Trợ lý AI"
             className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95"
             style={{
-              backgroundColor:
-                "var(--reader-surface-elevated, var(--reader-bg))",
+              backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
               borderColor: "var(--reader-border)",
             }}
           >
@@ -521,8 +632,7 @@ export function AIAssistDrawer({
               disabled={loadingAction !== null}
               className="flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left text-sm font-medium transition hover:opacity-90 active:scale-[0.99] disabled:opacity-60"
               style={{
-                backgroundColor:
-                  "var(--reader-surface-elevated, var(--reader-bg))",
+                backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                 borderColor: "var(--reader-border)",
               }}
             >
@@ -554,8 +664,7 @@ export function AIAssistDrawer({
               disabled={loadingAction !== null}
               className="flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left text-sm font-medium transition hover:opacity-90 active:scale-[0.99] disabled:opacity-60"
               style={{
-                backgroundColor:
-                  "var(--reader-surface-elevated, var(--reader-bg))",
+                backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                 borderColor: "var(--reader-border)",
               }}
             >
@@ -572,9 +681,7 @@ export function AIAssistDrawer({
                 </span>
                 <span>AI Biên tập mượt văn convert</span>
               </span>
-              {loadingAction === "smooth-convert" && (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              )}
+              {loadingAction === "smooth-convert" && <Loader2 className="h-4 w-4 animate-spin" />}
             </button>
 
             <button
@@ -583,8 +690,7 @@ export function AIAssistDrawer({
               disabled={loadingAction !== null}
               className="flex min-h-[48px] w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left text-sm font-medium transition hover:opacity-90 active:scale-[0.99] disabled:opacity-60"
               style={{
-                backgroundColor:
-                  "var(--reader-surface-elevated, var(--reader-bg))",
+                backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                 borderColor: "var(--reader-border)",
               }}
             >
@@ -601,9 +707,7 @@ export function AIAssistDrawer({
                 </span>
                 <span>Sổ tay Nhân vật &amp; Cảnh giới (≤ Ch. {currentChapter.index})</span>
               </span>
-              {loadingAction === "extract-lore" && (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              )}
+              {loadingAction === "extract-lore" && <Loader2 className="h-4 w-4 animate-spin" />}
             </button>
 
             {smoothedParagraphs && (
@@ -640,10 +744,7 @@ export function AIAssistDrawer({
               borderColor: "var(--reader-border)",
             }}
           >
-            <label
-              className="block text-xs font-semibold"
-              style={{ color: "var(--reader-muted)" }}
-            >
+            <label className="block text-xs font-semibold" style={{ color: "var(--reader-muted)" }}>
               Giải thích nhân vật / Cảnh giới / Thuật ngữ
             </label>
             <div className="flex gap-2">
@@ -654,8 +755,7 @@ export function AIAssistDrawer({
                 placeholder="VD: Trúc Cơ, Tần Mục, Kiếm Ý..."
                 className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-base outline-none placeholder:opacity-50"
                 style={{
-                  backgroundColor:
-                    "var(--reader-surface-elevated, var(--reader-surface))",
+                  backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
                   borderColor: "var(--reader-border)",
                 }}
               />
@@ -729,12 +829,8 @@ export function AIAssistDrawer({
                           onClick={() => setLoreCategory(tab.id)}
                           className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
                           style={{
-                            borderColor: active
-                              ? "var(--reader-accent)"
-                              : "var(--reader-border)",
-                            color: active
-                              ? "var(--reader-accent)"
-                              : "var(--reader-muted)",
+                            borderColor: active ? "var(--reader-accent)" : "var(--reader-border)",
+                            color: active ? "var(--reader-accent)" : "var(--reader-muted)",
                           }}
                         >
                           {tab.label}
@@ -744,9 +840,7 @@ export function AIAssistDrawer({
                   </div>
                   <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
                     {loreEntries
-                      .filter(
-                        (e) => loreCategory === "all" || e.category === loreCategory
-                      )
+                      .filter((e) => loreCategory === "all" || e.category === loreCategory)
                       .map((entry) => (
                         <div
                           key={entry.id}
@@ -778,9 +872,7 @@ export function AIAssistDrawer({
                             {entry.role}
                             {entry.realmOrTitle ? ` · ${entry.realmOrTitle}` : ""}
                           </div>
-                          {entry.summary && (
-                            <p className="mt-1 leading-relaxed">{entry.summary}</p>
-                          )}
+                          {entry.summary && <p className="mt-1 leading-relaxed">{entry.summary}</p>}
                         </div>
                       ))}
                   </div>
@@ -828,8 +920,7 @@ export function AIAssistDrawer({
                         key={entry.id}
                         className="inline-flex max-w-full items-center rounded-full border text-xs transition"
                         style={{
-                          backgroundColor:
-                            "var(--reader-surface-elevated, var(--reader-surface))",
+                          backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
                           borderColor: "var(--reader-border)",
                         }}
                       >
@@ -899,8 +990,7 @@ export function AIAssistDrawer({
                   onClick={() => void handleCopyResult()}
                   className="inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-80"
                   style={{
-                    backgroundColor:
-                      "var(--reader-surface-elevated, var(--reader-surface))",
+                    backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
                     borderColor: "var(--reader-border)",
                     color: copied ? "var(--reader-accent)" : "var(--reader-muted)",
                   }}
@@ -926,8 +1016,7 @@ export function AIAssistDrawer({
                     disabled={loadingAction !== null}
                     className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[11px] font-medium transition hover:opacity-85 disabled:opacity-50"
                     style={{
-                      backgroundColor:
-                        "var(--reader-surface-elevated, var(--reader-surface))",
+                      backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
                       borderColor: "var(--reader-border)",
                       color: "var(--reader-muted)",
                     }}

@@ -56,15 +56,8 @@ export function prependSilencePadding(
 /**
  * Linearly resamples mono PCM audio from `inputSampleRate` to 16 kHz for TinyASR.
  */
-export function resampleTo16kMono(
-  input: Float32Array,
-  inputSampleRate: number
-): Float32Array {
-  if (
-    input.length === 0 ||
-    !Number.isFinite(inputSampleRate) ||
-    inputSampleRate <= 0
-  ) {
+export function resampleTo16kMono(input: Float32Array, inputSampleRate: number): Float32Array {
+  if (input.length === 0 || !Number.isFinite(inputSampleRate) || inputSampleRate <= 0) {
     return new Float32Array(0);
   }
   if (inputSampleRate === TINYASR_TARGET_SAMPLE_RATE) {

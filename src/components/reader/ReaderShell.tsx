@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -15,7 +16,6 @@ import {
   Play,
   SlidersHorizontal,
   Sparkles,
-  Volume2,
 } from "lucide-react";
 import {
   addBookmark,
@@ -25,34 +25,37 @@ import {
   saveSettings,
 } from "@/lib/db/database";
 import { flushAutoSyncOnHide, scheduleAutoSync } from "@/lib/db/autoSync";
-import { stripDuplicateChapterTitle } from "@/lib/db/importer";
+import { stripDuplicateChapterTitle } from "@/lib/db/chapterTitleUtils";
 import { resolveChapterOpening } from "@/lib/reading/chapterImages";
-import {
-  useTTSReaderControls,
-  useTTSReaderState,
-} from "@/lib/tts/TTSContext";
+import { useTTSReaderControls, useTTSReaderState } from "@/lib/tts/TTSContext";
 import { audioEngine } from "@/lib/tts/audioEngine";
-import { resolveReadingPosition } from "@/lib/tts/sentenceSplitter";
-import {
-  PLAYER_ROW_HEIGHT_PX,
-  ReaderPlayerRow,
-} from "@/components/audio/ReaderPlayerRow";
+import { PLAYER_ROW_HEIGHT_PX, ReaderPlayerRow } from "@/components/audio/ReaderPlayerRow";
 import { dispatchSettingsUpdated } from "@/components/reader/AppProviders";
-import {
-  ReaderSettingsSheet,
-  type SettingsTab,
-} from "@/components/reader/ReaderSettingsSheet";
-import {
-  ChapterImageFigure,
-  ChapterOpeningHeader,
-  parseChapterImageMarker,
-  renderDropcapParagraph,
-} from "@/components/reader/ChapterImages";
-import { PagedChapter } from "@/components/reader/PagedChapter";
-import { TocDrawer } from "@/components/reader/TocDrawer";
-import { BookmarkDrawer } from "@/components/reader/BookmarkDrawer";
-import { AIAssistDrawer } from "@/components/reader/AIAssistDrawer";
+import type { SettingsTab } from "@/components/reader/ReaderSettingsSheet";
+import { ChapterOpeningHeader } from "@/components/reader/ChapterImages";
+import { ChapterParagraphList } from "@/components/reader/ChapterParagraphList";
+import { ReaderTTSAutoScroller } from "@/components/reader/ReaderTTSAutoScroller";
 import { VoiceCommandButton } from "@/components/reader/VoiceCommandButton";
+
+const ReaderSettingsSheet = dynamic(
+  () => import("@/components/reader/ReaderSettingsSheet").then((m) => m.ReaderSettingsSheet),
+  { ssr: false }
+);
+const PagedChapter = dynamic(
+  () => import("@/components/reader/PagedChapter").then((m) => m.PagedChapter),
+  { ssr: false }
+);
+const TocDrawer = dynamic(() => import("@/components/reader/TocDrawer").then((m) => m.TocDrawer), {
+  ssr: false,
+});
+const BookmarkDrawer = dynamic(
+  () => import("@/components/reader/BookmarkDrawer").then((m) => m.BookmarkDrawer),
+  { ssr: false }
+);
+const AIAssistDrawer = dynamic(
+  () => import("@/components/reader/AIAssistDrawer").then((m) => m.AIAssistDrawer),
+  { ssr: false }
+);
 import type {
   Bookmark,
   Chapter,
@@ -80,296 +83,6 @@ const FONT_CLASS_MAP: Record<ReaderFontId, string> = {
   "be-vietnam-pro": "font-reader-be-vietnam",
 };
 
-interface ChapterParagraphListProps {
-  chapterId: string;
-  paragraphs: string[];
-  novelImages?: Record<string, string>;
-  bookmarkedParagraphSet: Set<number>;
-  fontClassName: string;
-  fontSize: number;
-  lineHeight: number;
-  paragraphSpacing: number;
-  openingMarkerCount: number;
-  bookLayout: boolean;
-  flowAroundHeader: boolean;
-  articleRef: React.RefObject<HTMLElement | null>;
-  registerParagraphRef: (idx: number, el: HTMLParagraphElement | null) => void;
-  onStartTTSFromParagraph: (idx: number) => void;
-  onDoubleTapParagraph: (idx: number) => void;
-  onOpenImage: (src: string, alt: string, isInk: boolean) => void;
-}
-
-const ChapterParagraphList = React.memo(function ChapterParagraphList({
-  chapterId,
-  paragraphs,
-  novelImages,
-  bookmarkedParagraphSet,
-  fontClassName,
-  fontSize,
-  lineHeight,
-  paragraphSpacing,
-  openingMarkerCount,
-  bookLayout,
-  flowAroundHeader,
-  articleRef,
-  registerParagraphRef,
-  onStartTTSFromParagraph,
-  onDoubleTapParagraph,
-  onOpenImage,
-}: ChapterParagraphListProps) {
-  const lastTapRef = useRef<{
-    idx: number;
-    time: number;
-    x: number;
-    y: number;
-  } | null>(null);
-  const hadSelectionBeforeClickRef = useRef<boolean>(false);
-  const isDblClickMouseDownRef = useRef<boolean>(false);
-  const dblClickResetTimerRef = useRef<number | null>(null);
-  const lastDoubleTapTriggerRef = useRef<number>(0);
-
-  useEffect(() => {
-    return () => {
-      if (dblClickResetTimerRef.current !== null) {
-        window.clearTimeout(dblClickResetTimerRef.current);
-      }
-    };
-  }, []);
-
-  const resolveParagraphIndex = useCallback(
-    (target: EventTarget | null): number | null => {
-      const el = target as HTMLElement | null;
-      if (!el) return null;
-      if (el.closest("button, a, input, select, textarea, [role='button']")) {
-        return null;
-      }
-      const paraEl = el.closest("[data-paragraph-index]") as HTMLElement | null;
-      if (!paraEl) return null;
-      const idxAttr = paraEl.getAttribute("data-paragraph-index");
-      if (idxAttr === null) return null;
-      const idx = Number(idxAttr);
-      return Number.isFinite(idx) ? idx : null;
-    },
-    []
-  );
-
-  const triggerDoubleTap = useCallback(
-    (idx: number) => {
-      const now = Date.now();
-      if (now - lastDoubleTapTriggerRef.current < 450) return;
-      lastDoubleTapTriggerRef.current = now;
-      onDoubleTapParagraph(idx);
-    },
-    [onDoubleTapParagraph]
-  );
-
-  const handleMouseDown = useCallback((e: React.MouseEvent<HTMLElement>) => {
-    if (e.detail === 1) {
-      hadSelectionBeforeClickRef.current = Boolean(
-        window.getSelection()?.toString().trim()
-      );
-      isDblClickMouseDownRef.current = false;
-    } else if (e.detail === 2) {
-      isDblClickMouseDownRef.current = true;
-      if (dblClickResetTimerRef.current !== null) {
-        window.clearTimeout(dblClickResetTimerRef.current);
-      }
-      dblClickResetTimerRef.current = window.setTimeout(() => {
-        isDblClickMouseDownRef.current = false;
-        dblClickResetTimerRef.current = null;
-      }, 350);
-    }
-  }, []);
-
-  const handleDoubleClick = useCallback(
-    (e: React.MouseEvent<HTMLElement>) => {
-      const idx = resolveParagraphIndex(e.target);
-      if (idx === null) return;
-
-      const selText = window.getSelection()?.toString().trim() ?? "";
-      if (selText.length > 0) {
-        // Desktop browsers auto-select a single word during mousedown(detail=2)
-        // before dblclick fires. Only clear & start TTS if no selection existed before!
-        if (isDblClickMouseDownRef.current && !hadSelectionBeforeClickRef.current) {
-          window.getSelection()?.removeAllRanges();
-        } else {
-          return;
-        }
-      }
-      isDblClickMouseDownRef.current = false;
-      triggerDoubleTap(idx);
-    },
-    [resolveParagraphIndex, triggerDoubleTap]
-  );
-
-  const handleTouchEnd = useCallback(
-    (e: React.TouchEvent<HTMLElement>) => {
-      if (e.changedTouches.length !== 1) {
-        lastTapRef.current = null;
-        return;
-      }
-      if (window.getSelection()?.toString().trim()) {
-        lastTapRef.current = null;
-        return;
-      }
-      const idx = resolveParagraphIndex(e.target);
-      if (idx === null) {
-        lastTapRef.current = null;
-        return;
-      }
-      const touch = e.changedTouches[0];
-      const now = Date.now();
-      const prev = lastTapRef.current;
-      if (
-        prev &&
-        prev.idx === idx &&
-        now - prev.time <= 320 &&
-        Math.hypot(touch.clientX - prev.x, touch.clientY - prev.y) <= 28
-      ) {
-        lastTapRef.current = null;
-        triggerDoubleTap(idx);
-      } else {
-        lastTapRef.current = {
-          idx,
-          time: now,
-          x: touch.clientX,
-          y: touch.clientY,
-        };
-      }
-    },
-    [resolveParagraphIndex, triggerDoubleTap]
-  );
-
-  const handleListenButtonClick = useCallback(
-    (e: React.MouseEvent<HTMLButtonElement>) => {
-      const idxAttr = e.currentTarget.getAttribute("data-listen-index");
-      if (idxAttr !== null) {
-        onStartTTSFromParagraph(Number(idxAttr));
-      }
-    },
-    [onStartTTSFromParagraph]
-  );
-
-  const bodySpacingEm = bookLayout
-    ? Math.min(paragraphSpacing * 0.25, 0.6)
-    : paragraphSpacing;
-
-  return (
-    <article
-      ref={articleRef}
-      onMouseDown={handleMouseDown}
-      onDoubleClick={handleDoubleClick}
-      onTouchEnd={handleTouchEnd}
-      className={`${fontClassName}${bookLayout ? " reader-book-prose" : ""} select-text`}
-      style={{
-        fontSize: `${fontSize}px`,
-        lineHeight,
-      }}
-    >
-      {paragraphs.map((paragraph, idx) => {
-        if (idx < openingMarkerCount) return null;
-
-        const imageMarker = parseChapterImageMarker(paragraph);
-        if (imageMarker) {
-          return (
-            <div
-              key={`${chapterId}-img-${idx}`}
-              style={{ marginBottom: bookLayout ? 0 : `${paragraphSpacing}em` }}
-            >
-              <ChapterImageFigure
-                marker={imageMarker}
-                images={novelImages}
-                onOpenImage={onOpenImage}
-              />
-            </div>
-          );
-        }
-
-        const isBookmarked = bookmarkedParagraphSet.has(idx);
-        const isOpening = idx === openingMarkerCount;
-        const skipContainment =
-          bookLayout && flowAroundHeader && idx < openingMarkerCount + 10;
-        const wrapperClass = skipContainment
-          ? "group relative"
-          : "cv-paragraph group relative";
-        const paragraphClass = bookLayout
-          ? `reader-book-p${isOpening ? " reader-opening-para" : ""}${
-              idx === openingMarkerCount + 1 ? " reader-clear-float" : ""
-            }`
-          : "rounded-xl px-2 py-0.5";
-
-        return (
-          <div
-            key={`${chapterId}-p-${idx}`}
-            className={wrapperClass}
-            style={{ marginBottom: `${bodySpacingEm}em` }}
-          >
-            <p
-              ref={(el) => registerParagraphRef(idx, el)}
-              data-paragraph-index={idx}
-              className={paragraphClass}
-              style={
-                bookLayout
-                  ? {
-                      backgroundColor: isBookmarked
-                        ? "var(--reader-highlight-bg)"
-                        : "transparent",
-                    }
-                  : {
-                      backgroundColor: "transparent",
-                      borderLeft: isBookmarked
-                        ? "3px solid var(--reader-accent)"
-                        : "3px solid transparent",
-                    }
-              }
-            >
-              {bookLayout && isOpening
-                ? renderDropcapParagraph(paragraph)
-                : paragraph}
-            </p>
-
-            {/* Quick TTS listen-from-paragraph button on hover/focus */}
-            <button
-              type="button"
-              data-listen-index={idx}
-              onClick={handleListenButtonClick}
-              aria-label={`Nghe từ đoạn ${idx + 1}`}
-              title="Nghe từ đoạn này"
-              className="absolute -right-1 top-1 hidden h-7 w-7 items-center justify-center rounded-lg border opacity-0 shadow-xs transition-opacity group-hover:flex group-hover:opacity-80 hover:!opacity-100 sm:flex"
-              style={{
-                backgroundColor:
-                  "var(--reader-surface-elevated, var(--reader-surface))",
-                borderColor: "var(--reader-border)",
-                color: "var(--reader-accent)",
-              }}
-            >
-              <Volume2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        );
-      })}
-    </article>
-  );
-});
-
-const AUTO_SCROLL_USER_PAUSE_MS = 5000;
-const AUTO_SCROLL_DEADBAND_PX = 28;
-const AUTO_SCROLL_LARGE_JUMP_PX = 240;
-const AUTO_SCROLL_STOP_EPSILON_PX = 2;
-const AUTO_SCROLL_EYE_LINE_RATIO = 0.38;
-
-const SCROLL_KEYS = new Set([
-  "ArrowUp",
-  "ArrowDown",
-  "PageUp",
-  "PageDown",
-  "Home",
-  "End",
-]);
-
-const INTERACTIVE_TOUCH_SELECTOR =
-  'button, a, input, select, textarea, [role="button"], header, footer, [data-testid="mini-player"], [data-testid="selection-popover"]';
-
 interface SelectionPopoverState {
   text: string;
   paragraphIndex: number;
@@ -377,404 +90,6 @@ interface SelectionPopoverState {
   y: number;
   placement: "above" | "below";
 }
-
-const ReaderTTSAutoScroller = React.memo(function ReaderTTSAutoScroller({
-  chapterId,
-  paragraphRefs,
-  ttsParagraphIndexRef,
-}: {
-  chapterId: string;
-  paragraphRefs: React.RefObject<Map<number, HTMLParagraphElement>>;
-  ttsParagraphIndexRef: React.RefObject<number>;
-}) {
-  const {
-    isActive,
-    isPlaying,
-    isLoading,
-    activeChapterId,
-    activeSentence,
-    currentParagraphIndex,
-    autoScroll,
-  } = useTTSReaderState();
-
-  // Keep ReaderShell's ref synced to the active TTS paragraph without re-rendering ReaderShell
-  useEffect(() => {
-    ttsParagraphIndexRef.current =
-      activeSentence?.paragraphIndex ?? currentParagraphIndex;
-  }, [activeSentence, currentParagraphIndex, ttsParagraphIndexRef]);
-
-  const shouldFollow =
-    isActive &&
-    (isPlaying || isLoading) &&
-    activeChapterId === chapterId &&
-    autoScroll &&
-    activeSentence !== null;
-
-  // Refs for zero-re-render continuous glide & user scroll yield
-  const activeSentenceRef = useRef(activeSentence);
-  const syncScrollFnRef = useRef<(() => void) | null>(null);
-  const staleAudioSrcRef = useRef<string | null>(null);
-  const lastSentenceKeyRef = useRef<string | null>(null);
-  const userPausedUntilRef = useRef(0);
-  const resumeTimerRef = useRef<number | null>(null);
-  const rafIdRef = useRef<number | null>(null);
-  const lastFrameTimeRef = useRef<number>(0);
-  const glideTargetYRef = useRef<number | null>(null);
-  const lastAutoScrollYRef = useRef<number | null>(null);
-  const autoScrollGraceUntilRef = useRef(0);
-  const smoothJumpRef = useRef<{
-    startY: number;
-    targetY: number;
-    until: number;
-  } | null>(null);
-
-  // Track sentence transitions so stale audio.currentTime from the previous chunk
-  // never causes a brief jump to the end of the newly started chunk, and trigger
-  // an immediate position sync without tearing down audio/window listeners.
-  useEffect(() => {
-    activeSentenceRef.current = activeSentence;
-    if (!activeSentence) {
-      lastSentenceKeyRef.current = null;
-      staleAudioSrcRef.current = null;
-      return;
-    }
-    const nextKey = `${activeSentence.globalIndex}:${activeSentence.paragraphIndex}:${activeSentence.text.length}`;
-    if (lastSentenceKeyRef.current !== null && lastSentenceKeyRef.current !== nextKey) {
-      const audio = audioEngine.getAudioElement();
-      const src = audio?.currentSrc || audio?.src || "";
-      if (audio && (audio.ended || (src && audio.currentTime > 0.35))) {
-        staleAudioSrcRef.current = src || "__ended__";
-      } else {
-        staleAudioSrcRef.current = null;
-      }
-    }
-    lastSentenceKeyRef.current = nextKey;
-    syncScrollFnRef.current?.();
-  }, [activeSentence]);
-
-  // Clear user pause whenever auto-scroll or playback starts/resumes
-  useEffect(() => {
-    if (shouldFollow) {
-      userPausedUntilRef.current = 0;
-    }
-  }, [shouldFollow]);
-
-  useEffect(() => {
-    if (!shouldFollow) {
-      syncScrollFnRef.current = null;
-      if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
-      if (resumeTimerRef.current !== null) {
-        window.clearTimeout(resumeTimerRef.current);
-        resumeTimerRef.current = null;
-      }
-      glideTargetYRef.current = null;
-      smoothJumpRef.current = null;
-      return;
-    }
-
-    const prefersReducedMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    const stopGlide = () => {
-      if (rafIdRef.current !== null) {
-        window.cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = null;
-      }
-      glideTargetYRef.current = null;
-    };
-
-    const getPlaybackFraction = (audio: HTMLAudioElement | null): number => {
-      if (!audio) return 0;
-      const src = audio.currentSrc || audio.src || "";
-      if (staleAudioSrcRef.current) {
-        if (
-          !audio.ended &&
-          ((src && src !== staleAudioSrcRef.current) || audio.currentTime <= 0.35)
-        ) {
-          staleAudioSrcRef.current = null;
-        } else {
-          return 0;
-        }
-      }
-      if (
-        audio.ended ||
-        audio.paused ||
-        audio.readyState < 1 ||
-        !Number.isFinite(audio.duration) ||
-        audio.duration <= 0.05 ||
-        !Number.isFinite(audio.currentTime)
-      ) {
-        return 0;
-      }
-      return Math.min(1, Math.max(0, audio.currentTime / audio.duration));
-    };
-
-    const computeTargetY = (): number | null => {
-      const sentence = activeSentenceRef.current;
-      if (!sentence) return null;
-      const audio = audioEngine.getAudioElement();
-      const frac = getPlaybackFraction(audio);
-      const { paragraphIndex, localFrac } = resolveReadingPosition(sentence, frac);
-
-      const targetEl =
-        paragraphRefs.current.get(paragraphIndex) ??
-        paragraphRefs.current.get(sentence.paragraphIndex);
-      if (!targetEl) return null;
-
-      const rect = targetEl.getBoundingClientRect();
-      const targetElTopDoc = rect.top + window.scrollY;
-      const rawTargetY =
-        targetElTopDoc +
-        targetEl.offsetHeight * localFrac -
-        window.innerHeight * AUTO_SCROLL_EYE_LINE_RATIO;
-
-      const maxScrollY = Math.max(
-        0,
-        document.documentElement.scrollHeight - window.innerHeight
-      );
-      return Math.min(maxScrollY, Math.max(0, rawTargetY));
-    };
-
-    const stepGlide = (now: number) => {
-      rafIdRef.current = null;
-
-      if (now < userPausedUntilRef.current) {
-        glideTargetYRef.current = null;
-        return;
-      }
-
-      const targetY = glideTargetYRef.current;
-      if (targetY === null) return;
-
-      const currentY = window.scrollY;
-      const diff = targetY - currentY;
-
-      if (Math.abs(diff) <= AUTO_SCROLL_STOP_EPSILON_PX) {
-        window.scrollTo(0, targetY);
-        lastAutoScrollYRef.current = window.scrollY;
-        autoScrollGraceUntilRef.current = performance.now() + 80;
-        glideTargetYRef.current = null;
-        return;
-      }
-
-      const dt =
-        lastFrameTimeRef.current > 0
-          ? Math.min(50, Math.max(8, now - lastFrameTimeRef.current))
-          : 16;
-      lastFrameTimeRef.current = now;
-
-      // Frame-rate-independent exponential easing (~180ms time constant: silky on 60Hz & 144Hz)
-      const alpha = 1 - Math.exp(-dt / 180);
-      const rawStep = diff * alpha;
-      const clampedStep =
-        Math.sign(diff) *
-        Math.min(Math.abs(diff), Math.max(0.5, Math.abs(rawStep)));
-
-      const beforeY = window.scrollY;
-      window.scrollTo(0, beforeY + clampedStep);
-      const afterY = window.scrollY;
-      lastAutoScrollYRef.current = afterY;
-      autoScrollGraceUntilRef.current = performance.now() + 80;
-
-      // Stop immediately if browser hit document scroll bounds (zero idle CPU)
-      if (Math.abs(afterY - beforeY) < 0.1) {
-        glideTargetYRef.current = null;
-        return;
-      }
-
-      rafIdRef.current = window.requestAnimationFrame(stepGlide);
-    };
-
-    const syncScrollPosition = () => {
-      const now = performance.now();
-      if (now < userPausedUntilRef.current) return;
-
-      const targetY = computeTargetY();
-      if (targetY === null) return;
-
-      // Let an in-flight large native smooth jump finish without jittering
-      const jump = smoothJumpRef.current;
-      if (jump) {
-        if (
-          now < jump.until &&
-          Math.abs(window.scrollY - jump.targetY) > 32 &&
-          Math.abs(targetY - jump.targetY) < AUTO_SCROLL_LARGE_JUMP_PX
-        ) {
-          return;
-        }
-        smoothJumpRef.current = null;
-      }
-
-      const currentY = window.scrollY;
-      const distance = Math.abs(targetY - currentY);
-
-      // Deadband prevents micro-jitter while reading steady lines
-      if (distance <= AUTO_SCROLL_DEADBAND_PX) {
-        return;
-      }
-
-      if (prefersReducedMotion) {
-        stopGlide();
-        window.scrollTo({ top: targetY, behavior: "auto" });
-        lastAutoScrollYRef.current = window.scrollY;
-        autoScrollGraceUntilRef.current = performance.now() + 80;
-        return;
-      }
-
-      if (distance > AUTO_SCROLL_LARGE_JUMP_PX) {
-        stopGlide();
-        smoothJumpRef.current = {
-          startY: currentY,
-          targetY,
-          until: now + 1500,
-        };
-        lastAutoScrollYRef.current = currentY;
-        autoScrollGraceUntilRef.current = now + 120;
-        window.scrollTo({ top: targetY, behavior: "smooth" });
-        return;
-      }
-
-      // Steady continuous playback: smoothly ease on lightweight rAF glide
-      glideTargetYRef.current = targetY;
-      if (rafIdRef.current === null) {
-        lastFrameTimeRef.current = 0;
-        rafIdRef.current = window.requestAnimationFrame(stepGlide);
-      }
-    };
-
-    syncScrollFnRef.current = syncScrollPosition;
-
-    const pauseForUserScroll = () => {
-      userPausedUntilRef.current = performance.now() + AUTO_SCROLL_USER_PAUSE_MS;
-      stopGlide();
-      smoothJumpRef.current = null;
-
-      if (resumeTimerRef.current !== null) {
-        window.clearTimeout(resumeTimerRef.current);
-      }
-      resumeTimerRef.current = window.setTimeout(() => {
-        resumeTimerRef.current = null;
-        if (performance.now() >= userPausedUntilRef.current) {
-          syncScrollPosition();
-        }
-      }, AUTO_SCROLL_USER_PAUSE_MS + 40);
-    };
-
-    const onWheel = () => {
-      pauseForUserScroll();
-    };
-
-    const onTouchStart = (e: TouchEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && target.closest(INTERACTIVE_TOUCH_SELECTOR)) {
-        return;
-      }
-      pauseForUserScroll();
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && target.closest(INTERACTIVE_TOUCH_SELECTOR)) {
-        return;
-      }
-      pauseForUserScroll();
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(e.key)) {
-        pauseForUserScroll();
-      }
-    };
-
-    // Detect scrollbar drag or external programmatic jumps so auto-scroll yields cleanly
-    const onWindowScroll = () => {
-      const now = performance.now();
-      const y = window.scrollY;
-
-      if (now < userPausedUntilRef.current) {
-        pauseForUserScroll();
-        return;
-      }
-
-      const jump = smoothJumpRef.current;
-      if (jump && now < jump.until) {
-        const lo = Math.min(jump.startY, jump.targetY) - 48;
-        const hi = Math.max(jump.startY, jump.targetY) + 48;
-        if (y < lo || y > hi) {
-          pauseForUserScroll();
-          return;
-        }
-        lastAutoScrollYRef.current = y;
-        autoScrollGraceUntilRef.current = now + 120;
-        if (Math.abs(y - jump.targetY) <= 4) {
-          smoothJumpRef.current = null;
-        }
-        return;
-      }
-
-      if (now <= autoScrollGraceUntilRef.current) {
-        return;
-      }
-
-      if (
-        lastAutoScrollYRef.current === null ||
-        Math.abs(y - lastAutoScrollYRef.current) > 24
-      ) {
-        pauseForUserScroll();
-      }
-    };
-
-    const onAudioProgress = () => {
-      syncScrollPosition();
-    };
-
-    const audio = audioEngine.getAudioElement();
-    if (audio) {
-      audio.addEventListener("timeupdate", onAudioProgress);
-      audio.addEventListener("play", onAudioProgress);
-      audio.addEventListener("playing", onAudioProgress);
-      audio.addEventListener("seeked", onAudioProgress);
-      audio.addEventListener("loadedmetadata", onAudioProgress);
-    }
-
-    window.addEventListener("wheel", onWheel, { passive: true });
-    window.addEventListener("touchstart", onTouchStart, { passive: true });
-    window.addEventListener("touchmove", onTouchMove, { passive: true });
-    window.addEventListener("keydown", onKeyDown, { passive: true });
-    window.addEventListener("scroll", onWindowScroll, { passive: true });
-
-    // Initial sync when playback / autoScroll activates
-    syncScrollPosition();
-
-    return () => {
-      syncScrollFnRef.current = null;
-      stopGlide();
-      if (resumeTimerRef.current !== null) {
-        window.clearTimeout(resumeTimerRef.current);
-        resumeTimerRef.current = null;
-      }
-      if (audio) {
-        audio.removeEventListener("timeupdate", onAudioProgress);
-        audio.removeEventListener("play", onAudioProgress);
-        audio.removeEventListener("playing", onAudioProgress);
-        audio.removeEventListener("seeked", onAudioProgress);
-        audio.removeEventListener("loadedmetadata", onAudioProgress);
-      }
-      window.removeEventListener("wheel", onWheel);
-      window.removeEventListener("touchstart", onTouchStart);
-      window.removeEventListener("touchmove", onTouchMove);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("scroll", onWindowScroll);
-    };
-  }, [shouldFollow, paragraphRefs]);
-
-  return null;
-});
 
 const ReaderProgressBar = React.memo(function ReaderProgressBar({
   scrollProgressBarRef,
@@ -796,9 +111,7 @@ const ReaderProgressBar = React.memo(function ReaderProgressBar({
 
   if (isActive) {
     const ratio =
-      sentenceCount > 0
-        ? Math.min(1, Math.max(0, (currentSentenceIndex + 1) / sentenceCount))
-        : 0;
+      sentenceCount > 0 ? Math.min(1, Math.max(0, (currentSentenceIndex + 1) / sentenceCount)) : 0;
     return (
       <div
         className="h-[2px] w-full overflow-hidden"
@@ -865,30 +178,22 @@ export function ReaderShell({
   const [aiAutoExplainNonce, setAiAutoExplainNonce] = useState<number>(0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [selectionPopover, setSelectionPopover] =
-    useState<SelectionPopoverState | null>(null);
+  const [selectionPopover, setSelectionPopover] = useState<SelectionPopoverState | null>(null);
 
   const initialParaIndex =
-    initialProgress?.chapterIndex === chapter.index
-      ? initialProgress.paragraphIndex
-      : 0;
+    initialProgress?.chapterIndex === chapter.index ? initialProgress.paragraphIndex : 0;
   const initialScrollPct =
-    initialProgress?.chapterIndex === chapter.index
-      ? initialProgress.scrollPercent
-      : 0;
+    initialProgress?.chapterIndex === chapter.index ? initialProgress.scrollPercent : 0;
 
   // Snapshot for BookmarkDrawer (only updated when drawer opens to avoid re-renders on scroll)
-  const [bookmarkParaIndex, setBookmarkParaIndex] =
-    useState<number>(initialParaIndex);
+  const [bookmarkParaIndex, setBookmarkParaIndex] = useState<number>(initialParaIndex);
   const [pagedJump, setPagedJump] = useState<{
     paragraphIndex: number;
     nonce: number;
   }>({ paragraphIndex: initialParaIndex, nonce: 0 });
 
   // AI smoothed convert view state
-  const [smoothedParagraphs, setSmoothedParagraphs] = useState<string[] | null>(
-    null
-  );
+  const [smoothedParagraphs, setSmoothedParagraphs] = useState<string[] | null>(null);
   const [useSmoothedView, setUseSmoothedView] = useState<boolean>(false);
   const [lightboxImage, setLightboxImage] = useState<{
     src: string;
@@ -896,12 +201,9 @@ export function ReaderShell({
     isInk: boolean;
   } | null>(null);
 
-  const handleOpenImage = useCallback(
-    (src: string, alt: string, isInk: boolean) => {
-      setLightboxImage({ src, alt, isInk });
-    },
-    []
-  );
+  const handleOpenImage = useCallback((src: string, alt: string, isInk: boolean) => {
+    setLightboxImage({ src, alt, isInk });
+  }, []);
 
   useEffect(() => {
     if (!lightboxImage) return;
@@ -958,13 +260,10 @@ export function ReaderShell({
     };
   }, [chapter, prewarmChapter]);
 
-  const registerParagraphRef = useCallback(
-    (idx: number, el: HTMLParagraphElement | null) => {
-      if (el) paragraphRefs.current.set(idx, el);
-      else paragraphRefs.current.delete(idx);
-    },
-    []
-  );
+  const registerParagraphRef = useCallback((idx: number, el: HTMLParagraphElement | null) => {
+    if (el) paragraphRefs.current.set(idx, el);
+    else paragraphRefs.current.delete(idx);
+  }, []);
 
   const hasPrevChapter = chapter.index > 1;
   const hasNextChapter = chapter.index < chapters.length;
@@ -1009,8 +308,7 @@ export function ReaderShell({
   );
   const bookLayout = isIllustratedBook || chapterOpening.count > 0;
   const flowAroundHeader =
-    bookLayout &&
-    (chapterOpening.layout === "left" || chapterOpening.layout === "right");
+    bookLayout && (chapterOpening.layout === "left" || chapterOpening.layout === "right");
 
   const activeHandsFree = handsFreeScrolling && settings.readingMode !== "paged";
 
@@ -1022,8 +320,7 @@ export function ReaderShell({
     const pxPerFrame = Math.max(0.25, speed * 0.65);
 
     const step = () => {
-      const maxScroll =
-        document.documentElement.scrollHeight - window.innerHeight;
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
       if (window.scrollY >= maxScroll - 2) {
         setHandsFreeScrolling(false);
         return;
@@ -1054,26 +351,23 @@ export function ReaderShell({
     return set;
   }, [bookmarks, chapter.index]);
 
-  const handleUpdateSettings = useCallback(
-    async (partial: Partial<ReaderSettings>) => {
-      if (partial.readingMode === "paged") {
-        setHandsFreeScrolling(false);
-      }
-      setSettings((prev) => {
-        const next = { ...prev, ...partial, updatedAt: Date.now() };
-        dispatchSettingsUpdated(next);
-        return next;
-      });
-      try {
-        const saved = await saveSettings(partial);
-        setSettings(saved);
-        dispatchSettingsUpdated(saved);
-      } catch {
-        // Keep optimistic UI state
-      }
-    },
-    []
-  );
+  const handleUpdateSettings = useCallback(async (partial: Partial<ReaderSettings>) => {
+    if (partial.readingMode === "paged") {
+      setHandsFreeScrolling(false);
+    }
+    setSettings((prev) => {
+      const next = { ...prev, ...partial, updatedAt: Date.now() };
+      dispatchSettingsUpdated(next);
+      return next;
+    });
+    try {
+      const saved = await saveSettings(partial);
+      setSettings(saved);
+      dispatchSettingsUpdated(saved);
+    } catch {
+      // Keep optimistic UI state
+    }
+  }, []);
 
   const navigateToChapter = useCallback(
     (targetIndex: number) => {
@@ -1112,12 +406,7 @@ export function ReaderShell({
   // Sync TTS chapter continuously across manual chapter/novel switches and
   // keep the active chapter-change requester registered while ReaderShell is mounted.
   useEffect(() => {
-    syncChapterOnNavigate(
-      novel,
-      chapter,
-      handleRequestChapterChangeForTTS,
-      initialParaIndex
-    );
+    syncChapterOnNavigate(novel, chapter, handleRequestChapterChangeForTTS, initialParaIndex);
     return () => {
       unregisterChapterChangeRequester(handleRequestChapterChangeForTTS);
     };
@@ -1132,25 +421,13 @@ export function ReaderShell({
 
   const handleStartTTS = useCallback(
     (fromParagraph?: number) => {
-      loadChapterForTTS(
-        novel,
-        chapter,
-        handleRequestChapterChangeForTTS
-      );
+      loadChapterForTTS(novel, chapter, handleRequestChapterChangeForTTS);
       const targetPara =
-        typeof fromParagraph === "number"
-          ? fromParagraph
-          : currentParagraphIndexRef.current;
+        typeof fromParagraph === "number" ? fromParagraph : currentParagraphIndexRef.current;
       ttsParagraphIndexRef.current = targetPara;
       void playFromParagraph(targetPara);
     },
-    [
-      chapter,
-      handleRequestChapterChangeForTTS,
-      loadChapterForTTS,
-      novel,
-      playFromParagraph,
-    ]
+    [chapter, handleRequestChapterChangeForTTS, loadChapterForTTS, novel, playFromParagraph]
   );
 
   const handleDoubleTapParagraph = useCallback(
@@ -1169,9 +446,7 @@ export function ReaderShell({
 
     const toElement = (node: Node | null): HTMLElement | null => {
       if (!node) return null;
-      return node.nodeType === Node.TEXT_NODE
-        ? node.parentElement
-        : (node as HTMLElement);
+      return node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
     };
 
     const syncSelectionPopover = () => {
@@ -1192,12 +467,7 @@ export function ReaderShell({
       const range = sel.getRangeAt(0);
       const startEl = toElement(range.startContainer);
       const endEl = toElement(range.endContainer);
-      if (
-        !startEl ||
-        !endEl ||
-        !articleEl.contains(startEl) ||
-        !articleEl.contains(endEl)
-      ) {
+      if (!startEl || !endEl || !articleEl.contains(startEl) || !articleEl.contains(endEl)) {
         setSelectionPopover(null);
         return;
       }
@@ -1230,16 +500,10 @@ export function ReaderShell({
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const margin = 12;
-      const estimatedWidth = Math.min(
-        popoverRef.current?.offsetWidth || 292,
-        vw - margin * 2
-      );
+      const estimatedWidth = Math.min(popoverRef.current?.offsetWidth || 292, vw - margin * 2);
       const halfW = estimatedWidth / 2;
       const rawCenterX = rect.left + rect.width / 2;
-      const clampedX = Math.min(
-        vw - margin - halfW,
-        Math.max(margin + halfW, rawCenterX)
-      );
+      const clampedX = Math.min(vw - margin - halfW, Math.max(margin + halfW, rawCenterX));
 
       const popoverHeight = 46;
       const gap = 10;
@@ -1413,9 +677,7 @@ export function ReaderShell({
         ? new IntersectionObserver(
             (entries) => {
               for (const entry of entries) {
-                const idx = Number(
-                  entry.target.getAttribute("data-paragraph-index") ?? "0"
-                );
+                const idx = Number(entry.target.getAttribute("data-paragraph-index") ?? "0");
                 if (entry.isIntersecting) {
                   visibleSet.add(idx);
                 } else {
@@ -1428,10 +690,7 @@ export function ReaderShell({
               for (const idx of visibleSet) {
                 if (idx < topPara) topPara = idx;
               }
-              if (
-                topPara === Infinity ||
-                topPara === currentParagraphIndexRef.current
-              ) {
+              if (topPara === Infinity || topPara === currentParagraphIndexRef.current) {
                 return;
               }
 
@@ -1454,12 +713,8 @@ export function ReaderShell({
     let rafId: number | null = null;
     const syncScrollVisuals = () => {
       rafId = null;
-      const docHeight =
-        document.documentElement.scrollHeight - window.innerHeight;
-      const ratio =
-        docHeight > 0
-          ? Math.min(1, Math.max(0, window.scrollY / docHeight))
-          : 1;
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      const ratio = docHeight > 0 ? Math.min(1, Math.max(0, window.scrollY / docHeight)) : 1;
       const pct = Math.round(ratio * 100);
 
       if (scrollProgressBarRef.current) {
@@ -1602,11 +857,7 @@ export function ReaderShell({
   };
 
   // Bookmark handlers
-  const handleAddBookmark = async (
-    paragraphIndex: number,
-    excerpt: string,
-    note: string
-  ) => {
+  const handleAddBookmark = async (paragraphIndex: number, excerpt: string, note: string) => {
     const created = await addBookmark({
       novelId: novel.id,
       chapterIndex: chapter.index,
@@ -1635,9 +886,7 @@ export function ReaderShell({
       excerpt: bm.excerpt,
       note: newNote,
     });
-    setBookmarks((prev) =>
-      prev.map((item) => (item.id === bm.id ? recreated : item))
-    );
+    setBookmarks((prev) => prev.map((item) => (item.id === bm.id ? recreated : item)));
   };
 
   const handleJumpToBookmark = (targetChapterIdx: number, paraIdx: number) => {
@@ -1734,19 +983,21 @@ export function ReaderShell({
         ttsParagraphIndexRef={ttsParagraphIndexRef}
       />
 
-      {/* TOC Sidebar / Drawer */}
-      <TocDrawer
-        open={tocOpen}
-        pinned={settings.sidebarPinned}
-        onClose={handleCloseToc}
-        onTogglePin={handleToggleTocPin}
-        chapters={chapters}
-        currentChapterIndex={chapter.index}
-        novelId={novel.id}
-        novelTitle={novel.title}
-        onSelectChapter={navigateToChapter}
-        onSelectMatch={handleJumpToBookmark}
-      />
+      {/* TOC Sidebar / Drawer (lazy-mounted when open) */}
+      {tocOpen && (
+        <TocDrawer
+          open={tocOpen}
+          pinned={settings.sidebarPinned}
+          onClose={handleCloseToc}
+          onTogglePin={handleToggleTocPin}
+          chapters={chapters}
+          currentChapterIndex={chapter.index}
+          novelId={novel.id}
+          novelTitle={novel.title}
+          onSelectChapter={navigateToChapter}
+          onSelectMatch={handleJumpToBookmark}
+        />
+      )}
 
       {/* Main Reading Column */}
       <div className="relative flex min-w-0 flex-1 flex-col">
@@ -1770,8 +1021,7 @@ export function ReaderShell({
                 aria-label="Về thư viện"
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors hover:border-[var(--reader-accent)] active:scale-95 sm:h-10 sm:w-10"
                 style={{
-                  backgroundColor:
-                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                   borderColor: "var(--reader-border)",
                 }}
               >
@@ -1814,8 +1064,7 @@ export function ReaderShell({
                 title="Mục lục"
                 className="flex h-9 w-9 items-center justify-center rounded-xl border transition-colors hover:border-[var(--reader-accent)] active:scale-95 sm:h-10 sm:w-10"
                 style={{
-                  backgroundColor:
-                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                   borderColor: "var(--reader-border)",
                 }}
               >
@@ -1829,8 +1078,7 @@ export function ReaderShell({
                 title="Dấu trang"
                 className="flex h-9 w-9 items-center justify-center rounded-xl border transition-colors hover:border-[var(--reader-accent)] active:scale-95 sm:h-10 sm:w-10"
                 style={{
-                  backgroundColor:
-                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                   borderColor: "var(--reader-border)",
                 }}
               >
@@ -1845,10 +1093,7 @@ export function ReaderShell({
                 onQuickBookmark={(note) => {
                   const idx = Math.max(
                     0,
-                    Math.min(
-                      displayedParagraphs.length - 1,
-                      currentParagraphIndexRef.current
-                    )
+                    Math.min(displayedParagraphs.length - 1, currentParagraphIndexRef.current)
                   );
                   const excerpt = (displayedParagraphs[idx] ?? "").slice(0, 140);
                   void handleAddBookmark(idx, excerpt, note);
@@ -1870,8 +1115,7 @@ export function ReaderShell({
                 style={{
                   backgroundColor:
                     "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
-                  borderColor:
-                    "color-mix(in srgb, var(--reader-accent) 32%, transparent)",
+                  borderColor: "color-mix(in srgb, var(--reader-accent) 32%, transparent)",
                   color: "var(--reader-accent)",
                 }}
               >
@@ -1886,8 +1130,7 @@ export function ReaderShell({
                 title="Toàn màn hình (Phím F)"
                 className="hidden h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95 sm:flex sm:h-10 sm:w-10"
                 style={{
-                  backgroundColor:
-                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                   borderColor: "var(--reader-border)",
                 }}
               >
@@ -1921,16 +1164,12 @@ export function ReaderShell({
             />
           )}
           {useSmoothedView && smoothedParagraphs && (
-            <div
-              className="mb-5 flex justify-center"
-            >
+            <div className="mb-5 flex justify-center">
               <div
                 className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold"
                 style={{
-                  backgroundColor:
-                    "var(--reader-accent-soft, var(--reader-highlight-bg))",
-                  borderColor:
-                    "color-mix(in srgb, var(--reader-accent) 30%, transparent)",
+                  backgroundColor: "var(--reader-accent-soft, var(--reader-highlight-bg))",
+                  borderColor: "color-mix(in srgb, var(--reader-accent) 30%, transparent)",
                   color: "var(--reader-accent)",
                 }}
               >
@@ -1991,11 +1230,8 @@ export function ReaderShell({
                     : "pointer-events-none translate-y-2 opacity-0"
                 }`}
                 style={{
-                  backgroundColor:
-                    "var(--reader-surface-elevated, var(--reader-surface))",
-                  borderColor: handsFreeScrolling
-                    ? "var(--reader-accent)"
-                    : "var(--reader-border)",
+                  backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
+                  borderColor: handsFreeScrolling ? "var(--reader-accent)" : "var(--reader-border)",
                   color: "var(--reader-text)",
                 }}
               >
@@ -2004,9 +1240,7 @@ export function ReaderShell({
                   onClick={() => setHandsFreeScrolling((v) => !v)}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold"
                   style={{
-                    color: handsFreeScrolling
-                      ? "var(--reader-accent)"
-                      : "inherit",
+                    color: handsFreeScrolling ? "var(--reader-accent)" : "inherit",
                   }}
                 >
                   {handsFreeScrolling ? (
@@ -2020,10 +1254,7 @@ export function ReaderShell({
                   type="button"
                   onClick={() => {
                     const current = settings.autoScrollSpeed ?? 1.0;
-                    const next =
-                      current >= 3.0
-                        ? 0.5
-                        : Number((current + 0.5).toFixed(1));
+                    const next = current >= 3.0 ? 0.5 : Number((current + 0.5).toFixed(1));
                     void handleUpdateSettings({ autoScrollSpeed: next });
                   }}
                   className="rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
@@ -2052,8 +1283,7 @@ export function ReaderShell({
                 onClick={() => navigateToChapter(chapter.index - 1)}
                 className="group flex min-h-[56px] items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-left transition active:scale-[0.99] disabled:opacity-40 sm:px-4"
                 style={{
-                  backgroundColor:
-                    "var(--reader-surface-elevated, var(--reader-surface))",
+                  backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
                   borderColor: "var(--reader-border)",
                 }}
               >
@@ -2208,44 +1438,50 @@ export function ReaderShell({
         </footer>
       </div>
 
-      {/* Drawers & Sheets */}
-      <ReaderSettingsSheet
-        open={settingsOpen}
-        tab={settingsTab}
-        onTabChange={setSettingsTab}
-        onClose={() => setSettingsOpen(false)}
-        settings={settings}
-        onUpdate={handleUpdateSettings}
-      />
+      {/* Drawers & Sheets (lazy-mounted when open) */}
+      {settingsOpen && (
+        <ReaderSettingsSheet
+          open={settingsOpen}
+          tab={settingsTab}
+          onTabChange={setSettingsTab}
+          onClose={() => setSettingsOpen(false)}
+          settings={settings}
+          onUpdate={handleUpdateSettings}
+        />
+      )}
 
-      <BookmarkDrawer
-        open={bookmarkOpen}
-        onClose={() => setBookmarkOpen(false)}
-        bookmarks={bookmarks}
-        currentChapterTitle={chapter.title}
-        currentParagraphIndex={bookmarkParaIndex}
-        currentParagraphText={displayedParagraphs[bookmarkParaIndex] ?? ""}
-        onAddBookmark={handleAddBookmark}
-        onDeleteBookmark={handleDeleteBookmark}
-        onUpdateBookmarkNote={handleUpdateBookmarkNote}
-        onJumpToBookmark={handleJumpToBookmark}
-      />
+      {bookmarkOpen && (
+        <BookmarkDrawer
+          open={bookmarkOpen}
+          onClose={() => setBookmarkOpen(false)}
+          bookmarks={bookmarks}
+          currentChapterTitle={chapter.title}
+          currentParagraphIndex={bookmarkParaIndex}
+          currentParagraphText={displayedParagraphs[bookmarkParaIndex] ?? ""}
+          onAddBookmark={handleAddBookmark}
+          onDeleteBookmark={handleDeleteBookmark}
+          onUpdateBookmarkNote={handleUpdateBookmarkNote}
+          onJumpToBookmark={handleJumpToBookmark}
+        />
+      )}
 
-      <AIAssistDrawer
-        key={chapter.id}
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        novelTitle={novel.title}
-        currentChapter={chapter}
-        previousChapter={previousChapter}
-        geminiApiKey={settings.geminiApiKey}
-        smoothedParagraphs={smoothedParagraphs}
-        useSmoothedView={useSmoothedView}
-        onApplySmoothed={setSmoothedParagraphs}
-        onToggleSmoothedView={setUseSmoothedView}
-        initialTerm={aiInitialTerm}
-        autoExplainNonce={aiAutoExplainNonce}
-      />
+      {aiOpen && (
+        <AIAssistDrawer
+          key={chapter.id}
+          open={aiOpen}
+          onClose={() => setAiOpen(false)}
+          novelTitle={novel.title}
+          currentChapter={chapter}
+          previousChapter={previousChapter}
+          geminiApiKey={settings.geminiApiKey}
+          smoothedParagraphs={smoothedParagraphs}
+          useSmoothedView={useSmoothedView}
+          onApplySmoothed={setSmoothedParagraphs}
+          onToggleSmoothedView={setUseSmoothedView}
+          initialTerm={aiInitialTerm}
+          autoExplainNonce={aiAutoExplainNonce}
+        />
+      )}
 
       {/* Text Selection Floating Action Popover */}
       {selectionPopover && (
@@ -2261,11 +1497,9 @@ export function ReaderShell({
             top: `${selectionPopover.y}px`,
             transform: "translateX(-50%)",
             maxWidth: "calc(100vw - 16px)",
-            backgroundColor:
-              "var(--reader-surface-elevated, var(--reader-surface))",
+            backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
             color: "var(--reader-text)",
-            borderColor:
-              "color-mix(in srgb, var(--reader-accent) 34%, var(--reader-border))",
+            borderColor: "color-mix(in srgb, var(--reader-accent) 34%, var(--reader-border))",
             boxShadow: "0 14px 32px -8px rgba(0, 0, 0, 0.5)",
           }}
         >
@@ -2339,17 +1573,14 @@ export function ReaderShell({
           aria-live="polite"
           className="pointer-events-none fixed left-1/2 top-20 z-50 max-w-[calc(100vw-24px)] -translate-x-1/2 truncate rounded-full border px-4 py-2 text-xs font-semibold shadow-lg"
           style={{
-            backgroundColor:
-              "var(--reader-surface-elevated, var(--reader-surface))",
+            backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
             color: "var(--reader-text)",
-            borderColor:
-              "color-mix(in srgb, var(--reader-accent) 32%, var(--reader-border))",
+            borderColor: "color-mix(in srgb, var(--reader-accent) 32%, var(--reader-border))",
           }}
         >
           {toastMessage}
         </div>
       )}
-
     </div>
   );
 }

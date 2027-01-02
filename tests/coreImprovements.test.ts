@@ -62,12 +62,8 @@ describe("cloudSync mergeTwoPayloads", () => {
 
     const merged = mergeTwoPayloads(local, remote);
     expect(merged.bookmarks).toHaveLength(2);
-    expect(merged.bookmarks.find((b) => b.id === "bm-1")?.note).toBe(
-      "Ghi chú mới nhất"
-    );
-    expect(merged.bookmarks.find((b) => b.id === "bm-2")?.note).toBe(
-      "Ghi chú khác"
-    );
+    expect(merged.bookmarks.find((b) => b.id === "bm-1")?.note).toBe("Ghi chú mới nhất");
+    expect(merged.bookmarks.find((b) => b.id === "bm-2")?.note).toBe("Ghi chú khác");
     expect(merged.settings?.fontSize).toBe(22);
   });
 });
@@ -134,42 +130,39 @@ describe("/api/sync route", () => {
     const res1 = await syncPOST(newerPost);
     expect(res1.status).toBe(200);
 
-    const olderSettingsNewerBmPost = new NextRequest(
-      "http://localhost:3000/api/sync",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer secret-lan-token",
-        },
-        body: JSON.stringify({
-          v: 1,
-          exportedAt: 1000,
-          progress: [
-            {
-              novelId: "sync-test",
-              chapterIndex: 2,
-              paragraphIndex: 1,
-              scrollPercent: 10,
-              lastReadAt: 1000,
-            },
-          ],
-          bookmarks: [
-            {
-              id: "sync-bm-1",
-              novelId: "sync-test",
-              chapterIndex: 5,
-              chapterTitle: "Chương 5",
-              paragraphIndex: 3,
-              excerpt: "A",
-              note: "bản mới hơn",
-              createdAt: 9000,
-            },
-          ],
-          settings: { fontSize: 15 },
-        }),
-      }
-    );
+    const olderSettingsNewerBmPost = new NextRequest("http://localhost:3000/api/sync", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer secret-lan-token",
+      },
+      body: JSON.stringify({
+        v: 1,
+        exportedAt: 1000,
+        progress: [
+          {
+            novelId: "sync-test",
+            chapterIndex: 2,
+            paragraphIndex: 1,
+            scrollPercent: 10,
+            lastReadAt: 1000,
+          },
+        ],
+        bookmarks: [
+          {
+            id: "sync-bm-1",
+            novelId: "sync-test",
+            chapterIndex: 5,
+            chapterTitle: "Chương 5",
+            paragraphIndex: 3,
+            excerpt: "A",
+            note: "bản mới hơn",
+            createdAt: 9000,
+          },
+        ],
+        settings: { fontSize: 15 },
+      }),
+    });
     const res2 = await syncPOST(olderSettingsNewerBmPost);
     expect(res2.status).toBe(200);
     const data2 = (await res2.json()) as {
@@ -177,12 +170,8 @@ describe("/api/sync route", () => {
       payload: SyncPayload;
     };
     expect(data2.ok).toBe(true);
-    expect(
-      data2.payload.progress.find((p) => p.novelId === "sync-test")?.chapterIndex
-    ).toBe(5);
-    expect(
-      data2.payload.bookmarks.find((b) => b.id === "sync-bm-1")?.note
-    ).toBe("bản mới hơn");
+    expect(data2.payload.progress.find((p) => p.novelId === "sync-test")?.chapterIndex).toBe(5);
+    expect(data2.payload.bookmarks.find((b) => b.id === "sync-bm-1")?.note).toBe("bản mới hơn");
     expect(data2.payload.settings?.fontSize).toBe(21);
   });
 });
@@ -313,21 +302,17 @@ describe("/api/tts route singleflight and Range support", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     resolveUpstream(
-      new Response(
-        JSON.stringify({ success: true, data: fakeMp3.toString("base64") }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      )
+      new Response(JSON.stringify({ success: true, data: fakeMp3.toString("base64") }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
     );
 
     const [res1, res2] = await Promise.all([p1, p2]);
     expect(res1.status).toBe(200);
     expect(Buffer.from(await res1.arrayBuffer()).equals(fakeMp3)).toBe(true);
     expect(res2.status).toBe(206);
-    expect(res2.headers.get("Content-Range")).toBe(
-      `bytes 0-9/${fakeMp3.length}`
-    );
-    expect(
-      Buffer.from(await res2.arrayBuffer()).equals(fakeMp3.subarray(0, 10))
-    ).toBe(true);
+    expect(res2.headers.get("Content-Range")).toBe(`bytes 0-9/${fakeMp3.length}`);
+    expect(Buffer.from(await res2.arrayBuffer()).equals(fakeMp3.subarray(0, 10))).toBe(true);
   });
 });

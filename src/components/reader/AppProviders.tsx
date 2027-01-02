@@ -1,12 +1,17 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { TTSProvider } from "@/lib/tts/TTSContext";
-import { CommandPalette } from "@/components/common/CommandPalette";
 import { WebShortcuts } from "@/components/common/WebShortcuts";
 import { GlobalMiniPlayer } from "@/components/audio/GlobalMiniPlayer";
 import { getSettings } from "@/lib/db/database";
 import { preloadMacthanhWasm } from "@/lib/wasm/macthanhWasm";
+
+const CommandPalette = dynamic(
+  () => import("@/components/common/CommandPalette").then((m) => m.CommandPalette),
+  { ssr: false }
+);
 import {
   DEFAULT_READER_SETTINGS,
   READER_THEMES,
@@ -57,25 +62,26 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       const resolvedTheme = resolveSupportedThemeId(settings.theme);
       document.documentElement.setAttribute("data-reader-theme", resolvedTheme);
       const themeSpec = READER_THEMES[resolvedTheme];
-      let themeMeta = document.querySelector<HTMLMetaElement>(
-        'meta[name="theme-color"]'
-      );
+      let themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
       if (!themeMeta) {
         themeMeta = document.createElement("meta");
         themeMeta.name = "theme-color";
         document.head.appendChild(themeMeta);
       }
       themeMeta.content = themeSpec.bg;
+      try {
+        window.localStorage.setItem("truyenam:theme", resolvedTheme);
+        window.localStorage.setItem("truyenam:theme-bg", themeSpec.bg);
+      } catch {
+        // ignore private browsing quota errors
+      }
       setBlueLightFilter(settings.blueLightFilter ?? 0);
     };
 
     getSettings()
       .then(applySettings)
       .catch(() => {
-        document.documentElement.setAttribute(
-          "data-reader-theme",
-          DEFAULT_READER_SETTINGS.theme
-        );
+        document.documentElement.setAttribute("data-reader-theme", DEFAULT_READER_SETTINGS.theme);
       });
 
     const handleSettingsUpdated = (event: Event) => {
@@ -98,10 +104,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
         refreshing = true;
         window.location.reload();
       };
-      navigator.serviceWorker.addEventListener(
-        "controllerchange",
-        onControllerChange
-      );
+      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
 
       navigator.serviceWorker
         .register("/sw.js")
@@ -135,10 +138,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       active = false;
       window.removeEventListener(SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
       if (onControllerChange && "serviceWorker" in navigator) {
-        navigator.serviceWorker.removeEventListener(
-          "controllerchange",
-          onControllerChange
-        );
+        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
       }
     };
   }, []);

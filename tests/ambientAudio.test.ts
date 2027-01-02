@@ -42,7 +42,11 @@ class MockAudioContext {
     this.state = "closed";
   });
 
-  createdGains: Array<{ gain: MockAudioParam; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> = [];
+  createdGains: Array<{
+    gain: MockAudioParam;
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
   createdSources: Array<{
     buffer: AudioBuffer | null;
     loop: boolean;

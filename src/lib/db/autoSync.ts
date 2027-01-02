@@ -1,8 +1,4 @@
-import {
-  performCloudSync,
-  type CloudSyncResult,
-  type CloudSyncTarget,
-} from "@/lib/db/cloudSync";
+import { performCloudSync, type CloudSyncResult, type CloudSyncTarget } from "@/lib/db/cloudSync";
 
 export const CLOUD_SYNC_STORAGE_KEY = "mac-thanh-cloud-sync-config";
 
@@ -121,10 +117,13 @@ export function scheduleAutoSync(delayMs = 2500): void {
   if (autoSyncTimer) {
     clearTimeout(autoSyncTimer);
   }
-  autoSyncTimer = setTimeout(() => {
-    autoSyncTimer = null;
-    void runAutoSyncNow();
-  }, Math.max(250, delayMs));
+  autoSyncTimer = setTimeout(
+    () => {
+      autoSyncTimer = null;
+      void runAutoSyncNow();
+    },
+    Math.max(250, delayMs)
+  );
 }
 
 /**

@@ -93,10 +93,7 @@ function createPinkBrownBuffer(
   return buffer;
 }
 
-function createFireplaceCrackleBuffer(
-  ctx: AudioContext,
-  durationSec: number
-): AudioBuffer {
+function createFireplaceCrackleBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {
   const sampleRate = ctx.sampleRate || 44100;
   const length = Math.max(1, Math.floor(sampleRate * durationSec));
   const buffer = ctx.createBuffer(1, length, sampleRate);
@@ -399,10 +396,7 @@ export class AmbientAudioController {
       if (durationMs <= 0) {
         masterGain.gain.setValueAtTime(safeTarget, now);
       } else {
-        masterGain.gain.linearRampToValueAtTime(
-          safeTarget,
-          now + durationMs / 1000
-        );
+        masterGain.gain.linearRampToValueAtTime(safeTarget, now + durationMs / 1000);
       }
     } catch {
       masterGain.gain.value = safeTarget;
@@ -427,8 +421,7 @@ export class AmbientAudioController {
       }
     }
 
-    const needsRebuild =
-      !this.activeGraph || this.activeGraph.mode !== this.mode;
+    const needsRebuild = !this.activeGraph || this.activeGraph.mode !== this.mode;
     if (needsRebuild) {
       this.teardownGraph();
       this.activeGraph = this.buildGraph(ctx, this.masterGain, this.mode);

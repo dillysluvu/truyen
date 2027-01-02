@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { runGeminiAction } from "@/lib/ai/geminiClient";
+import { openGeminiActionStream, runGeminiAction } from "@/lib/ai/geminiClient";
 import type { AIActionType, AIRequestPayload, AIResponsePayload } from "@/types/novel";
 
 export const maxDuration = 60;
@@ -13,15 +13,19 @@ const VALID_ACTIONS = new Set<AIActionType>([
   "extract-lore",
 ]);
 
-export async function POST(req: NextRequest): Promise<NextResponse<AIResponsePayload>> {
+const STREAMABLE_ACTIONS = new Set<AIActionType>([
+  "summarize-chapter",
+  "explain-term",
+  "smooth-convert",
+]);
+
+export async function POST(req: NextRequest): Promise<NextResponse> {
   try {
     const apiKey =
-      req.headers.get("x-gemini-api-key")?.trim() ||
-      process.env.GEMINI_API_KEY?.trim() ||
-      "";
+      req.headers.get("x-gemini-api-key")?.trim() || process.env.GEMINI_API_KEY?.trim() || "";
 
     if (!apiKey) {
-      return NextResponse.json(
+      return NextResponse.json<AIResponsePayload>(
         {
           ok: false,
           action: "summarize-chapter",
@@ -32,9 +36,11 @@ export async function POST(req: NextRequest): Promise<NextResponse<AIResponsePay
       );
     }
 
-    const body = (await req.json()) as Partial<AIRequestPayload>;
+    const body = (await req.json()) as Partial<AIRequestPayload> & {
+      stream?: boolean;
+    };
     if (!body || !body.action || !VALID_ACTIONS.has(body.action)) {
-      return NextResponse.json(
+      return NextResponse.json<AIResponsePayload>(
         {
           ok: false,
           action: "summarize-chapter",
@@ -45,7 +51,7 @@ export async function POST(req: NextRequest): Promise<NextResponse<AIResponsePay
     }
 
     if (!body.content || typeof body.content !== "string" || !body.content.trim()) {
-      return NextResponse.json(
+      return NextResponse.json<AIResponsePayload>(
         {
           ok: false,
           action: body.action,
@@ -55,20 +61,47 @@ export async function POST(req: NextRequest): Promise<NextResponse<AIResponsePay
       );
     }
 
-    const result = await runGeminiAction(apiKey, {
+    const payload: AIRequestPayload = {
       action: body.action,
       novelTitle: body.novelTitle,
       chapterTitle: body.chapterTitle,
       content: body.content,
       term: body.term,
       maxChapterIndex: body.maxChapterIndex,
-    });
+    };
 
-    return NextResponse.json(result, { status: result.ok ? 200 : 502 });
+    if (body.stream === true && STREAMABLE_ACTIONS.has(body.action)) {
+      try {
+        const { stream } = await openGeminiActionStream(apiKey, payload);
+        return new NextResponse(stream, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Không thể mở luồng AI.";
+        return NextResponse.json<AIResponsePayload>(
+          {
+            ok: false,
+            action: body.action,
+            error: message,
+          },
+          { status: 502 }
+        );
+      }
+    }
+
+    const result = await runGeminiAction(apiKey, payload);
+    return NextResponse.json<AIResponsePayload>(result, {
+      status: result.ok ? 200 : 502,
+    });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Lỗi máy chủ không xác định.";
-    return NextResponse.json(
+    const message = error instanceof Error ? error.message : "Lỗi máy chủ không xác định.";
+    return NextResponse.json<AIResponsePayload>(
       {
         ok: false,
         action: "summarize-chapter",

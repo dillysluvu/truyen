@@ -1,6 +1,7 @@
 /**
  * Dedicated AudioWorklet processor implementing a lock-free style ring buffer
- * with linear resampling for low-latency, jank-free PCM TTS streaming.
+ * with jitter pre-buffer priming, click-free underrun fade-out, and linear
+ * resampling for low-latency, jank-free PCM TTS streaming.
  *
  * Accepts messages from main thread:
  * - { type: "push", samples: Float32Array, sourceRate?: number }
@@ -25,6 +26,10 @@ class PcmRingProcessor extends AudioWorkletProcessor {
     this._phase = 0;
     this._eof = false;
     this._drainedSent = false;
+    this._primed = false;
+    this._underrunReprime = false;
+    this._lastSample = 0;
+    this._fadeRemaining = 0;
 
     this.port.onmessage = (event) => {
       const msg = event.data;
@@ -37,6 +42,10 @@ class PcmRingProcessor extends AudioWorkletProcessor {
         this._phase = 0;
         this._eof = false;
         this._drainedSent = false;
+        this._primed = false;
+        this._underrunReprime = false;
+        this._lastSample = 0;
+        this._fadeRemaining = 0;
         return;
       }
 
@@ -50,6 +59,7 @@ class PcmRingProcessor extends AudioWorkletProcessor {
 
       if (msg.type === "eof") {
         this._eof = true;
+        this._primed = true;
         if (this._available <= 1 && !this._drainedSent) {
           this._drainedSent = true;
           this.port.postMessage({ type: "drained" });
@@ -116,19 +126,56 @@ class PcmRingProcessor extends AudioWorkletProcessor {
 
     const ch0 = output[0];
     const step = (this._sourceRate / sampleRate) * this._playbackRate;
+    const primeThreshold = this._underrunReprime
+      ? Math.floor(this._sourceRate * 0.045)
+      : Math.floor(this._sourceRate * 0.09);
 
     for (let i = 0; i < ch0.length; i += 1) {
+      if (!this._primed) {
+        if (this._available >= primeThreshold || (this._eof && this._available > 0)) {
+          this._primed = true;
+          this._underrunReprime = false;
+          this._fadeRemaining = 0;
+        } else {
+          if (this._fadeRemaining > 0) {
+            const sample = this._lastSample * (this._fadeRemaining / 32);
+            ch0[i] = sample;
+            this._fadeRemaining -= 1;
+            if (this._fadeRemaining === 0) {
+              this._lastSample = 0;
+            }
+          } else {
+            ch0[i] = 0;
+          }
+          continue;
+        }
+      }
+
       if (this._available <= 0) {
-        ch0[i] = 0;
+        if (!this._eof) {
+          // Click-free 32-sample fade-out and re-prime 45ms before resuming
+          this._primed = false;
+          this._underrunReprime = true;
+          this._fadeRemaining = 32;
+          const sample = this._lastSample * (this._fadeRemaining / 32);
+          ch0[i] = sample;
+          this._fadeRemaining -= 1;
+        } else {
+          ch0[i] = 0;
+          this._lastSample = 0;
+        }
         continue;
       }
+
       const s0 = this._buffer[this._readIdx];
       const s1 =
         this._available > 1
           ? this._buffer[(this._readIdx + 1) % this._capacity]
           : s0;
       const frac = this._phase;
-      ch0[i] = s0 + (s1 - s0) * frac;
+      const sample = s0 + (s1 - s0) * frac;
+      ch0[i] = sample;
+      this._lastSample = sample;
 
       this._phase += step;
       if (this._phase >= 1) {

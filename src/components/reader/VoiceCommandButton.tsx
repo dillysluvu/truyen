@@ -1,19 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import {
-  CheckCircle2,
-  Download,
-  Loader2,
-  Mic,
-  MicOff,
-  Trash2,
-  X,
-} from "lucide-react";
-import {
-  parseVietnameseVoiceCommand,
-  type ParsedVoiceCommand,
-} from "@/lib/stt/voiceCommands";
+import { CheckCircle2, Download, Loader2, Mic, MicOff, Trash2, X } from "lucide-react";
+import { parseVietnameseVoiceCommand, type ParsedVoiceCommand } from "@/lib/stt/voiceCommands";
 import {
   clearTinyAsrVietnameseModel,
   downloadTinyAsrVietnameseModel,
@@ -25,7 +14,7 @@ import {
   startVietnameseVoiceCapture,
   type ActiveVoiceSession,
 } from "@/lib/stt/voiceController";
-import { useTTS } from "@/lib/tts/TTSContext";
+import { useTTSCore } from "@/lib/tts/TTSContext";
 
 export interface VoiceCommandButtonProps {
   hasPrevChapter: boolean;
@@ -63,7 +52,7 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
     setSleepTimerDuration,
     setSleepTimerEndOfChapter,
     cancelSleepTimer,
-  } = useTTS();
+  } = useTTSCore();
 
   const [listening, setListening] = useState(false);
   const [interimText, setInterimText] = useState("");
@@ -98,10 +87,7 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
   useEffect(() => {
     if (!panelOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (
-        wrapperRef.current &&
-        !wrapperRef.current.contains(e.target as Node)
-      ) {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
         setPanelOpen(false);
       }
     };
@@ -176,9 +162,7 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
       case "bookmark":
         onQuickBookmark(cmd.note || "Đánh dấu bằng giọng nói");
         onToast("Đã đánh dấu đoạn hiện tại", 2000);
-        setLastFeedback(
-          cmd.note ? `Đã ghi chú: ${cmd.note}` : "Đã lưu dấu trang"
-        );
+        setLastFeedback(cmd.note ? `Đã ghi chú: ${cmd.note}` : "Đã lưu dấu trang");
         break;
       case "sleep-timer":
         if (cmd.minutes === 0) {
@@ -213,9 +197,7 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
         setLastFeedback("Đã mở Trợ lý AI");
         break;
       default:
-        setLastFeedback(
-          cmd.raw ? `Chưa hiểu: "${cmd.raw}"` : "Không nghe rõ câu lệnh"
-        );
+        setLastFeedback(cmd.raw ? `Chưa hiểu: "${cmd.raw}"` : "Không nghe rõ câu lệnh");
         break;
     }
   };
@@ -256,8 +238,7 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
       const command = parseVietnameseVoiceCommand(result.transcript);
       executeCommand(command);
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Lỗi nhận diện giọng nói";
+      const msg = err instanceof Error ? err.message : "Lỗi nhận diện giọng nói";
       setLastFeedback(msg);
       onToast(msg, 2500);
     } finally {
@@ -285,8 +266,7 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
       );
     } catch (err) {
       if (!controller.signal.aborted) {
-        const msg =
-          err instanceof Error ? err.message : "Không thể tải mô hình TinyASR";
+        const msg = err instanceof Error ? err.message : "Không thể tải mô hình TinyASR";
         setLastFeedback(msg);
       }
     } finally {
@@ -315,12 +295,8 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
           backgroundColor: listening
             ? "var(--reader-accent)"
             : "var(--reader-surface-elevated, var(--reader-bg))",
-          borderColor: listening
-            ? "var(--reader-accent)"
-            : "var(--reader-border)",
-          color: listening
-            ? "var(--reader-on-accent, #ffffff)"
-            : "var(--reader-text)",
+          borderColor: listening ? "var(--reader-accent)" : "var(--reader-border)",
+          color: listening ? "var(--reader-on-accent, #ffffff)" : "var(--reader-text)",
         }}
       >
         {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -336,9 +312,7 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
           }}
         >
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold tracking-wide">
-              Lệnh giọng nói (Tiếng Việt)
-            </span>
+            <span className="text-xs font-semibold tracking-wide">Lệnh giọng nói (Tiếng Việt)</span>
             <button
               type="button"
               onClick={() => setPanelOpen(false)}
@@ -362,21 +336,14 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
           )}
 
           {lastFeedback && (
-            <div
-              className="mb-2.5 text-xs font-medium"
-              style={{ color: "var(--reader-accent)" }}
-            >
+            <div className="mb-2.5 text-xs font-medium" style={{ color: "var(--reader-accent)" }}>
               {lastFeedback}
             </div>
           )}
 
-          <p
-            className="mb-3 text-[11px] leading-relaxed"
-            style={{ color: "var(--reader-muted)" }}
-          >
-            Thử nói: <b>“đọc tiếp”</b>, <b>“tạm dừng”</b>, <b>“chương sau”</b>,{" "}
-            <b>“lùi lại”</b>, <b>“đánh dấu …”</b>, <b>“hẹn giờ 30 phút”</b>,{" "}
-            <b>“tóm tắt chương”</b>.
+          <p className="mb-3 text-[11px] leading-relaxed" style={{ color: "var(--reader-muted)" }}>
+            Thử nói: <b>“đọc tiếp”</b>, <b>“tạm dừng”</b>, <b>“chương sau”</b>, <b>“lùi lại”</b>,{" "}
+            <b>“đánh dấu …”</b>, <b>“hẹn giờ 30 phút”</b>, <b>“tóm tắt chương”</b>.
           </p>
 
           <div
@@ -387,9 +354,7 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
             }}
           >
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold">
-                Telegram TinyASR (vi.tzf.gz)
-              </span>
+              <span className="text-[11px] font-semibold">Telegram TinyASR (vi.tzf.gz)</span>
               {modelStatus.cached && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-500">
                   <CheckCircle2 className="h-3 w-3" />
@@ -400,10 +365,7 @@ export const VoiceCommandButton = React.memo(function VoiceCommandButton({
 
             {modelStatus.cached ? (
               <div className="flex items-center justify-between gap-2">
-                <span
-                  className="text-[10px]"
-                  style={{ color: "var(--reader-muted)" }}
-                >
+                <span className="text-[10px]" style={{ color: "var(--reader-muted)" }}>
                   Đã lưu offline ({modelStatus.storage.toUpperCase()})
                 </span>
                 <button

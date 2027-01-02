@@ -1,5 +1,6 @@
-const SHELL_CACHE = "mac-thanh-shell-v2";
-const WASM_CACHE = "mac-thanh-wasm-v1";
+const SHELL_CACHE = "mac-thanh-shell-v3";
+const WASM_CACHE = "mac-thanh-wasm-v2";
+const MAX_SHELL_ENTRIES = 120;
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",
@@ -8,7 +9,20 @@ const PRECACHE_URLS = [
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
   "/worklets/pcm-ring-processor.js",
+  "/worklets/mic-capture-processor.js",
 ];
+
+async function trimCache(cacheName, maxItems = MAX_SHELL_ENTRIES) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length <= maxItems) return;
+    const overflow = keys.length - maxItems;
+    await Promise.all(keys.slice(0, overflow).map((req) => cache.delete(req)));
+  } catch {
+    // ignore cache eviction errors
+  }
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -51,12 +65,12 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Never intercept API calls (especially /api/tts MP3/PCM streaming) or cross-origin requests.
+  // Never intercept API calls (especially /api/tts MP3/PCM streaming or /api/ai SSE) or cross-origin requests.
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) {
     return;
   }
 
-  // Cache-first immutable strategy for Rust/WASM modules and AudioWorklets.
+  // Cache-first immutable strategy for versioned Rust/WASM modules and AudioWorklets.
   if (url.pathname.startsWith("/wasm/") || url.pathname.startsWith("/worklets/")) {
     event.respondWith(
       caches.open(WASM_CACHE).then((cache) =>
@@ -83,6 +97,7 @@ self.addEventListener("fetch", (event) => {
           caches
             .open(SHELL_CACHE)
             .then((cache) => cache.put(request, copy))
+            .then(() => trimCache(SHELL_CACHE, MAX_SHELL_ENTRIES))
             .catch(() => undefined);
           return response;
         })
@@ -93,7 +108,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static assets.
+  // Stale-while-revalidate for static assets with bounded FIFO cache trimming.
   if (
     url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/icons/") ||
@@ -109,6 +124,7 @@ self.addEventListener("fetch", (event) => {
               caches
                 .open(SHELL_CACHE)
                 .then((cache) => cache.put(request, copy))
+                .then(() => trimCache(SHELL_CACHE, MAX_SHELL_ENTRIES))
                 .catch(() => undefined);
             }
             return response;

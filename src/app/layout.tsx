@@ -1,10 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import {
-  Literata,
-  Lora,
-  Merriweather,
-  Be_Vietnam_Pro,
-} from "next/font/google";
+import { Literata, Lora, Merriweather, Be_Vietnam_Pro } from "next/font/google";
 import "@/styles/globals.css";
 import { AppProviders } from "@/components/reader/AppProviders";
 
@@ -18,6 +13,7 @@ const lora = Lora({
   subsets: ["vietnamese", "latin"],
   variable: "--font-lora",
   display: "swap",
+  preload: false,
 });
 
 const merriweather = Merriweather({
@@ -25,6 +21,7 @@ const merriweather = Merriweather({
   weight: ["400", "700"],
   variable: "--font-merriweather",
   display: "swap",
+  preload: false,
 });
 
 const beVietnamPro = Be_Vietnam_Pro({
@@ -33,6 +30,8 @@ const beVietnamPro = Be_Vietnam_Pro({
   variable: "--font-be-vietnam",
   display: "swap",
 });
+
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem("truyenam:theme");var bg=localStorage.getItem("truyenam:theme-bg");if(t){document.documentElement.setAttribute("data-reader-theme",t);}if(bg){var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",bg);}}catch(e){}})();`;
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -72,6 +71,9 @@ export default function RootLayout({
       suppressHydrationWarning
       className={`${literata.variable} ${lora.variable} ${merriweather.variable} ${beVietnamPro.variable}`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-dvh-safe font-reader-be-vietnam antialiased">
         <AppProviders>{children}</AppProviders>
       </body>

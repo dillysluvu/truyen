@@ -1,4 +1,20 @@
-import JSZip from "jszip";
+import type JSZip from "jszip";
+import {
+  BARE_CHAPTER_LABEL_REGEX,
+  CHAPTER_HEADING_REGEX,
+  countWords,
+  hasAtLeastWords,
+  METADATA_LINE_REGEX,
+  MIN_EPUB_CHAPTER_WORDS,
+  NON_CHAPTER_HEADING_REGEX,
+  normalizeTitleForCompare,
+  SPAM_PATTERNS,
+  stripDuplicateChapterTitle,
+  stripSpamLines,
+  stripVietnameseDiacritics,
+  TOC_ENTRY_LINE_REGEX,
+  VOLUME_DIVIDER_REGEX,
+} from "@/lib/db/chapterTitleUtils";
 import {
   isChapterImageMarker,
   makeChapterImageMarker,
@@ -6,48 +22,9 @@ import {
   resolveChapterImageRole,
   type ChapterHeadLayout,
 } from "@/lib/reading/chapterImages";
-import type {
-  BackupPayload,
-  ParsedChapterInput,
-  ParsedImportResult,
-} from "@/types/novel";
+import type { BackupPayload, ParsedChapterInput, ParsedImportResult } from "@/types/novel";
 
-const SPAM_PATTERNS: RegExp[] = [
-  /truyện\s*(được\s*)?(đăng(?:\s*tải)?|cập\s*nhật|tải|chia\s*sẻ)\s*tại/i,
-  /đọc\s*(truyện\s*)?(full|nhanh\s*nhất|mới\s*nhất)?\s*tại/i,
-  /^nguồn\s*[:：]/i,
-  /https?:\/\/\S+/i,
-  /\bwww\.[a-z0-9-]+(\.[a-z]{2,})+/i,
-  /(hãy\s*)?(vote|bình\s*chọn|đề\s*cử|tặng\s*hoa|nạp\s*đậu|thả\s*tim)/i,
-  /(like|theo\s*dõi)\s*(fanpage|page|kênh)/i,
-  /^[=\-*~_#]{4,}$/,
-  /^(chúc\s*các\s*bạn\s*đọc\s*truyện\s*vui\s*vẻ|cảm\s*ơn\s*đã\s*đọc)/i,
-  /^(bạn\s*đang\s*đọc\s*truyện\s*tại|mời\s*bạn\s*đọc\s*tiếp\s*tại)/i,
-];
-const SPAM_PATTERN = new RegExp(
-  SPAM_PATTERNS.map((pattern) => `(?:${pattern.source})`).join("|"),
-  "i"
-);
-
-const CHAPTER_HEADING_REGEX =
-  /^(?:(?:quyển|tập|phần)\s*(?:thứ\s*)?\d+[\s:：.\-–—·]*)*(?:chương|hồi|tiết|chapter)\s*(?:thứ\s*)?\d+(?:\s*[:：.\-–—·]\s*.*)?$/i;
-
-const BARE_CHAPTER_LABEL_REGEX =
-  /^(?:(?:quyển|tập|phần)\s*(?:thứ\s*)?\d+[\s:：.\-–—·]*)*(?:chương|hồi|tiết|chapter)\s*(?:thứ\s*)?\d+[\s:：.\-–—·]*$/i;
-
-const DIALOGUE_QUOTE_START_REGEX = /^[“"«'「『]/;
-
-const VOLUME_DIVIDER_REGEX =
-  /^(?:quyển|tập|phần|bộ|volume|vol\.?|book|part)\s*(?:thứ\s*)?(?:\d+|[IVXLCDM]+|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)(?:\s*[:：.\-–—·]\s*.*)?$/i;
-
-const TOC_ENTRY_LINE_REGEX =
-  /^(?:(?:quyển|tập|phần|bộ)\s*(?:thứ\s*)?(?:\d+|[IVXLCDM]+)|(?:chương|hồi|tiết|chapter)\s*(?:thứ\s*)?\d+)(?:\s*[:：.\-–—·]|\s|$)/i;
-
-const METADATA_LINE_REGEX =
-  /^(?:tác\s*giả|thể\s*loại|nguồn|ebook|convert|converter|dịch\s*giả|nhóm\s*dịch|biên\s*tập|trạng\s*thái|tình\s*trạng|số\s*chương|thực\s*hiện|tên\s*truyện|tác\s*phẩm|bản\s*quyền|nhà\s*xuất\s*bản|nxb|ngày\s*(?:tạo|cập\s*nhật|đăng)|editor|beta|uploader|poster|copyright|author|genre|source|status|publisher|translator|title)\s*[:：\-–—]/i;
-
-const NON_CHAPTER_HEADING_REGEX =
-  /^(?:mục\s*lục|table\s*of\s*contents|contents|bìa(?:\s*sách|\s*truyện)?|trang\s*bìa|cover(?:\s*page)?|title\s*page|thông\s*tin(?:\s*(?:truyện|sách|ebook|tác\s*phẩm))?|book\s*info(?:rmation)?|giới\s*thiệu(?:\s*(?:truyện|sách|tác\s*phẩm|tác\s*giả))?|văn\s*án|tóm\s*tắt(?:\s*(?:truyện|nội\s*dung))?|synopsis|summary|lời\s*(?:mở\s*đầu|nói\s*đầu|tựa|tác\s*giả|dịch\s*giả|người\s*dịch|kết|cảm\s*ơn)|bản\s*quyền|copyright(?:\s*(?:page|notice))?|colophon|credits?|cảm\s*ơn|acknowledgm?ents?|dedication|preface|foreword|introduction|about(?:\s*(?:the\s*)?(?:book|author))?|ghi\s*chú|chú\s*thích|lưu\s*ý|hết|kết\s*thúc|toàn\s*văn\s*hoàn|the\s*end)$/i;
+export { stripDuplicateChapterTitle, stripSpamLines } from "@/lib/db/chapterTitleUtils";
 
 const EXCLUDED_GUIDE_TYPES = new Set([
   "cover",
@@ -71,327 +48,10 @@ const EXCLUDED_GUIDE_TYPES = new Set([
   "notes",
 ]);
 
-const EXPLICIT_CHAPTER_STEM_REGEX =
-  /(?:^|-)(?:ch|chap|chapter|chuong|hoi|tiet|c)-?\d+(?:$|-)/i;
+const EXPLICIT_CHAPTER_STEM_REGEX = /(?:^|-)(?:ch|chap|chapter|chuong|hoi|tiet|c)-?\d+(?:$|-)/i;
 
 const EXCLUDED_FILENAME_TOKEN_REGEX =
   /(?:^|[-0-9])(cover|bia|titlepage|title-page|title|toc|nav|mucluc|muc-luc|contents|table-of-contents|copyright|ban-quyen|banquyen|colophon|info|bookinfo|book-info|thongtin|thong-tin|gioithieu|gioi-thieu|vanan|van-an|about|credits?|notice|dedication|preface|foreword|loi-noi-dau|loinoidau|loi-mo-dau|loimodau|cam-on|camon|the-end|theend|end)(?:$|[-0-9])/i;
-
-const MIN_EPUB_CHAPTER_WORDS = 25;
-
-function stripVietnameseDiacritics(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/Đ/g, "D");
-}
-
-function normalizeTitleForCompare(text: string): string {
-  return text
-    .normalize("NFC")
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
-    .toLowerCase()
-    .replace(/[:：\-–—·•.,;!?()[\]{}«»"'“”‘’/\\|_~*]+/g, " ")
-    .replace(/\b0+(\d+)\b/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-interface ChapterTitleParts {
-  full: string;
-  volumePrefix: string;
-  chapterLabel: string;
-  volumeAndChapter: string;
-  withoutVolume: string;
-  subtitle: string;
-}
-
-function parseChapterTitleParts(rawTitle: string): ChapterTitleParts {
-  const full = normalizeTitleForCompare(rawTitle);
-  if (!full) {
-    return {
-      full: "",
-      volumePrefix: "",
-      chapterLabel: "",
-      volumeAndChapter: "",
-      withoutVolume: "",
-      subtitle: "",
-    };
-  }
-
-  const match = full.match(
-    /^(?:((?:quyển|tập|phần)\s*(?:thứ\s*)?\d+)\s+)?((?:chương|hồi|tiết|chapter)\s*(?:thứ\s*)?\d+)(?:\s+(.*))?$/i
-  );
-
-  if (!match) {
-    return {
-      full,
-      volumePrefix: "",
-      chapterLabel: "",
-      volumeAndChapter: "",
-      withoutVolume: full,
-      subtitle: "",
-    };
-  }
-
-  const volumePrefix = (match[1] ?? "").trim();
-  const chapterLabel = (match[2] ?? "").trim();
-  const subtitle = (match[3] ?? "").trim();
-  const volumeAndChapter = volumePrefix
-    ? `${volumePrefix} ${chapterLabel}`
-    : chapterLabel;
-  const withoutVolume = subtitle ? `${chapterLabel} ${subtitle}` : chapterLabel;
-
-  return {
-    full,
-    volumePrefix,
-    chapterLabel,
-    volumeAndChapter,
-    withoutVolume,
-    subtitle,
-  };
-}
-
-/**
- * Removes redundant leading chapter heading paragraph(s) that duplicate `title`
- * (including punctuation/case variants and 2-line split headers like
- * ["Chương 1", "Trời Tối Đừng Đi Ra Ngoài"]) while preserving all story prose.
- */
-function stripDuplicateChapterTitleCore(
-  title: string,
-  paragraphs: string[]
-): string[] {
-  if (paragraphs.length === 0) return [];
-  const parts = parseChapterTitleParts(title);
-  if (!parts.full) return paragraphs.slice();
-
-  let startIndex = 0;
-
-  const isFullOrPrefixDuplicate = (line: string): boolean => {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.length > 200) return false;
-    const norm = normalizeTitleForCompare(trimmed);
-    if (!norm) return false;
-
-    if (
-      norm === parts.full ||
-      (parts.withoutVolume && norm === parts.withoutVolume)
-    ) {
-      return true;
-    }
-
-    if (
-      parts.chapterLabel &&
-      (norm === parts.chapterLabel || norm === parts.volumeAndChapter)
-    ) {
-      return true;
-    }
-
-    if (!parts.chapterLabel && CHAPTER_HEADING_REGEX.test(trimmed)) {
-      const lineParts = parseChapterTitleParts(trimmed);
-      if (lineParts.subtitle && lineParts.subtitle === parts.full) {
-        return true;
-      }
-    }
-
-    return false;
-  };
-
-  const isSubtitleDuplicate = (line: string): boolean => {
-    if (!parts.subtitle) return false;
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.length > 180) return false;
-    if (DIALOGUE_QUOTE_START_REGEX.test(trimmed)) return false;
-    return normalizeTitleForCompare(trimmed) === parts.subtitle;
-  };
-
-  // Handle 2-line split headers (e.g. ["Chương 1", "Trời Tối Đừng Đi Ra Ngoài"])
-  if (paragraphs.length >= 2) {
-    const p0 = paragraphs[0].trim();
-    const p1 = paragraphs[1].trim();
-    if (
-      p0.length > 0 &&
-      p1.length > 0 &&
-      p0.length <= 160 &&
-      p1.length <= 180 &&
-      !DIALOGUE_QUOTE_START_REGEX.test(p0) &&
-      !DIALOGUE_QUOTE_START_REGEX.test(p1)
-    ) {
-      const combinedNorm = normalizeTitleForCompare(`${p0} ${p1}`);
-      if (
-        combinedNorm === parts.full ||
-        (parts.withoutVolume && combinedNorm === parts.withoutVolume)
-      ) {
-        startIndex = 2;
-      }
-    }
-  }
-
-  // Strip up to 2 redundant leading title/prefix/subtitle lines
-  if (startIndex === 0) {
-    let strippedPrefix = false;
-    let iterations = 0;
-    while (startIndex < paragraphs.length && iterations < 2) {
-      const current = paragraphs[startIndex];
-      if (isFullOrPrefixDuplicate(current)) {
-        const norm = normalizeTitleForCompare(current);
-        if (
-          parts.chapterLabel &&
-          (norm === parts.chapterLabel || norm === parts.volumeAndChapter)
-        ) {
-          strippedPrefix = true;
-        }
-        startIndex += 1;
-        iterations += 1;
-        continue;
-      }
-      if (isSubtitleDuplicate(current) && (startIndex === 0 || strippedPrefix)) {
-        startIndex += 1;
-        iterations += 1;
-        continue;
-      }
-      break;
-    }
-  }
-
-  // If a 2-line split header was followed by a repeated full heading, strip it too
-  if (
-    startIndex > 0 &&
-    startIndex < paragraphs.length &&
-    isFullOrPrefixDuplicate(paragraphs[startIndex])
-  ) {
-    startIndex += 1;
-  }
-
-  return paragraphs.slice(startIndex);
-}
-
-/**
- * Image-aware wrapper: ignores illustration marker paragraphs when matching
- * leading title duplicates, then drops only the duplicate text lines so
- * chapter header art/scene ornaments stay in place.
- */
-export function stripDuplicateChapterTitle(
-  title: string,
-  paragraphs: string[]
-): string[] {
-  if (!paragraphs.some(isChapterImageMarker)) {
-    return stripDuplicateChapterTitleCore(title, paragraphs);
-  }
-  const textOnly = paragraphs.filter((p) => !isChapterImageMarker(p));
-  const strippedText = stripDuplicateChapterTitleCore(title, textOnly);
-  const dropCount = textOnly.length - strippedText.length;
-  if (dropCount <= 0) return paragraphs.slice();
-
-  let remaining = dropCount;
-  const result: string[] = [];
-  for (const paragraph of paragraphs) {
-    if (isChapterImageMarker(paragraph)) {
-      result.push(paragraph);
-      continue;
-    }
-    if (remaining > 0) {
-      remaining -= 1;
-      continue;
-    }
-    result.push(paragraph);
-  }
-  return result;
-}
-
-function isWhitespaceCode(code: number): boolean {
-  return (
-    (code >= 0x09 && code <= 0x0d) ||
-    code === 0x20 ||
-    code === 0xa0 ||
-    code === 0x1680 ||
-    (code >= 0x2000 && code <= 0x200a) ||
-    code === 0x2028 ||
-    code === 0x2029 ||
-    code === 0x202f ||
-    code === 0x205f ||
-    code === 0x3000 ||
-    code === 0xfeff
-  );
-}
-
-function countWordsInText(text: string): number {
-  let count = 0;
-  let inWord = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    const isWs =
-      code === 0x20 ||
-      (code >= 0x09 && code <= 0x0d) ||
-      code === 0xa0 ||
-      code === 0x1680 ||
-      (code >= 0x2000 && code <= 0x200a) ||
-      code === 0x2028 ||
-      code === 0x2029 ||
-      code === 0x202f ||
-      code === 0x205f ||
-      code === 0x3000 ||
-      code === 0xfeff;
-    if (isWs) {
-      inWord = false;
-    } else if (!inWord) {
-      inWord = true;
-      count += 1;
-    }
-  }
-  return count;
-}
-
-function hasAtLeastWords(text: string, minWords: number): boolean {
-  let count = 0;
-  let inWord = false;
-  for (let i = 0; i < text.length; i += 1) {
-    if (isWhitespaceCode(text.charCodeAt(i))) {
-      inWord = false;
-    } else if (!inWord) {
-      inWord = true;
-      count += 1;
-      if (count >= minWords) return true;
-    }
-  }
-  return false;
-}
-
-function countWords(paragraphs: string[]): number {
-  let count = 0;
-  for (const paragraph of paragraphs) {
-    if (isChapterImageMarker(paragraph)) continue;
-    count += countWordsInText(paragraph);
-  }
-  return count;
-}
-
-export function stripSpamLines(lines: string[]): {
-  cleaned: string[];
-  removedCount: number;
-} {
-  const cleaned: string[] = [];
-  let removedCount = 0;
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed) {
-      cleaned.push("");
-      continue;
-    }
-
-    const isSpam = SPAM_PATTERN.test(trimmed);
-    if (isSpam) {
-      removedCount += 1;
-      continue;
-    }
-
-    cleaned.push(trimmed);
-  }
-
-  return { cleaned, removedCount };
-}
 
 function splitParagraphs(lines: string[]): string[] {
   const paragraphs: string[] = [];
@@ -442,10 +102,7 @@ export function parseTxtToChapters(
         preambleLines = [];
       } else {
         const chapterTitle = currentTitle || `Chương ${chapters.length + 1}`;
-        const paragraphs = stripDuplicateChapterTitle(
-          chapterTitle,
-          splitParagraphs(currentLines)
-        );
+        const paragraphs = stripDuplicateChapterTitle(chapterTitle, splitParagraphs(currentLines));
         if (paragraphs.length > 0) {
           chapters.push({
             index: chapters.length + 1,
@@ -466,10 +123,7 @@ export function parseTxtToChapters(
 
   if (hasFoundHeading) {
     const chapterTitle = currentTitle || `Chương ${chapters.length + 1}`;
-    const paragraphs = stripDuplicateChapterTitle(
-      chapterTitle,
-      splitParagraphs(currentLines)
-    );
+    const paragraphs = stripDuplicateChapterTitle(chapterTitle, splitParagraphs(currentLines));
     if (paragraphs.length > 0) {
       chapters.push({
         index: chapters.length + 1,
@@ -525,12 +179,8 @@ function decodeXmlEntities(text: string): string {
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (match, num) =>
-      decodeNumericCodePoint(Number(num), match)
-    )
-    .replace(/&#x([0-9a-f]+);/gi, (match, hex) =>
-      decodeNumericCodePoint(parseInt(hex, 16), match)
-    );
+    .replace(/&#(\d+);/g, (match, num) => decodeNumericCodePoint(Number(num), match))
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex) => decodeNumericCodePoint(parseInt(hex, 16), match));
 }
 
 function extractTagText(xml: string, tagName: string): string | undefined {
@@ -656,11 +306,7 @@ function isExcludedFilenameOrId(hrefOrPath: string, itemId = ""): boolean {
   return false;
 }
 
-function setTocLabelIfBetter(
-  map: Map<string, string>,
-  resolvedPath: string,
-  label: string
-): void {
+function setTocLabelIfBetter(map: Map<string, string>, resolvedPath: string, label: string): void {
   const cleanLabel = label.replace(/\s+/g, " ").trim();
   if (!cleanLabel) return;
   const key = resolvedPath.toLowerCase();
@@ -670,10 +316,7 @@ function setTocLabelIfBetter(
     return;
   }
   // Prefer a chapter heading label with subtitle over a bare/generic label
-  if (
-    !CHAPTER_HEADING_REGEX.test(existing) &&
-    CHAPTER_HEADING_REGEX.test(cleanLabel)
-  ) {
+  if (!CHAPTER_HEADING_REGEX.test(existing) && CHAPTER_HEADING_REGEX.test(cleanLabel)) {
     map.set(key, cleanLabel);
   } else if (
     BARE_CHAPTER_LABEL_REGEX.test(existing) &&
@@ -762,11 +405,7 @@ function isTocLikeHtml(bodyHtml: string, rawLines: string[]): boolean {
     for (const line of rawLines) {
       if (line.length <= 120 && TOC_ENTRY_LINE_REGEX.test(line)) {
         tocEntryCount += 1;
-      } else if (
-        !hasNarrative &&
-        !isChapterImageMarker(line) &&
-        hasAtLeastWords(line, 18)
-      ) {
+      } else if (!hasNarrative && !isChapterImageMarker(line) && hasAtLeastWords(line, 18)) {
         hasNarrative = true;
       }
     }
@@ -790,14 +429,7 @@ function isNonChapterEpubPage(params: {
   suggestedTitle: string;
   suggestedAuthor?: string;
 }): boolean {
-  const {
-    rawHtml,
-    parsed,
-    tocLabel,
-    cleanedParagraphs,
-    suggestedTitle,
-    suggestedAuthor,
-  } = params;
+  const { rawHtml, parsed, tocLabel, cleanedParagraphs, suggestedTitle, suggestedAuthor } = params;
 
   // 1) Semantic epub:type on <body> or <nav epub:type="toc">
   if (
@@ -824,9 +456,7 @@ function isNonChapterEpubPage(params: {
       parsed.headingTitle,
       tocLabel,
       !parsed.headingTitle ? parsed.headTitle : undefined,
-      cleanedParagraphs[0] && cleanedParagraphs[0].length <= 60
-        ? cleanedParagraphs[0]
-        : undefined,
+      cleanedParagraphs[0] && cleanedParagraphs[0].length <= 60 ? cleanedParagraphs[0] : undefined,
     ].filter((value): value is string => Boolean(value));
 
     for (const candidate of headingCandidates) {
@@ -845,18 +475,13 @@ function isNonChapterEpubPage(params: {
 
   if (metadataLineCount > 0) {
     const normBookTitle = normalizeTitleForCompare(suggestedTitle);
-    const normAuthor = suggestedAuthor
-      ? normalizeTitleForCompare(suggestedAuthor)
-      : "";
+    const normAuthor = suggestedAuthor ? normalizeTitleForCompare(suggestedAuthor) : "";
     const nonMetadataLines: string[] = [];
 
     for (const line of parsed.lines) {
       if (METADATA_LINE_REGEX.test(line)) continue;
       const normLine = normalizeTitleForCompare(line);
-      if (
-        normLine &&
-        (normLine === normBookTitle || (normAuthor && normLine === normAuthor))
-      ) {
+      if (normLine && (normLine === normBookTitle || (normAuthor && normLine === normAuthor))) {
         continue;
       }
       if (SPAM_PATTERNS.some((pattern) => pattern.test(line))) {
@@ -879,8 +504,7 @@ function isNonChapterEpubPage(params: {
 
   // 5) Standalone volume / part divider page (e.g. "Quyển 1: Khởi Nguyên")
   if (!hasExplicitChapterHeading) {
-    const primaryLabel =
-      parsed.headingTitle || tocLabel || cleanedParagraphs[0] || "";
+    const primaryLabel = parsed.headingTitle || tocLabel || cleanedParagraphs[0] || "";
     if (
       primaryLabel &&
       VOLUME_DIVIDER_REGEX.test(primaryLabel) &&
@@ -904,14 +528,8 @@ function resolveEpubChapterTitle(params: {
   firstParagraph?: string;
   suggestedTitle: string;
 }): string {
-  const {
-    chapterIndex,
-    headingTitle,
-    headTitle,
-    tocLabel,
-    firstParagraph,
-    suggestedTitle,
-  } = params;
+  const { chapterIndex, headingTitle, headTitle, tocLabel, firstParagraph, suggestedTitle } =
+    params;
   const normBookTitle = normalizeTitleForCompare(suggestedTitle);
 
   const isUsable = (candidate?: string): candidate is string => {
@@ -932,9 +550,7 @@ function resolveEpubChapterTitle(params: {
   const candidates = [
     headingTitle,
     tocLabel,
-    firstParagraph && CHAPTER_HEADING_REGEX.test(firstParagraph)
-      ? firstParagraph
-      : undefined,
+    firstParagraph && CHAPTER_HEADING_REGEX.test(firstParagraph) ? firstParagraph : undefined,
     headTitle,
   ].filter(isUsable);
 
@@ -1007,13 +623,9 @@ function parseTagAttributes(attrs: string): Record<string, string> {
   return map;
 }
 
-function findEnclosingHeadLayout(
-  html: string,
-  pos: number
-): ChapterHeadLayout | undefined {
+function findEnclosingHeadLayout(html: string, pos: number): ChapterHeadLayout | undefined {
   const before = html.slice(0, pos);
-  const headOpenRegex =
-    /<div\b[^>]*\bclass=["']([^"']*\bhead\b[^"']*)["'][^>]*>/gi;
+  const headOpenRegex = /<div\b[^>]*\bclass=["']([^"']*\bhead\b[^"']*)["'][^>]*>/gi;
   let lastMatch: RegExpExecArray | null = null;
   let match: RegExpExecArray | null;
   while ((match = headOpenRegex.exec(before)) !== null) {
@@ -1063,9 +675,7 @@ async function injectImageMarkersIntoHtml(params: {
   }
   if (tokens.length === 0) return html;
 
-  const htmlDir = htmlPath.includes("/")
-    ? htmlPath.slice(0, htmlPath.lastIndexOf("/"))
-    : "";
+  const htmlDir = htmlPath.includes("/") ? htmlPath.slice(0, htmlPath.lastIndexOf("/")) : "";
 
   const resolvedTokens = await Promise.all(
     tokens.map(async (token) => {
@@ -1145,9 +755,7 @@ async function extractImageFromCoverHtml(
     html.match(/<image\b[^>]*\b(?:xlink:)?href=["']([^"']+)["']/i);
   if (!imgMatch) return null;
 
-  const htmlDir = htmlPath.includes("/")
-    ? htmlPath.slice(0, htmlPath.lastIndexOf("/"))
-    : "";
+  const htmlDir = htmlPath.includes("/") ? htmlPath.slice(0, htmlPath.lastIndexOf("/")) : "";
   const resolvedImgPath = resolveZipPath(htmlDir, imgMatch[1]);
   const entry = findZipFileCaseInsensitive(zip, resolvedImgPath);
   if (!entry) return null;
@@ -1158,7 +766,8 @@ export async function parseEpubBuffer(
   buffer: ArrayBuffer,
   fallbackTitle = "Truyện EPUB"
 ): Promise<ParsedImportResult> {
-  const zip = await JSZip.loadAsync(buffer);
+  const { default: JSZipRuntime } = await import("jszip");
+  const zip = await JSZipRuntime.loadAsync(buffer);
   let opfPath: string | null = null;
 
   const containerFile = zip.file("META-INF/container.xml");
@@ -1171,9 +780,7 @@ export async function parseEpubBuffer(
   }
 
   if (!opfPath) {
-    const opfEntry = Object.keys(zip.files).find((name) =>
-      name.toLowerCase().endsWith(".opf")
-    );
+    const opfEntry = Object.keys(zip.files).find((name) => name.toLowerCase().endsWith(".opf"));
     opfPath = opfEntry ?? null;
   }
 
@@ -1203,9 +810,7 @@ export async function parseEpubBuffer(
 
   if (opfPath && zip.file(opfPath)) {
     const opfXml = await zip.file(opfPath)!.async("string");
-    const opfDir = opfPath.includes("/")
-      ? opfPath.slice(0, opfPath.lastIndexOf("/"))
-      : "";
+    const opfDir = opfPath.includes("/") ? opfPath.slice(0, opfPath.lastIndexOf("/")) : "";
 
     const titleFromOpf = extractTagText(opfXml, "title");
     const authorFromOpf = extractTagText(opfXml, "creator");
@@ -1246,9 +851,7 @@ export async function parseEpubBuffer(
         const navEntry = findZipFileCaseInsensitive(zip, resolved);
         if (navEntry) {
           const navHtml = await navEntry.async("string");
-          const navDir = resolved.includes("/")
-            ? resolved.slice(0, resolved.lastIndexOf("/"))
-            : "";
+          const navDir = resolved.includes("/") ? resolved.slice(0, resolved.lastIndexOf("/")) : "";
           for (const [k, v] of parseNavTocLabels(navHtml, navDir)) {
             setTocLabelIfBetter(tocLabelByPath, k, v);
           }
@@ -1269,9 +872,7 @@ export async function parseEpubBuffer(
       const ncxEntry = findZipFileCaseInsensitive(zip, ncxPath);
       if (ncxEntry) {
         const ncxXml = await ncxEntry.async("string");
-        const ncxDir = ncxPath.includes("/")
-          ? ncxPath.slice(0, ncxPath.lastIndexOf("/"))
-          : "";
+        const ncxDir = ncxPath.includes("/") ? ncxPath.slice(0, ncxPath.lastIndexOf("/")) : "";
         for (const [k, v] of parseNcxTocLabels(ncxXml, ncxDir)) {
           setTocLabelIfBetter(tocLabelByPath, k, v);
         }
@@ -1379,10 +980,7 @@ export async function parseEpubBuffer(
       if (!idrefMatch) continue;
       const item = manifest.get(idrefMatch[1]);
       if (!item) continue;
-      if (
-        item.mediaType.toLowerCase().includes("html") ||
-        /\.(x?html?|htm)$/i.test(item.href)
-      ) {
+      if (item.mediaType.toLowerCase().includes("html") || /\.(x?html?|htm)$/i.test(item.href)) {
         orderedSpineItems.push({
           id: item.id,
           href: item.href,
@@ -1435,9 +1033,7 @@ export async function parseEpubBuffer(
     const fallbackEntries = Object.keys(zip.files)
       .filter(
         (name) =>
-          !zip.files[name].dir &&
-          /\.(x?html?|htm)$/i.test(name) &&
-          !isExcludedFilenameOrId(name)
+          !zip.files[name].dir && /\.(x?html?|htm)$/i.test(name) && !isExcludedFilenameOrId(name)
       )
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
@@ -1471,9 +1067,7 @@ export async function parseEpubBuffer(
     const parsed = htmlToLines(htmlWithImages);
     const { cleaned, removedCount } = stripSpamLines(parsed.lines);
     const rawParagraphs = splitParagraphs(cleaned);
-    const textParagraphs = rawParagraphs.filter(
-      (paragraph) => !isChapterImageMarker(paragraph)
-    );
+    const textParagraphs = rawParagraphs.filter((paragraph) => !isChapterImageMarker(paragraph));
     const tocLabel = tocLabelByPath.get(lowerPath);
 
     if (
@@ -1500,9 +1094,7 @@ export async function parseEpubBuffer(
     });
 
     const paragraphs = stripDuplicateChapterTitle(resolvedTitle, rawParagraphs);
-    const textOnlyParagraphs = paragraphs.filter(
-      (paragraph) => !isChapterImageMarker(paragraph)
-    );
+    const textOnlyParagraphs = paragraphs.filter((paragraph) => !isChapterImageMarker(paragraph));
     const wordCount = countWords(paragraphs);
     if (textOnlyParagraphs.length === 0 || wordCount < MIN_EPUB_CHAPTER_WORDS) {
       continue;
@@ -1546,9 +1138,7 @@ export async function parseEpubBuffer(
   };
 }
 
-export async function parseImportedFile(
-  file: File
-): Promise<ParsedImportResult | BackupPayload> {
+export async function parseImportedFile(file: File): Promise<ParsedImportResult | BackupPayload> {
   const lowerName = file.name.toLowerCase();
 
   if (lowerName.endsWith(".json")) {
@@ -1611,10 +1201,7 @@ export async function parseImportedFile(
         const { cleaned, removedCount } = stripSpamLines(rawLines);
         removedSpamLines += removedCount;
         const chapterTitle = ch.title?.trim() || `Chương ${chapters.length + 1}`;
-        const paragraphs = stripDuplicateChapterTitle(
-          chapterTitle,
-          splitParagraphs(cleaned)
-        );
+        const paragraphs = stripDuplicateChapterTitle(chapterTitle, splitParagraphs(cleaned));
         if (paragraphs.length === 0) continue;
         chapters.push({
           index: chapters.length + 1,
@@ -1625,8 +1212,7 @@ export async function parseImportedFile(
       }
 
       return {
-        suggestedTitle:
-          obj.title?.trim() || file.name.replace(/\.json$/i, "") || "Truyện JSON",
+        suggestedTitle: obj.title?.trim() || file.name.replace(/\.json$/i, "") || "Truyện JSON",
         suggestedAuthor: obj.author?.trim(),
         suggestedDescription: obj.description?.trim(),
         chapters,

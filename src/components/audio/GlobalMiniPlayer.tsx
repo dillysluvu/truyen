@@ -23,12 +23,7 @@ export function GlobalMiniPlayer() {
     stop,
   } = useTTS();
 
-  if (
-    !isActive ||
-    !activeNovel ||
-    !activeChapter ||
-    pathname.startsWith("/read/")
-  ) {
+  if (!isActive || !activeNovel || !activeChapter || pathname.startsWith("/read/")) {
     return null;
   }
 
@@ -44,8 +39,7 @@ export function GlobalMiniPlayer() {
       <div
         className="flex items-center gap-2.5 rounded-2xl border px-3 py-2 shadow-2xl"
         style={{
-          backgroundColor:
-            "var(--reader-surface-elevated, var(--reader-surface, #222630))",
+          backgroundColor: "var(--reader-surface-elevated, var(--reader-surface, #222630))",
           borderColor:
             "color-mix(in srgb, var(--reader-accent, #CFA25F) 34%, var(--reader-border, #2A2F3A))",
           color: "var(--reader-text, #D4D7DF)",
@@ -100,8 +94,7 @@ export function GlobalMiniPlayer() {
               style={{
                 backgroundColor:
                   "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 16%, transparent))",
-                borderColor:
-                  "color-mix(in srgb, var(--reader-accent, #CFA25F) 28%, transparent)",
+                borderColor: "color-mix(in srgb, var(--reader-accent, #CFA25F) 28%, transparent)",
                 color: "var(--reader-accent, #CFA25F)",
               }}
             >
@@ -112,10 +105,7 @@ export function GlobalMiniPlayer() {
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               {isPlaying && !isLoading && (
-                <span
-                  aria-hidden="true"
-                  className="inline-flex h-3 shrink-0 items-end gap-[2px]"
-                >
+                <span aria-hidden="true" className="inline-flex h-3 shrink-0 items-end gap-[2px]">
                   <span className="mt-eq-bar h-3" />
                   <span className="mt-eq-bar h-2.5" />
                   <span className="mt-eq-bar h-3" />

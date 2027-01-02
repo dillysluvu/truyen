@@ -1,16 +1,5 @@
-import {
-  addBookmark,
-  db,
-  getSettings,
-  saveProgress,
-  saveSettings,
-} from "@/lib/db/database";
-import type {
-  Bookmark,
-  PronunciationRule,
-  ReaderSettings,
-  ReadingProgress,
-} from "@/types/novel";
+import { addBookmark, db, getSettings, saveProgress, saveSettings } from "@/lib/db/database";
+import type { Bookmark, PronunciationRule, ReaderSettings, ReadingProgress } from "@/types/novel";
 
 export const SYNC_PREFIX_PLAIN = "TRUYENAM1:";
 export const SYNC_PREFIX_GZIP = "TRUYENAM1Z:";
@@ -93,9 +82,7 @@ export function sanitizeSettingsForSync(
     }
   }
 
-  return Object.keys(copy).length > 0
-    ? (copy as Partial<SyncSafeSettings>)
-    : undefined;
+  return Object.keys(copy).length > 0 ? (copy as Partial<SyncSafeSettings>) : undefined;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -119,8 +106,7 @@ function base64UrlToBytes(b64url: string): Uint8Array {
     throw new Error("Mã đồng bộ chứa ký tự không hợp lệ.");
   }
   const padded =
-    b64url.replace(/-/g, "+").replace(/_/g, "/") +
-    "=".repeat((4 - (b64url.length % 4)) % 4);
+    b64url.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (b64url.length % 4)) % 4);
 
   if (typeof atob === "function") {
     const binary = atob(padded);
@@ -243,12 +229,8 @@ function sanitizeProgressList(raw: unknown): ReadingProgress[] {
     clean.push({
       novelId: rec.novelId.trim(),
       chapterIndex: Math.floor(chapterIndex),
-      paragraphIndex: Number.isFinite(paragraphIndex)
-        ? Math.max(0, Math.floor(paragraphIndex))
-        : 0,
-      scrollPercent: Number.isFinite(scrollPercent)
-        ? Math.min(100, Math.max(0, scrollPercent))
-        : 0,
+      paragraphIndex: Number.isFinite(paragraphIndex) ? Math.max(0, Math.floor(paragraphIndex)) : 0,
+      scrollPercent: Number.isFinite(scrollPercent) ? Math.min(100, Math.max(0, scrollPercent)) : 0,
       lastReadAt: Number.isFinite(lastReadAt) && lastReadAt > 0 ? lastReadAt : 0,
     });
   }
@@ -276,9 +258,7 @@ function sanitizeBookmarkList(raw: unknown): Bookmark[] {
         typeof rec.chapterTitle === "string"
           ? rec.chapterTitle
           : `Chương ${Math.floor(chapterIndex)}`,
-      paragraphIndex: Number.isFinite(paragraphIndex)
-        ? Math.max(0, Math.floor(paragraphIndex))
-        : 0,
+      paragraphIndex: Number.isFinite(paragraphIndex) ? Math.max(0, Math.floor(paragraphIndex)) : 0,
       excerpt: typeof rec.excerpt === "string" ? rec.excerpt : "",
       note: typeof rec.note === "string" ? rec.note : "",
       createdAt:
@@ -303,18 +283,14 @@ function sanitizePronunciationRules(raw: unknown): PronunciationRule[] {
     clean.push({
       id: typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : "",
       novelId:
-        typeof rec.novelId === "string" && rec.novelId.trim()
-          ? rec.novelId.trim()
-          : undefined,
+        typeof rec.novelId === "string" && rec.novelId.trim() ? rec.novelId.trim() : undefined,
       pattern: rec.pattern.trim(),
       replacement: rec.replacement,
       isRegex: Boolean(rec.isRegex),
       isCaseSensitive: Boolean(rec.isCaseSensitive),
       isEnabled: rec.isEnabled !== false,
-      createdAt:
-        Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
-      updatedAt:
-        Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now(),
+      createdAt: Number.isFinite(createdAt) && createdAt > 0 ? createdAt : Date.now(),
+      updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now(),
     });
   }
   return clean;
@@ -340,9 +316,7 @@ export async function encodeSyncCode(
     exportedAt: input.exportedAt ?? Date.now(),
     progress: sanitizeProgressList(input.progress ?? []),
     bookmarks: sanitizeBookmarkList(input.bookmarks ?? []),
-    ...(input.settings
-      ? { settings: sanitizeSettingsForSync(input.settings) }
-      : {}),
+    ...(input.settings ? { settings: sanitizeSettingsForSync(input.settings) } : {}),
     ...(rules.length > 0 ? { pronunciationRules: rules } : {}),
   };
 
@@ -394,9 +368,7 @@ export async function decodeSyncCode(rawCode: string): Promise<SyncPayload> {
 
   let parsed: unknown;
   try {
-    const jsonText = new TextDecoder("utf-8", { fatal: true }).decode(
-      payloadBytes
-    );
+    const jsonText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
     parsed = JSON.parse(jsonText);
   } catch {
     throw new Error("Mã đồng bộ bị hỏng hoặc không đúng định dạng JSON.");
@@ -413,9 +385,7 @@ export async function decodeSyncCode(rawCode: string): Promise<SyncPayload> {
 
   const progress = sanitizeProgressList(obj.progress);
   const bookmarks = sanitizeBookmarkList(obj.bookmarks);
-  const settings = sanitizeSettingsForSync(
-    obj.settings as Record<string, unknown> | undefined
-  );
+  const settings = sanitizeSettingsForSync(obj.settings as Record<string, unknown> | undefined);
   const pronunciationRules = sanitizePronunciationRules(obj.pronunciationRules);
 
   return {
@@ -472,9 +442,7 @@ export function buildBookmarkDedupeKey(
  * - Settings: updates display/TTS preferences WITHOUT touching local API keys
  * - Novels & chapters: NEVER deleted or modified
  */
-export async function mergeSyncPayload(
-  payload: SyncPayload
-): Promise<SyncMergeResult> {
+export async function mergeSyncPayload(payload: SyncPayload): Promise<SyncMergeResult> {
   let progressMerged = 0;
   let progressSkippedOlder = 0;
   let bookmarksAdded = 0;
@@ -529,17 +497,15 @@ export async function mergeSyncPayload(
   ) {
     const existingRules = await db.pronunciationRules.toArray();
     const existingById = new Map(existingRules.map((r) => [r.id, r]));
-    const existingByKey = new Map(
-      existingRules.map((r) => [buildPronunciationDedupeKey(r), r])
-    );
+    const existingByKey = new Map(existingRules.map((r) => [buildPronunciationDedupeKey(r), r]));
     const toPut: PronunciationRule[] = [];
     for (const incoming of payload.pronunciationRules) {
       const key = buildPronunciationDedupeKey(incoming);
       const prev =
-        (incoming.id ? existingById.get(incoming.id) : undefined) ??
-        existingByKey.get(key);
+        (incoming.id ? existingById.get(incoming.id) : undefined) ?? existingByKey.get(key);
       if (!prev || incoming.updatedAt > prev.updatedAt) {
-        const mergedId = prev?.id || incoming.id || `pr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const mergedId =
+          prev?.id || incoming.id || `pr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         toPut.push({ ...incoming, id: mergedId });
       }
     }

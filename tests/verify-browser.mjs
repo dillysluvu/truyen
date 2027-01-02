@@ -7,8 +7,7 @@ const PROJECT_ROOT = path.resolve(process.cwd());
 const SCREENSHOT_DIR =
   process.env.SCREENSHOT_DIR ||
   "/home/uyvu/.gemini/antigravity-cli/brain/3da83379-6c09-49ac-a2af-e1c43437fe21";
-const CHROMIUM_PATH =
-  process.env.CHROMIUM_PATH || "/usr/bin/chromium-browser";
+const CHROMIUM_PATH = process.env.CHROMIUM_PATH || "/usr/bin/chromium-browser";
 
 const ROUTES = ["/", "/library", "/studio", "/read/muc-than-ky/1"];
 
@@ -87,10 +86,7 @@ function runStaticAudit() {
   const audioFiles = audioDirs.flatMap((d) => collectFilesRecursive(d));
 
   if (audioFiles.length === 0) {
-    recordFail(
-      "Static audio audit",
-      "No files found in src/lib/tts/ or src/components/audio/",
-    );
+    recordFail("Static audio audit", "No files found in src/lib/tts/ or src/components/audio/");
   } else {
     const newAudioViolations = [];
     let hasPlaysInline = false;
@@ -102,9 +98,7 @@ function runStaticAudit() {
         const trimmed = line.trim();
         if (trimmed.startsWith("//") || trimmed.startsWith("*")) return;
         if (/\bnew\s+(?:window\.)?Audio\s*\(/.test(line)) {
-          newAudioViolations.push(
-            `${path.relative(PROJECT_ROOT, filePath)}:${idx + 1}`,
-          );
+          newAudioViolations.push(`${path.relative(PROJECT_ROOT, filePath)}:${idx + 1}`);
         }
       });
       if (/playsInline|playsinline/i.test(content)) {
@@ -115,7 +109,7 @@ function runStaticAudit() {
     if (newAudioViolations.length > 0) {
       recordFail(
         "Static audio audit (no new Audio())",
-        `Found forbidden new Audio() calls at: ${newAudioViolations.join(", ")}`,
+        `Found forbidden new Audio() calls at: ${newAudioViolations.join(", ")}`
       );
     } else {
       recordPass("Static audio audit: zero `new Audio(` calls in TTS/audio modules");
@@ -124,7 +118,7 @@ function runStaticAudit() {
     if (!hasPlaysInline) {
       recordFail(
         "Static audio audit (playsInline)",
-        "No playsInline / playsinline attribute found in src/lib/tts/ or src/components/audio/",
+        "No playsInline / playsinline attribute found in src/lib/tts/ or src/components/audio/"
       );
     } else {
       recordPass("Static audio audit: playsInline attribute configured on singleton audio");
@@ -137,20 +131,18 @@ function runStaticAudit() {
     ...collectFilesRecursive(path.join(PROJECT_ROOT, "src", "components")),
     ...collectFilesRecursive(path.join(PROJECT_ROOT, "src", "app")),
   ];
-  const combinedSource = cssAndCompFiles
-    .map((f) => fs.readFileSync(f, "utf8"))
-    .join("\n");
+  const combinedSource = cssAndCompFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 
   const hasSafeTop = combinedSource.includes("safe-area-inset-top");
   const hasSafeBottom = combinedSource.includes("safe-area-inset-bottom");
   if (!hasSafeTop || !hasSafeBottom) {
     recordFail(
       "Safe-area static audit",
-      `Missing env(safe-area-inset-top)=${hasSafeTop}, env(safe-area-inset-bottom)=${hasSafeBottom}`,
+      `Missing env(safe-area-inset-top)=${hasSafeTop}, env(safe-area-inset-bottom)=${hasSafeBottom}`
     );
   } else {
     recordPass(
-      "Safe-area static audit: env(safe-area-inset-top) and env(safe-area-inset-bottom) present",
+      "Safe-area static audit: env(safe-area-inset-top) and env(safe-area-inset-bottom) present"
     );
   }
 }
@@ -170,7 +162,7 @@ function isValidMp3Header(bytes) {
 
 async function runTtsApiCheck() {
   const sampleText = encodeURIComponent(
-    "Xin chào, đây là kiểm thử giọng đọc tiếng Việt của Mặc Thanh.",
+    "Xin chào, đây là kiểm thử giọng đọc tiếng Việt của Mặc Thanh."
   );
   const url = `${BASE_URL}/api/tts?text=${sampleText}&voice=vi-VN-HoaiMyNeural&rate=1&pitch=0`;
 
@@ -182,30 +174,21 @@ async function runTtsApiCheck() {
   if (res.status !== 200) {
     recordFail("API /api/tts GET", `Expected 200, got ${res.status}`);
   } else if (!contentType.toLowerCase().includes("audio/mpeg")) {
-    recordFail(
-      "API /api/tts Content-Type",
-      `Expected audio/mpeg, got "${contentType}"`,
-    );
+    recordFail("API /api/tts Content-Type", `Expected audio/mpeg, got "${contentType}"`);
   } else if (!acceptRanges.toLowerCase().includes("bytes")) {
-    recordFail(
-      "API /api/tts Accept-Ranges",
-      `Expected bytes, got "${acceptRanges}"`,
-    );
+    recordFail("API /api/tts Accept-Ranges", `Expected bytes, got "${acceptRanges}"`);
   } else if (buf.byteLength <= 500) {
-    recordFail(
-      "API /api/tts payload size",
-      `Expected > 500 bytes, got ${buf.byteLength}`,
-    );
+    recordFail("API /api/tts payload size", `Expected > 500 bytes, got ${buf.byteLength}`);
   } else if (!isValidMp3Header(buf)) {
     recordFail(
       "API /api/tts MP3 header",
       `Invalid MP3 magic bytes: ${Array.from(buf.slice(0, 8))
         .map((b) => b.toString(16).padStart(2, "0"))
-        .join(" ")}`,
+        .join(" ")}`
     );
   } else {
     recordPass(
-      `API /api/tts GET: 200 audio/mpeg, Accept-Ranges: bytes, ${buf.byteLength} valid MP3 bytes`,
+      `API /api/tts GET: 200 audio/mpeg, Accept-Ranges: bytes, ${buf.byteLength} valid MP3 bytes`
     );
   }
 
@@ -219,33 +202,24 @@ async function runTtsApiCheck() {
   const rangeBuf = new Uint8Array(await rangeRes.arrayBuffer());
 
   if (rangeRes.status !== 206 && rangeRes.status !== 200) {
-    recordFail(
-      "API /api/tts Range request",
-      `Expected 206 (or 200), got ${rangeRes.status}`,
-    );
+    recordFail("API /api/tts Range request", `Expected 206 (or 200), got ${rangeRes.status}`);
   } else if (!rangeContentType.toLowerCase().includes("audio/mpeg")) {
-    recordFail(
-      "API /api/tts Range Content-Type",
-      `Expected audio/mpeg, got "${rangeContentType}"`,
-    );
+    recordFail("API /api/tts Range Content-Type", `Expected audio/mpeg, got "${rangeContentType}"`);
   } else if (!rangeAcceptRanges.toLowerCase().includes("bytes")) {
-    recordFail(
-      "API /api/tts Range Accept-Ranges",
-      `Expected bytes, got "${rangeAcceptRanges}"`,
-    );
+    recordFail("API /api/tts Range Accept-Ranges", `Expected bytes, got "${rangeAcceptRanges}"`);
   } else if (rangeRes.status === 206 && !contentRange.startsWith("bytes 0-")) {
     recordFail(
       "API /api/tts Range Content-Range",
-      `Unexpected Content-Range header: "${contentRange}"`,
+      `Unexpected Content-Range header: "${contentRange}"`
     );
   } else if (rangeBuf.byteLength < 500 || !isValidMp3Header(rangeBuf)) {
     recordFail(
       "API /api/tts Range MP3 bytes",
-      `Received ${rangeBuf.byteLength} bytes, validHeader=${isValidMp3Header(rangeBuf)}`,
+      `Received ${rangeBuf.byteLength} bytes, validHeader=${isValidMp3Header(rangeBuf)}`
     );
   } else {
     recordPass(
-      `API /api/tts Range: HTTP ${rangeRes.status} (${contentRange || "full"}), ${rangeBuf.byteLength} valid MP3 bytes`,
+      `API /api/tts Range: HTTP ${rangeRes.status} (${contentRange || "full"}), ${rangeBuf.byteLength} valid MP3 bytes`
     );
   }
 }
@@ -261,15 +235,12 @@ async function waitForPageReady(page, route) {
           const paragraphs = document.querySelectorAll("article p, main p");
           return paragraphs.length >= 3;
         },
-        { timeout: 15000 },
+        { timeout: 15000 }
       )
       .catch(() => {});
   } else {
     await page
-      .waitForFunction(
-        () => (document.body.innerText || "").trim().length > 40,
-        { timeout: 15000 },
-      )
+      .waitForFunction(() => (document.body.innerText || "").trim().length > 40, { timeout: 15000 })
       .catch(() => {});
   }
   await page.waitForTimeout(450);
@@ -323,16 +294,12 @@ async function checkRouteMetrics(page, vp, route) {
     }
 
     const viewportMeta =
-      document
-        .querySelector('meta[name="viewport"]')
-        ?.getAttribute("content") || "";
+      document.querySelector('meta[name="viewport"]')?.getAttribute("content") || "";
 
-    const audioElements = Array.from(document.querySelectorAll("audio")).map(
-      (a) => ({
-        playsInline: Boolean(a.playsInline || a.hasAttribute("playsinline")),
-        preload: a.preload,
-      }),
-    );
+    const audioElements = Array.from(document.querySelectorAll("audio")).map((a) => ({
+      playsInline: Boolean(a.playsInline || a.hasAttribute("playsinline")),
+      preload: a.preload,
+    }));
 
     return {
       scrollWidth,
@@ -348,18 +315,18 @@ async function checkRouteMetrics(page, vp, route) {
   if (metrics.scrollWidth > metrics.innerWidth) {
     recordFail(
       `${contextLabel} horizontal overflow`,
-      `scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
+      `scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`
     );
   } else {
     recordPass(
-      `${contextLabel} no horizontal overflow (${metrics.scrollWidth} <= ${metrics.innerWidth})`,
+      `${contextLabel} no horizontal overflow (${metrics.scrollWidth} <= ${metrics.innerWidth})`
     );
   }
 
   if (metrics.smallInputs.length > 0) {
     recordFail(
       `${contextLabel} iOS input font-size >= 16px`,
-      `Found inputs < 16px: ${JSON.stringify(metrics.smallInputs)}`,
+      `Found inputs < 16px: ${JSON.stringify(metrics.smallInputs)}`
     );
   } else {
     recordPass(`${contextLabel} all visible form controls >= 16px`);
@@ -368,7 +335,7 @@ async function checkRouteMetrics(page, vp, route) {
   if (!metrics.cssHasSafeTop || !metrics.cssHasSafeBottom) {
     recordFail(
       `${contextLabel} runtime CSS safe-area rules`,
-      `cssHasSafeTop=${metrics.cssHasSafeTop}, cssHasSafeBottom=${metrics.cssHasSafeBottom}`,
+      `cssHasSafeTop=${metrics.cssHasSafeTop}, cssHasSafeBottom=${metrics.cssHasSafeBottom}`
     );
   } else {
     recordPass(`${contextLabel} runtime CSS includes safe-area-inset rules`);
@@ -377,7 +344,7 @@ async function checkRouteMetrics(page, vp, route) {
   if (!metrics.viewportMeta.includes("viewport-fit=cover")) {
     recordFail(
       `${contextLabel} viewport meta`,
-      `Missing viewport-fit=cover in "${metrics.viewportMeta}"`,
+      `Missing viewport-fit=cover in "${metrics.viewportMeta}"`
     );
   } else {
     recordPass(`${contextLabel} viewport-fit=cover set`);
@@ -386,15 +353,12 @@ async function checkRouteMetrics(page, vp, route) {
   if (metrics.audioElements.length > 1) {
     recordFail(
       `${contextLabel} singleton <audio>`,
-      `Expected <= 1 <audio> element, found ${metrics.audioElements.length}`,
+      `Expected <= 1 <audio> element, found ${metrics.audioElements.length}`
     );
-  } else if (
-    metrics.audioElements.length === 1 &&
-    !metrics.audioElements[0].playsInline
-  ) {
+  } else if (metrics.audioElements.length === 1 && !metrics.audioElements[0].playsInline) {
     recordFail(
       `${contextLabel} <audio playsInline>`,
-      "Single <audio> element is missing playsInline attribute",
+      "Single <audio> element is missing playsInline attribute"
     );
   }
 }
@@ -409,7 +373,7 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
       ? preferredTrigger
       : page
           .locator(
-            'button[aria-label*="Nghe" i]:visible, button:has-text("Nghe"):visible, button[aria-label*="Audio" i]:visible',
+            'button[aria-label*="Nghe" i]:visible, button:has-text("Nghe"):visible, button[aria-label*="Audio" i]:visible'
           )
           .first();
 
@@ -426,16 +390,14 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
     const els = Array.from(document.querySelectorAll("audio"));
     return {
       count: els.length,
-      allPlaysInline: els.every(
-        (el) => Boolean(el.playsInline || el.hasAttribute("playsinline")),
-      ),
+      allPlaysInline: els.every((el) => Boolean(el.playsInline || el.hasAttribute("playsinline"))),
     };
   });
 
   if (audioAudit.count !== 1 || !audioAudit.allPlaysInline) {
     recordFail(
       `${label} DOM <audio playsInline>`,
-      `Expected 1 persistent <audio playsInline>, got count=${audioAudit.count}, allPlaysInline=${audioAudit.allPlaysInline}`,
+      `Expected 1 persistent <audio playsInline>, got count=${audioAudit.count}, allPlaysInline=${audioAudit.allPlaysInline}`
     );
   } else {
     recordPass(`${label} DOM has exactly 1 persistent <audio playsInline>`);
@@ -454,8 +416,8 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
     // Identify visible fixed bottom mini-player element
     const fixedCandidates = Array.from(
       document.querySelectorAll(
-        '[data-testid="mini-player"], [role="region"][aria-label*="nghe" i], [role="region"][aria-label*="audio" i], aside, div, footer',
-      ),
+        '[data-testid="mini-player"], [role="region"][aria-label*="nghe" i], [role="region"][aria-label*="audio" i], aside, div, footer'
+      )
     ).filter((el) => {
       const style = window.getComputedStyle(el);
       if (style.position !== "fixed" && style.position !== "sticky") return false;
@@ -474,8 +436,7 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
     let miniPlayer =
       document.querySelector('[data-testid="mini-player"]') ||
       fixedCandidates.sort(
-        (a, b) =>
-          a.getBoundingClientRect().top - b.getBoundingClientRect().top,
+        (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top
       )[0] ||
       null;
 
@@ -483,24 +444,18 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
 
     // Last story paragraph inside article/main
     const storyParagraphs = Array.from(
-      document.querySelectorAll(
-        "article p, [data-paragraph-index], main p",
-      ),
+      document.querySelectorAll("article p, [data-paragraph-index], main p")
     ).filter((el) => {
       const r = el.getBoundingClientRect();
       return r.height > 10 && (el.textContent || "").trim().length > 20;
     });
     const lastParagraph =
-      storyParagraphs.length > 0
-        ? storyParagraphs[storyParagraphs.length - 1]
-        : null;
-    const lastParagraphRect = lastParagraph
-      ? lastParagraph.getBoundingClientRect()
-      : null;
+      storyParagraphs.length > 0 ? storyParagraphs[storyParagraphs.length - 1] : null;
+    const lastParagraphRect = lastParagraph ? lastParagraph.getBoundingClientRect() : null;
 
     // End-of-chapter Next Chapter button/link inside <main>
     const nextChapterCandidates = Array.from(
-      document.querySelectorAll("main a, main button"),
+      document.querySelectorAll("main a, main button")
     ).filter((el) => {
       const txt = (el.textContent || "").toLowerCase();
       const aria = (el.getAttribute("aria-label") || "").toLowerCase();
@@ -518,9 +473,7 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
       nextChapterCandidates.length > 0
         ? nextChapterCandidates[nextChapterCandidates.length - 1]
         : null;
-    const nextChapterRect = nextChapterEl
-      ? nextChapterEl.getBoundingClientRect()
-      : null;
+    const nextChapterRect = nextChapterEl ? nextChapterEl.getBoundingClientRect() : null;
 
     // Also verify visible reader bottom toolbar isn't hidden directly underneath a separate MiniPlayer
     // (When unified into a single footer bar, footer === miniPlayer or footer.contains(miniPlayer) is expected.)
@@ -563,13 +516,9 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
       miniFound: Boolean(miniRect),
       miniTop: miniRect ? Math.round(miniRect.top) : null,
       miniBottom: miniRect ? Math.round(miniRect.bottom) : null,
-      lastParagraphBottom: lastParagraphRect
-        ? Math.round(lastParagraphRect.bottom)
-        : null,
+      lastParagraphBottom: lastParagraphRect ? Math.round(lastParagraphRect.bottom) : null,
       nextChapterFound: Boolean(nextChapterRect),
-      nextChapterBottom: nextChapterRect
-        ? Math.round(nextChapterRect.bottom)
-        : null,
+      nextChapterBottom: nextChapterRect ? Math.round(nextChapterRect.bottom) : null,
       footerCoveredByMini,
       footerRectSummary,
       anyParagraphHighlighted,
@@ -587,34 +536,34 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
   ) {
     recordFail(
       `${label} last paragraph visibility`,
-      `Last paragraph bottom (${overlapCheck.lastParagraphBottom}px) is covered by mini-player top (${overlapCheck.miniTop}px)`,
+      `Last paragraph bottom (${overlapCheck.lastParagraphBottom}px) is covered by mini-player top (${overlapCheck.miniTop}px)`
     );
   } else {
     recordPass(
-      `${label} last paragraph clear of mini-player (${overlapCheck.lastParagraphBottom}px <= ${overlapCheck.miniTop}px)`,
+      `${label} last paragraph clear of mini-player (${overlapCheck.lastParagraphBottom}px <= ${overlapCheck.miniTop}px)`
     );
   }
 
   if (!overlapCheck.nextChapterFound) {
     recordFail(
       `${label} Next Chapter button`,
-      "Could not find Next Chapter ('Chương sau') button/link outside mini-player",
+      "Could not find Next Chapter ('Chương sau') button/link outside mini-player"
     );
   } else if (overlapCheck.nextChapterBottom > overlapCheck.miniTop + 2) {
     recordFail(
       `${label} Next Chapter button visibility`,
-      `Next Chapter bottom (${overlapCheck.nextChapterBottom}px) is covered by mini-player top (${overlapCheck.miniTop}px)`,
+      `Next Chapter bottom (${overlapCheck.nextChapterBottom}px) is covered by mini-player top (${overlapCheck.miniTop}px)`
     );
   } else {
     recordPass(
-      `${label} Next Chapter button clear of mini-player (${overlapCheck.nextChapterBottom}px <= ${overlapCheck.miniTop}px)`,
+      `${label} Next Chapter button clear of mini-player (${overlapCheck.nextChapterBottom}px <= ${overlapCheck.miniTop}px)`
     );
   }
 
   if (overlapCheck.footerCoveredByMini) {
     recordFail(
       `${label} reader footer vs mini-player overlap`,
-      `Visible <footer> (${JSON.stringify(overlapCheck.footerRectSummary)}) overlaps active MiniPlayer (top=${overlapCheck.miniTop}px, bottom=${overlapCheck.miniBottom}px)`,
+      `Visible <footer> (${JSON.stringify(overlapCheck.footerRectSummary)}) overlaps active MiniPlayer (top=${overlapCheck.miniTop}px, bottom=${overlapCheck.miniBottom}px)`
     );
   } else {
     recordPass(`${label} reader footer not covered by mini-player`);
@@ -623,7 +572,7 @@ async function verifyMiniPlayerNonOverlap(page, vp) {
   if (overlapCheck.anyParagraphHighlighted) {
     recordFail(
       `${label} no TTS paragraph highlight`,
-      "Expected zero paragraph highlight background while TTS is active",
+      "Expected zero paragraph highlight background while TTS is active"
     );
   } else {
     recordPass(`${label} zero paragraph highlight while TTS is active`);
@@ -680,7 +629,7 @@ async function main() {
         if (!response || response.status() >= 400) {
           recordFail(
             `${vp.name} ${route} HTTP status`,
-            `Received status ${response ? response.status() : "null"}`,
+            `Received status ${response ? response.status() : "null"}`
           );
           continue;
         }
@@ -702,10 +651,7 @@ async function main() {
         }
 
         if (consoleErrors.length > 0) {
-          recordFail(
-            `${vp.name} ${route} console errors`,
-            consoleErrors.join(" | "),
-          );
+          recordFail(`${vp.name} ${route} console errors`, consoleErrors.join(" | "));
         } else {
           recordPass(`${vp.name} ${route} zero console errors`);
         }

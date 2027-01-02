@@ -1,9 +1,6 @@
 import { parseImportedFile } from "@/lib/db/importer";
 import type { BackupPayload, ParsedImportResult } from "@/types/novel";
-import type {
-  ImportWorkerRequest,
-  ImportWorkerResponse,
-} from "./importWorker";
+import type { ImportWorkerRequest, ImportWorkerResponse } from "./importWorker";
 
 const DEFAULT_WORKER_TIMEOUT_MS = 120_000;
 

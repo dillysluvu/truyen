@@ -29,9 +29,9 @@ for (const chapter of result.chapters) {
 hash.update(
   `${result.suggestedTitle ?? ""}\n${result.suggestedAuthor ?? ""}\n${
     result.suggestedDescription ?? ""
-  }\n${result.removedSpamLines}\n${result.sourceType}\n${Object.keys(
-    result.images ?? {}
-  ).join(",")}\n`
+  }\n${result.removedSpamLines}\n${result.sourceType}\n${Object.keys(result.images ?? {}).join(
+    ","
+  )}\n`
 );
 
 console.log(

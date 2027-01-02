@@ -18,9 +18,7 @@ function protectNonBreakingDots(text: string): string {
   // Protect decimal/version numbers like 1.5, 2.0.1, 100.000
   out = out.replace(/(\d)\.(\d)/g, `$1${DOT_PLACEHOLDER}$2`);
   // Protect abbreviations like TP.HCM, Th.S, TS., v.v.
-  out = out.replace(ABBREVIATION_PATTERN, (match) =>
-    match.replace(/\./g, DOT_PLACEHOLDER)
-  );
+  out = out.replace(ABBREVIATION_PATTERN, (match) => match.replace(/\./g, DOT_PLACEHOLDER));
   // Protect single-letter initials followed by dot and uppercase letter (e.g. N.V.A)
   out = out.replace(/(^|[^\p{L}])(\p{Lu})\.(?=\p{Lu})/gu, `$1$2${DOT_PLACEHOLDER}`);
   return out;
@@ -95,8 +93,7 @@ export function splitVietnameseSentences(paragraphs: string[]): TTSSentence[] {
     const protectedText = protectNonBreakingDots(normalized);
 
     // Match sentences ending with . ! ? … ... optionally followed by closing quotes/brackets
-    const sentenceRegex =
-      /[^.!?…]+(?:(?:\.{3}|[.!?…])+[”"»)'’\]]*)?|(?:\.{3}|[.!?…])+[”"»)'’\]]*/g;
+    const sentenceRegex = /[^.!?…]+(?:(?:\.{3}|[.!?…])+[”"»)'’\]]*)?|(?:\.{3}|[.!?…])+[”"»)'’\]]*/g;
 
     const rawMatches = protectedText.match(sentenceRegex) ?? [protectedText];
     const paragraphSentences: string[] = [];
@@ -123,10 +120,7 @@ export function splitVietnameseSentences(paragraphs: string[]): TTSSentence[] {
 
     const totalParagraphChars = Math.max(
       1,
-      paragraphSentences.reduce(
-        (sum, text, idx) => sum + text.length + (idx > 0 ? 1 : 0),
-        0
-      )
+      paragraphSentences.reduce((sum, text, idx) => sum + text.length + (idx > 0 ? 1 : 0), 0)
     );
     let charCursor = 0;
 
@@ -213,10 +207,7 @@ function appendSentenceToChunk(
     const prevSpan = spans[spans.length - 1];
     if (prevSpan && prevSpan.paragraphIndex === sp.paragraphIndex) {
       prevSpan.charLength = shiftedOffset + sp.charLength - prevSpan.charOffset;
-      prevSpan.paragraphEndRatio = Math.max(
-        prevSpan.paragraphEndRatio,
-        sp.paragraphEndRatio
-      );
+      prevSpan.paragraphEndRatio = Math.max(prevSpan.paragraphEndRatio, sp.paragraphEndRatio);
     } else {
       spans.push({
         paragraphIndex: sp.paragraphIndex,
@@ -254,10 +245,8 @@ function sliceParagraphSpans(
 
     const spLen = Math.max(1, sp.charLength);
     const ratioRange = sp.paragraphEndRatio - sp.paragraphStartRatio;
-    const subStartRatio =
-      sp.paragraphStartRatio + ratioRange * ((ovStart - spStart) / spLen);
-    const subEndRatio =
-      sp.paragraphStartRatio + ratioRange * ((ovEnd - spStart) / spLen);
+    const subStartRatio = sp.paragraphStartRatio + ratioRange * ((ovStart - spStart) / spLen);
+    const subEndRatio = sp.paragraphStartRatio + ratioRange * ((ovEnd - spStart) / spLen);
 
     sliced.push({
       paragraphIndex: sp.paragraphIndex,
@@ -293,10 +282,7 @@ export interface ReadingPosition {
  * Resolves the exact target paragraph and intra-paragraph fraction (0..1)
  * corresponding to a normalized audio playback fraction (0..1) within a chunk.
  */
-export function resolveReadingPosition(
-  sentence: TTSSentence,
-  rawFrac: number
-): ReadingPosition {
+export function resolveReadingPosition(sentence: TTSSentence, rawFrac: number): ReadingPosition {
   const frac = Math.min(1, Math.max(0, Number.isFinite(rawFrac) ? rawFrac : 0));
   const spans = sentence.paragraphSpans;
 
@@ -313,8 +299,7 @@ export function resolveReadingPosition(
           Math.max(0, (targetChar - sp.charOffset) / Math.max(1, sp.charLength))
         );
         const localFrac =
-          sp.paragraphStartRatio +
-          (sp.paragraphEndRatio - sp.paragraphStartRatio) * withinSpan;
+          sp.paragraphStartRatio + (sp.paragraphEndRatio - sp.paragraphStartRatio) * withinSpan;
         return {
           paragraphIndex: sp.paragraphIndex,
           localFrac: Math.min(1, Math.max(0, localFrac)),
@@ -363,8 +348,7 @@ export function groupSentencesForTTS(
 
   for (const s of sentences) {
     const last = grouped[grouped.length - 1];
-    const currentLimit =
-      grouped.length === 1 ? effectiveFirstLimit : maxChars;
+    const currentLimit = grouped.length === 1 ? effectiveFirstLimit : maxChars;
     if (
       last &&
       last.paragraphIndex === s.paragraphIndex &&
@@ -404,8 +388,7 @@ export function groupSentencesForProTTS(
 
   for (const s of sentences) {
     const last = grouped[grouped.length - 1];
-    const currentLimit =
-      grouped.length === 1 ? effectiveFirstLimit : maxChars;
+    const currentLimit = grouped.length === 1 ? effectiveFirstLimit : maxChars;
     if (last && last.text.length + 1 + s.text.length <= currentLimit) {
       const lastPara = last.endParagraphIndex ?? last.paragraphIndex;
       const separator = lastPara === s.paragraphIndex ? " " : "\n";

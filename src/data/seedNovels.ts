@@ -9,11 +9,7 @@ function encodeSvgDataUrl(svg: string): string {
 }
 
 function countWords(paragraphs: string[]): number {
-  return paragraphs
-    .join(" ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length;
+  return paragraphs.join(" ").trim().split(/\s+/).filter(Boolean).length;
 }
 
 function createChapter(
@@ -176,7 +172,7 @@ const MUC_THAN_KY_CHAPTERS: Chapter[] = [
     "“Đừng để tâm,” Thọt gia không biết từ lúc nào đã chống nạng gỗ đứng tựa bên khung cửa sổ. Ông chỉ còn một chân, ống quần bên trái buông thõng trống rỗng, nhưng nụ cười trên môi lại luôn mang vẻ bất cần đời. “Đám ma quỷ trong bóng tối Đại Khư đói khát cả ngàn năm nay rồi, thấy hơi người sống tất nhiên sẽ thèm thuồng. Chỉ cần tượng đá chưa tắt lửa, bọn chúng không dám bước qua nửa bước đâu.”",
     "Tần Mục gật đầu, bưng chén thuốc nóng hổi Dược sư vừa rót đưa tới, ngửa cổ uống cạn một hơi. Vị đắng chát xộc thẳng lên mũi, ngay sau đó lại hóa thành một luồng nhiệt ấm áp chảy dọc theo cổ họng, lan tỏa xuống tận đan điền rồi tỏa ra tứ chi. Toàn thân cậu khẽ run lên, từng thớ cơ vừa đau nhức ban chiều bỗng trở nên thư thái lạ thường, như được ngâm mình trong dòng suối ấm.",
     "Đêm hôm ấy, khi cả Tàn Lão Thôn chìm vào giấc ngủ sâu dưới ánh sáng xanh dịu của bốn pho tượng đá, Tần Mục nằm trên chiếc giường gỗ cứng, lắng nghe tiếng Dũng Giang ầm ầm chảy xiết ở đằng xa. Cậu khẽ sờ lên khối ngọc bội cổ đeo trước ngực — kỷ vật duy nhất còn sót lại từ ngày Tư bà bà nhặt được cậu trôi dạt trên dòng sông. Mặt ngọc lạnh lẽo bỗng nhiên hơi ấm lên một chút, tựa như đang đáp lại nhịp đập trái tim của thiếu niên.",
-    "Ngoài kia, sương đêm vẫn cuồn cuộn trôi. Thế giới rộng lớn bên ngoài Đại Khư rốt cuộc trông như thế nào? Vì sao những bậc cao nhân đầy bí ẩn trong Tàn Lão Thôn, người thì mù, người thì điếc, người thì cụt tay gãy chân, lại cùng nhau ẩn cư nơi chốn hoang vu này? Tần Mục nhắm mắt lại, trong lòng thầm nhủ rằng sớm muộn gì cũng có một ngày, cậu sẽ tự mình bước qua màn sương tối kia để đi tìm câu trả lời."
+    "Ngoài kia, sương đêm vẫn cuồn cuộn trôi. Thế giới rộng lớn bên ngoài Đại Khư rốt cuộc trông như thế nào? Vì sao những bậc cao nhân đầy bí ẩn trong Tàn Lão Thôn, người thì mù, người thì điếc, người thì cụt tay gãy chân, lại cùng nhau ẩn cư nơi chốn hoang vu này? Tần Mục nhắm mắt lại, trong lòng thầm nhủ rằng sớm muộn gì cũng có một ngày, cậu sẽ tự mình bước qua màn sương tối kia để đi tìm câu trả lời.",
   ]),
   createChapter("muc-than-ky", 2, "Chương 2: Tàn Lão Thôn và chín vị sư phụ", [
     "Sáng sớm ở Đại Khư, khi tia nắng đầu tiên vừa xé toạc màn sương đêm, cả Tàn Lão Thôn đã rộn ràng tiếng bước chân và tiếng quát tháo luyện công. Bốn pho tượng đá ở bốn góc làng dần thu lại ánh sáng xanh biếc, trở về dáng vẻ im lìm cổ kính như đã đứng ở đó tự ngàn đời.",
@@ -189,7 +185,7 @@ const MUC_THAN_KY_CHAPTERS: Chapter[] = [
     "“Mục nhi, lại đây ăn cơm nắm,” người câm từ lò rèn bước tới, đặt xuống bên cạnh cậu một bọc lá chuối còn ấm nóng và một ống tre đựng nước suối ngọt lành. Ông không nói được, chỉ ra hiệu bằng tay hỏi xem hôm nay cậu đã luyện thông được mấy đường kinh mạch.",
     "Tần Mục mở bọc lá, cắn một miếng cơm nếp dẻo thơm trộn thịt khô, rồi lắc đầu nói thật: “Vẫn chưa phá được Linh Thai bích lũy, Thúc thúc ạ. Dược sư nói thể chất của con thuộc loại Phàm Thể bình thường nhất trong thiên hạ, muốn mở ra Linh Thai để bước vào con đường tu luyện e rằng khó hơn người thường gấp trăm lần.”",
     "Nghe đến hai chữ Phàm Thể, bàn tay thô ráp đầy vết chai sạn của người câm khựng lại một nhịp. Ông nhìn cậu bé hồi lâu, trong đôi mắt vốn lặng như mặt nước giếng cổ bỗng lóe lên một tia sáng kỳ lạ, vừa như thương cảm, lại vừa như mang theo một niềm kiêu hãnh sâu xa nào đó không thể nói thành lời. Ông vỗ nhẹ lên vai Tần Mục, rồi chỉ tay lên bầu trời xanh thẳm phía trên dãy núi cao.",
-    "Tần Mục ngẩng đầu nhìn theo. Trên nền trời trong vắt, từng đám mây trắng đang cuồn cuộn trôi về phương đông. Cậu không hiểu hết ẩn ý trong cái chỉ tay của người câm, nhưng trong lòng bỗng dâng lên một cảm giác rạo rực khó tả. Phàm Thể thì sao chứ? Trong Tàn Lão Thôn này, có ai mà chẳng mang trên mình những khiếm khuyết không thể bù đắp, vậy mà họ vẫn hiên ngang sống sót giữa chốn Đại Khư tử địa suốt bao nhiêu năm qua. Đã là đệ tử của Tàn Lão Thôn, cậu nhất định sẽ tìm ra con đường của riêng mình."
+    "Tần Mục ngẩng đầu nhìn theo. Trên nền trời trong vắt, từng đám mây trắng đang cuồn cuộn trôi về phương đông. Cậu không hiểu hết ẩn ý trong cái chỉ tay của người câm, nhưng trong lòng bỗng dâng lên một cảm giác rạo rực khó tả. Phàm Thể thì sao chứ? Trong Tàn Lão Thôn này, có ai mà chẳng mang trên mình những khiếm khuyết không thể bù đắp, vậy mà họ vẫn hiên ngang sống sót giữa chốn Đại Khư tử địa suốt bao nhiêu năm qua. Đã là đệ tử của Tàn Lão Thôn, cậu nhất định sẽ tìm ra con đường của riêng mình.",
   ]),
   createChapter("muc-than-ky", 3, "Chương 3: Lần đầu vượt sông Dũng Giang", [
     "Cơn mưa đầu mùa trút xuống Đại Khư vào một buổi chiều oi ả, khiến mặt nước Dũng Giang dâng cao cuồn cuộn, đục ngầu bùn đất và cành cây mục. Gió thổi qua khe núi mang theo mùi tanh nồng đặc trưng của thủy quái ẩn mình dưới đáy sâu.",
@@ -203,7 +199,7 @@ const MUC_THAN_KY_CHAPTERS: Chapter[] = [
     "Một con dị cầm lông xanh mỏ sắt lao vụt ra, đôi cánh sải rộng hơn một trượng quật thẳng vào mặt Tần Mục. Trong khoảnh khắc ngàn cân treo sợi tóc, cậu không lùi mà tiến, chân trái đạp mạnh vào gờ đá làm điểm tựa, tay phải rút phắt thanh dao mổ lợn từ thắt lưng ra, chém ngang một đường gọn lỏm theo đúng thế đao Đồ tể vẫn dạy mỗi sáng.",
     "Ánh thép lóe lên giữa màn mưa xám xịt. Một tiếng phập vang lên, con dị cầm kêu thét một tiếng thảm thiết, rơi thẳng xuống dòng Dũng Giang đang cuồn cuộn bên dưới, lập tức bị làn nước đỏ nuốt chửng. Tần Mục thở phào nhẹ nhõm, nhanh tay hái trọn vẹn ba khóm cỏ máu cho vào ống tre đeo sau lưng, rồi tụt nhanh xuống chân núi.",
     "Khi cậu chèo thuyền trở về đến bến cũ của Tàn Lão Thôn, trời đã ngả sang màu tím sẫm của buổi hoàng hôn. Trên bờ, Tư bà bà và Dược sư đang đứng đợi dưới ánh đèn lồng xanh vừa được thắp sáng. Nhìn thấy thiếu niên toàn thân ướt sũng nhưng đôi mắt sáng rực bước lên bờ, khóe môi nứt nẻ của Dược sư khẽ nhếch lên một nụ cười hiếm hoi.",
-    "“Làm tốt lắm, tiểu tử,” ông lão gật đầu nhận lấy ống tre. “Đêm nay, chúng ta sẽ thử phá vỡ cái gọi là Phàm Thể này xem sao.”"
+    "“Làm tốt lắm, tiểu tử,” ông lão gật đầu nhận lấy ống tre. “Đêm nay, chúng ta sẽ thử phá vỡ cái gọi là Phàm Thể này xem sao.”",
   ]),
 ];
 
@@ -218,7 +214,7 @@ const KIEM_LAI_CHAPTERS: Chapter[] = [
     "Trần Bình An gật đầu vâng dạ, cất kỹ ba đồng tiền vào chiếc túi vải nhỏ khâu bên trong vạt áo. Cậu biết rõ thân phận của mình. Trong mắt những vị tiên nhân ngự kiếm bay trên chín tầng mây hay đám quyền quý đến từ các vương triều lớn bên ngoài, một đứa trẻ nghèo hèn ở ngõ Nê Bình như cậu chẳng khác nào hạt bụi bên vệ đường.",
     "Trên đường quay về ngõ, cậu ghé qua sạp hàng của bà lão bán bánh hấp ở đầu chợ, mua hai chiếc bánh ngô còn nóng hổi. Một chiếc cậu bỏ vào bụng cho đỡ đói, chiếc còn lại gói cẩn thận trong lá sen, định bụng mang về chia cho Tống Tập Tân — gã thiếu niên kỳ quặc sống ở căn nhà đối diện với mình, người suốt ngày thích đọc sách thánh hiền nhưng lại thường xuyên bị đói meo vì lười lao động.",
     "Khi bước ngang qua cây cầu đá vòm bắc qua con lạch nhỏ, Trần Bình An tình cờ nhìn thấy một thiếu nữ mặc váy trắng đứng tựa lan can, ánh mắt đang mải mê ngắm nhìn đàn cá chép đỏ bơi lội dưới làn nước trong vắt. Gió thu thổi nhẹ làm dải lụa buộc tóc của nàng khẽ bay lên, dáng vẻ thanh cao thoát tục tựa như bước ra từ bức tranh thủy mặc. Trần Bình An vội vàng cúi đầu bước nhanh qua phía bên kia cầu, không dám nhìn thẳng, sợ đôi giày cỏ lấm bùn của mình làm vấy bẩn khoảng không yên tĩnh ấy.",
-    "Cậu không hề hay biết rằng, ngay khoảnh khắc cậu bước qua cây cầu đá, một giọt sương mai từ trên mái hiên cổ tự phía xa khẽ rơi xuống, vỡ tan trong gió, mang theo một sợi nhân quả mong manh vừa lặng lẽ quấn lấy vận mệnh của cậu thiếu niên nghèo."
+    "Cậu không hề hay biết rằng, ngay khoảnh khắc cậu bước qua cây cầu đá, một giọt sương mai từ trên mái hiên cổ tự phía xa khẽ rơi xuống, vỡ tan trong gió, mang theo một sợi nhân quả mong manh vừa lặng lẽ quấn lấy vận mệnh của cậu thiếu niên nghèo.",
   ]),
   createChapter("kiem-lai", 2, "Chương 2: Đôi giày cỏ và đạo lý trong lòng", [
     "Chiều muộn, ánh nắng nhạt màu đổ dài trên những bức tường đất nứt nẻ của ngõ Nê Bình. Trần Bình An ngồi trên chiếc ghế đẩu thấp trước hiên nhà, tỉ mỉ dùng những sợi rơm vàng óng đã phơi khô kỹ lưỡng để đan một đôi giày cỏ mới.",
@@ -230,7 +226,7 @@ const KIEM_LAI_CHAPTERS: Chapter[] = [
     "“Này, bánh ngô của ngươi,” Trần Bình An rút chiếc bánh bọc lá sen đặt lên bậc thềm, rồi tiếp tục công việc của mình. “Hôm nay bán củi dư được hai đồng, ta mua thêm cho ngươi đấy. Đừng có nhịn đói rồi lại đi trộm táo nhà lão Trương nữa, bị đánh gãy chân thì ta không khiêng nổi ngươi về đâu.”",
     "Tống Tập Tân không khách sáo, cầm lấy chiếc bánh cắn một miếng thật to, vừa nhai vừa lầm bầm: “Biết rồi, lắm lời. À phải rồi, chiều nay ở đầu phố có một lão đạo sĩ râu dài mặc áo xanh rách rưới bày sạp bói toán, cứ nhìn chằm chằm vào hướng ngõ Nê Bình chúng ta. Nếu ngươi có đi ngang qua thì tránh xa lão ta ra một chút, nhìn ánh mắt lão ta cứ gian gian thế nào ấy.”",
     "Trần Bình An khẽ gật đầu ghi nhớ. Cậu hoàn thành nốt mũi đan cuối cùng, cầm đôi giày cỏ mới tinh giơ lên trước ánh hoàng hôn để kiểm tra kỹ lưỡng một lượt rồi mới đặt gọn vào góc nhà.",
-    "Đêm xuống, gió thu thổi xào xạc qua rặng tre sau vườn. Trần Bình An thắp một ngọn đèn dầu nhỏ bằng hạt đậu, lấy ra một mảnh giấy cũ và mẩu than củi, bắt đầu tập viết lại những chữ cái ít ỏi mà cậu học lỏm được từ thầy đồ ở đầu trấn. Từng nét chữ còn nguệch ngoạc, thô kệch, nhưng cậu viết từng nét một vô cùng nắn nót, không hề qua loa. Ngoài kia, ánh trăng lưỡi liềm treo lơ lửng trên đỉnh núi xa xăm, tỏa xuống trần gian thứ ánh sáng lạnh lẽo mà thanh khiết."
+    "Đêm xuống, gió thu thổi xào xạc qua rặng tre sau vườn. Trần Bình An thắp một ngọn đèn dầu nhỏ bằng hạt đậu, lấy ra một mảnh giấy cũ và mẩu than củi, bắt đầu tập viết lại những chữ cái ít ỏi mà cậu học lỏm được từ thầy đồ ở đầu trấn. Từng nét chữ còn nguệch ngoạc, thô kệch, nhưng cậu viết từng nét một vô cùng nắn nót, không hề qua loa. Ngoài kia, ánh trăng lưỡi liềm treo lơ lửng trên đỉnh núi xa xăm, tỏa xuống trần gian thứ ánh sáng lạnh lẽo mà thanh khiết.",
   ]),
   createChapter("kiem-lai", 3, "Chương 3: Ngọn gió từ phương xa thổi tới", [
     "Sáng hôm sau, bầu trời trên trấn nhỏ bỗng nhiên trở nên quang đãng lạ thường, từng tầng mây trắng dạt hết về phía chân trời để lộ ra khoảng không xanh ngắt như ngọc bích. Thế nhưng không khí trong trấn lại mang theo một sự căng thẳng ngầm khó tả, giống như mặt hồ phẳng lặng trước cơn giông lớn.",
@@ -243,7 +239,7 @@ const KIEM_LAI_CHAPTERS: Chapter[] = [
     "“Gió có lớn đến đâu, người đi bộ vẫn phải bước từng bước một, đúng không ạ?” cậu thiếu niên khẽ hỏi lại.",
     "Ánh mắt lão đạo sĩ thoáng hiện vẻ kinh ngạc, sau đó hóa thành nụ cười đầy thâm ý. Ông vung nhẹ nhành trúc trong tay, một làn gió mát lành thoảng qua làm lá khô trên sân miếu bay lả tả. “Đúng vậy, từng bước một. Chậm mà chắc, còn hơn là vội vã chạy nhanh để rồi vấp ngã không gượng dậy nổi. Nhớ lấy câu nói hôm nay của chính ngươi đấy, Trần Bình An.”",
     "Nói dứt lời, thân hình lão đạo sĩ mờ dần rồi biến mất sau làn sương mỏng trên sườn núi, chỉ để lại một chiếc lá trúc xanh biếc rơi nhẹ xuống trước mũi giày của cậu thiếu niên. Trần Bình An ngẩn người đứng nhìn hồi lâu, rồi cẩn thận nhặt chiếc lá trúc ấy kẹp vào túi áo trước ngực.",
-    "Từ ngày hôm đó, dường như có một hạt giống vô hình đã lặng lẽ nảy mầm trong lòng cậu. Dù con đường phía trước có mịt mù sương khói, dù thiên hạ rộng lớn kia đầy rẫy những kiếm khí tung hoành và mưu toan sâu hiểm, cậu thiếu niên ngõ Nê Bình vẫn sẽ cứ mang theo đôi giày cỏ bình dị của mình, từng bước từng bước vững chãi tiến về phía trước."
+    "Từ ngày hôm đó, dường như có một hạt giống vô hình đã lặng lẽ nảy mầm trong lòng cậu. Dù con đường phía trước có mịt mù sương khói, dù thiên hạ rộng lớn kia đầy rẫy những kiếm khí tung hoành và mưu toan sâu hiểm, cậu thiếu niên ngõ Nê Bình vẫn sẽ cứ mang theo đôi giày cỏ bình dị của mình, từng bước từng bước vững chãi tiến về phía trước.",
   ]),
 ];
 
@@ -260,7 +256,7 @@ const DAO_QUY_DI_TIEN_CHAPTERS: Chapter[] = [
     "“Cút ra! Đừng lại gần ta!” Lý Hỏa Vượng gào lên khản cổ, toàn thân gồng cứng chống cự. Nhưng cơ thể gầy gò ốm yếu này căn bản không có chút sức lực nào. Ngay khoảnh khắc gã đạo sĩ bóp chặt lấy hàm dưới của hắn định đổ thứ nước đen ngòm kia vào miệng, tiếng chuông đồng ngoài hiên bỗng nhiên rung lên dữ dội không có gió.",
     "Keng... keng... keng!",
     "Âm thanh thanh thúy mà quỷ dị ấy như xuyên thẳng vào đại não Lý Hỏa Vượng. Trong một khoảnh khắc chớp nhoáng, hình ảnh căn phòng đá tối tăm trước mắt bỗng chốc nhòe đi, thay vào đó là ánh đèn huỳnh quang trắng xóa và giọng nói dịu dàng của bác sĩ Vương: “Lý Hỏa Vượng, thả lỏng nào, mọi thứ em thấy chỉ là ảo giác thôi, em đang rất an toàn...”",
-    "Thế nhưng chỉ nửa giây sau, cơn đau rát bỏng nơi cổ họng lại kéo hắn giật ngược trở về với mùi máu tanh nồng của Thanh Phong Quan. Lý Hỏa Vượng trợn tròn mắt, mồ hôi lạnh túa ra ướt đẫm lưng áo. Hắn hiểu ra một sự thật kinh hoàng: nếu muốn sống sót thoát khỏi nơi quỷ quái này, hoặc muốn tìm ra chân tướng thực sự của hai thế giới, hắn tuyệt đối không thể chờ đợi sự cứu rỗi từ bất kỳ ai."
+    "Thế nhưng chỉ nửa giây sau, cơn đau rát bỏng nơi cổ họng lại kéo hắn giật ngược trở về với mùi máu tanh nồng của Thanh Phong Quan. Lý Hỏa Vượng trợn tròn mắt, mồ hôi lạnh túa ra ướt đẫm lưng áo. Hắn hiểu ra một sự thật kinh hoàng: nếu muốn sống sót thoát khỏi nơi quỷ quái này, hoặc muốn tìm ra chân tướng thực sự của hai thế giới, hắn tuyệt đối không thể chờ đợi sự cứu rỗi từ bất kỳ ai.",
   ]),
   createChapter("dao-quy-di-tien", 2, "Chương 2: Lò luyện đan của Đan Dương Tử", [
     "Ba ngày sau cái đêm kinh hoàng ấy, Lý Hỏa Vượng được tháo dây trói để bắt đầu công việc của một kẻ tạp dịch thấp kém nhất trong Thanh Phong Quan: ngày đêm trông chừng ngọn lửa dưới đáy lò luyện đan của sư phụ Đan Dương Tử.",
@@ -271,7 +267,7 @@ const DAO_QUY_DI_TIEN_CHAPTERS: Chapter[] = [
     "“Vâng, sư phụ,” Lý Hỏa Vượng cúi gằm mặt, cung kính đáp lời, trong lòng lại lạnh toát. Hắn biết mỗi lần khai lò lấy đan, Đan Dương Tử đều cần thử nghiệm dược tính trên một người sống. Và trong số vài tên đệ tử gầy yếu còn sót lại ở Thanh Phong Quan, hắn chính là kẻ dễ bị lôi ra làm vật thí nghiệm nhất.",
     "Bàn tay hắn khẽ siết chặt thanh củi khô, đầu óc xoay chuyển điên cuồng. Nếu tối nay thực sự bị ép nuốt thứ đan dược quái dị kia, liệu hắn sẽ chết thảm ngay tại chỗ, hay sẽ bị biến thành một con quái vật không ra người không ra quỷ như mấy tên sư huynh đứng canh ngoài cổng?",
     "Đúng lúc đó, một cơn chóng mặt dữ dội lại ập đến. Trước mắt Lý Hỏa Vượng, bức tường đá của đạo quan bỗng rạn nứt như mặt gương vỡ, để lộ ra hình ảnh cô bạn học Dương Na đang đứng bên ngoài phòng bệnh cầm bó hoa hướng dương, đôi mắt đỏ hoe nhìn hắn đầy lo lắng. Nhưng rồi tiếng lửa nổ lép bép trong lò đồng lại lập tức xé tan ảo ảnh ấy.",
-    "Lý Hỏa Vượng cắn mạnh vào đầu lưỡi mình. Vị máu tanh mặn chát tràn ra trong miệng giúp đầu óc hắn tỉnh táo trở lại ngay lập tức. Không được phép gục ngã! Dù thế giới này là thật hay chỉ là cơn ác mộng điên loạn trong tâm trí, hắn vẫn phải nắm lấy cơ hội sống sót duy nhất trong đêm nay. Khi Đan Dương Tử khai lò và mất tập trung nhất, đó chính là lúc hắn phải hành động."
+    "Lý Hỏa Vượng cắn mạnh vào đầu lưỡi mình. Vị máu tanh mặn chát tràn ra trong miệng giúp đầu óc hắn tỉnh táo trở lại ngay lập tức. Không được phép gục ngã! Dù thế giới này là thật hay chỉ là cơn ác mộng điên loạn trong tâm trí, hắn vẫn phải nắm lấy cơ hội sống sót duy nhất trong đêm nay. Khi Đan Dương Tử khai lò và mất tập trung nhất, đó chính là lúc hắn phải hành động.",
   ]),
   createChapter("dao-quy-di-tien", 3, "Chương 3: Đêm khai lò và ranh giới điên cuồng", [
     "Nửa đêm, bầu trời bên ngoài Thanh Phong Quan tối đen như mực, chỉ có vầng trăng khuyết mang sắc đỏ quái dị treo lơ lửng trên ngọn cây khô héo. Từng đợt gió lạnh thổi qua khe cửa gỗ phát ra tiếng rít ghê rợn.",
@@ -283,7 +279,7 @@ const DAO_QUY_DI_TIEN_CHAPTERS: Chapter[] = [
     "Đan Dương Tử hoàn toàn không ngờ một kẻ tạp dịch yếu ớt bình thường lại dám ra tay phản kháng. Tiếng phập vang lên khô khốc. Máu tươi nóng hổi bắn tung tóe lên mặt Lý Hỏa Vượng. Nhưng thứ khiến hắn rùng mình kinh hãi là Đan Dương Tử dù bị đâm xuyên cổ vẫn không hề ngã xuống ngay, trái lại, lão còn nở một nụ cười quái dị đến rợn người.",
     "“Tốt... tốt lắm... tâm ma đủ nặng, sát khí đủ dày... ngươi mới thực sự là dược dẫn hoàn hảo nhất...”",
     "Lý Hỏa Vượng không dám nán lại thêm một giây nào nữa. Hắn rút phắt con dao ra, xoay người tung cước đạp văng tên đạo sĩ mặt rỗ đang lao tới cản đường, rồi chạy thục mạng về phía cánh cổng gỗ lớn của Thanh Phong Quan. Phía sau lưng hắn, tiếng gào thét điên loạn của Đan Dương Tử và tiếng chuông đồng rung lên dồn dập hòa quyện vào nhau thành một bản giao hưởng của địa ngục.",
-    "Đẩy tung cánh cổng nặng nề, Lý Hỏa Vượng lao ra ngoài màn đêm lạnh giá. Dưới ánh trăng đỏ rực, con đường núi gập ghềnh trải dài về phía vực sâu tối thẳm. Hắn vừa chạy vừa thở dốc, máu trên mặt hòa lẫn với mồ hôi lạnh, nhưng trong đôi mắt đen láy kia lại bùng lên một ngọn lửa bướng bỉnh chưa từng có. Dù phía trước là vực thẳm hay là một thế giới điên rồ hơn nữa, Lý Hỏa Vượng cũng sẽ tự tay xé toạc nó để tìm đường trở về."
+    "Đẩy tung cánh cổng nặng nề, Lý Hỏa Vượng lao ra ngoài màn đêm lạnh giá. Dưới ánh trăng đỏ rực, con đường núi gập ghềnh trải dài về phía vực sâu tối thẳm. Hắn vừa chạy vừa thở dốc, máu trên mặt hòa lẫn với mồ hôi lạnh, nhưng trong đôi mắt đen láy kia lại bùng lên một ngọn lửa bướng bỉnh chưa từng có. Dù phía trước là vực thẳm hay là một thế giới điên rồ hơn nữa, Lý Hỏa Vượng cũng sẽ tự tay xé toạc nó để tìm đường trở về.",
   ]),
 ];
 

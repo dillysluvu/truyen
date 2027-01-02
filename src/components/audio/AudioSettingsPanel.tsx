@@ -58,7 +58,12 @@ import {
   saveFavoriteVoices,
   setNovelVoiceBinding,
 } from "@/lib/tts/voicePreferences";
-import { GeminiVoiceStudioModal } from "./GeminiVoiceStudioModal";
+import dynamic from "next/dynamic";
+
+const GeminiVoiceStudioModal = dynamic(
+  () => import("./GeminiVoiceStudioModal").then((m) => m.GeminiVoiceStudioModal),
+  { ssr: false }
+);
 
 const PRESET_SPEEDS = [0.9, 1.0, 1.1, 1.25, 1.5];
 const PRESET_TIMERS = [15, 30, 45, 60];
@@ -80,14 +85,7 @@ const REGION_LABELS = {
   "quoc-te": "Giọng quốc tế",
 } as const;
 
-type VoiceCategoryFilter =
-  | "all"
-  | "native"
-  | "bac"
-  | "nam"
-  | "ai"
-  | "pro"
-  | "favorite";
+type VoiceCategoryFilter = "all" | "native" | "bac" | "nam" | "ai" | "pro" | "favorite";
 
 const AMBIENT_MODES: Array<{
   id: AmbientSoundMode;
@@ -144,9 +142,7 @@ function formatCountdown(totalSeconds: number): string {
   const mins = Math.floor((totalSeconds % 3600) / 60);
   const secs = totalSeconds % 60;
   if (hrs > 0) {
-    return `${hrs}:${mins.toString().padStart(2, "0")}:${secs
-      .toString()
-      .padStart(2, "0")}`;
+    return `${hrs}:${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
   }
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
@@ -183,8 +179,7 @@ export function AudioSettingsPanel() {
     if (!isActive) return;
     const candidates = VIETNAMESE_NEURAL_VOICES.filter(
       (voice) =>
-        (voice.engine === "tiktok" || voice.engine === "edge") &&
-        voice.id !== settings.voiceId
+        (voice.engine === "tiktok" || voice.engine === "edge") && voice.id !== settings.voiceId
     );
     const prioritized = [
       ...candidates.filter((v) => v.engine === "tiktok"),
@@ -195,9 +190,9 @@ export function AudioSettingsPanel() {
     }
   }, [isActive, settings.voiceId, prewarmVoiceForCurrentChunk]);
 
-  const [customGeminiVoices, setCustomGeminiVoices] = useState<
-    CustomGeminiVoice[]
-  >(() => loadCustomGeminiVoices());
+  const [customGeminiVoices, setCustomGeminiVoices] = useState<CustomGeminiVoice[]>(() =>
+    loadCustomGeminiVoices()
+  );
   const [studioModalOpen, setStudioModalOpen] = useState(false);
 
   useEffect(() => {
@@ -206,10 +201,7 @@ export function AudioSettingsPanel() {
     };
     window.addEventListener("truyenam:custom-voices-updated", syncCustomVoices);
     return () => {
-      window.removeEventListener(
-        "truyenam:custom-voices-updated",
-        syncCustomVoices
-      );
+      window.removeEventListener("truyenam:custom-voices-updated", syncCustomVoices);
     };
   }, []);
 
@@ -225,27 +217,16 @@ export function AudioSettingsPanel() {
   const pitchSupported = isEdgeSelected;
 
   const [customMinutes, setCustomMinutes] = useState("20");
-  const [genderFilter, setGenderFilter] = useState<"all" | "female" | "male">(
-    "all"
-  );
-  const [categoryFilter, setCategoryFilter] =
-    useState<VoiceCategoryFilter>("all");
+  const [genderFilter, setGenderFilter] = useState<"all" | "female" | "male">("all");
+  const [categoryFilter, setCategoryFilter] = useState<VoiceCategoryFilter>("all");
   const [voiceSearch, setVoiceSearch] = useState("");
-  const [previewSource, setPreviewSource] = useState<"sample" | "paragraph">(
-    "sample"
+  const [previewSource, setPreviewSource] = useState<"sample" | "paragraph">("sample");
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set(loadFavoriteVoices()));
+  const [recentIds, setRecentIds] = useState<string[]>(() => loadRecentVoices());
+  const [novelVoiceMap, setNovelVoiceMap] = useState<Record<string, string>>(() =>
+    loadNovelVoiceMap()
   );
-  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(
-    () => new Set(loadFavoriteVoices())
-  );
-  const [recentIds, setRecentIds] = useState<string[]>(() =>
-    loadRecentVoices()
-  );
-  const [novelVoiceMap, setNovelVoiceMap] = useState<Record<string, string>>(
-    () => loadNovelVoiceMap()
-  );
-  const boundNovelVoiceId = activeNovel
-    ? (novelVoiceMap[activeNovel.id] ?? null)
-    : null;
+  const boundNovelVoiceId = activeNovel ? (novelVoiceMap[activeNovel.id] ?? null) : null;
 
   // Pronunciation dictionary state
   const [pronRulesExpanded, setPronRulesExpanded] = useState(false);
@@ -276,8 +257,7 @@ export function AudioSettingsPanel() {
     if (!newPronPattern.trim() || !newPronReplacement.trim()) return;
     try {
       await savePronunciationRule({
-        novelId:
-          newPronScope === "novel" && activeNovel ? activeNovel.id : undefined,
+        novelId: newPronScope === "novel" && activeNovel ? activeNovel.id : undefined,
         pattern: newPronPattern.trim(),
         replacement: newPronReplacement.trim(),
         isEnabled: true,
@@ -317,8 +297,7 @@ export function AudioSettingsPanel() {
     setNovelVoiceMap(setNovelVoiceBinding(activeNovel.id, nextVoiceId));
   };
 
-  const currentParagraphText =
-    activeChapter?.paragraphs[currentParagraphIndex]?.trim() ?? "";
+  const currentParagraphText = activeChapter?.paragraphs[currentParagraphIndex]?.trim() ?? "";
 
   const handlePreview = (voiceId: string) => {
     if (previewingVoiceId === voiceId) {
@@ -328,9 +307,7 @@ export function AudioSettingsPanel() {
     const targetVoice = allVoices.find((v) => v.id === voiceId);
     const pitch = targetVoice?.engine === "edge" ? settings.pitch : 0;
     const customText =
-      previewSource === "paragraph" && currentParagraphText
-        ? currentParagraphText
-        : undefined;
+      previewSource === "paragraph" && currentParagraphText ? currentParagraphText : undefined;
     void previewVoice(voiceId, settings.rate, pitch, customText);
   };
 
@@ -370,41 +347,43 @@ export function AudioSettingsPanel() {
   };
 
   const foldedSearch = foldVietnameseForSearch(voiceSearch);
-  const filteredVoices = allVoices.filter((v) => {
-    if (genderFilter !== "all" && v.gender !== genderFilter) return false;
-    if (categoryFilter === "native" && !v.nativeVietnamese) return false;
-    if (categoryFilter === "bac" && v.region !== "bac") return false;
-    if (categoryFilter === "nam" && v.region !== "nam") return false;
-    if (categoryFilter === "ai" && v.engine !== "gemini") return false;
-    if (
-      categoryFilter === "pro" &&
-      v.engine !== "gcloud" &&
-      v.engine !== "elevenlabs" &&
-      v.engine !== "fpt"
-    ) {
-      return false;
-    }
-    if (categoryFilter === "favorite" && !favoriteIds.has(v.id)) return false;
-    if (!foldedSearch) return true;
-    const haystack = foldVietnameseForSearch(
-      [
-        v.name,
-        v.description,
-        v.badge ?? "",
-        ENGINE_LABELS[v.engine],
-        v.region ? REGION_LABELS[v.region] : "",
-        v.nativeVietnamese ? "thuan viet" : "da ngon ngu quoc te",
-        v.gender === "female" ? "nu female" : "nam male",
-        ...(v.recommendedGenres ?? []),
-      ].join(" ")
-    );
-    return haystack.includes(foldedSearch);
-  }).sort((a, b) => {
-    const aFav = favoriteIds.has(a.id) ? 1 : 0;
-    const bFav = favoriteIds.has(b.id) ? 1 : 0;
-    if (aFav !== bFav) return bFav - aFav;
-    return 0;
-  });
+  const filteredVoices = allVoices
+    .filter((v) => {
+      if (genderFilter !== "all" && v.gender !== genderFilter) return false;
+      if (categoryFilter === "native" && !v.nativeVietnamese) return false;
+      if (categoryFilter === "bac" && v.region !== "bac") return false;
+      if (categoryFilter === "nam" && v.region !== "nam") return false;
+      if (categoryFilter === "ai" && v.engine !== "gemini") return false;
+      if (
+        categoryFilter === "pro" &&
+        v.engine !== "gcloud" &&
+        v.engine !== "elevenlabs" &&
+        v.engine !== "fpt"
+      ) {
+        return false;
+      }
+      if (categoryFilter === "favorite" && !favoriteIds.has(v.id)) return false;
+      if (!foldedSearch) return true;
+      const haystack = foldVietnameseForSearch(
+        [
+          v.name,
+          v.description,
+          v.badge ?? "",
+          ENGINE_LABELS[v.engine],
+          v.region ? REGION_LABELS[v.region] : "",
+          v.nativeVietnamese ? "thuan viet" : "da ngon ngu quoc te",
+          v.gender === "female" ? "nu female" : "nam male",
+          ...(v.recommendedGenres ?? []),
+        ].join(" ")
+      );
+      return haystack.includes(foldedSearch);
+    })
+    .sort((a, b) => {
+      const aFav = favoriteIds.has(a.id) ? 1 : 0;
+      const bFav = favoriteIds.has(b.id) ? 1 : 0;
+      if (aFav !== bFav) return bFav - aFav;
+      return 0;
+    });
 
   const recentSwitchVoices = recentIds
     .filter((id) => id !== settings.voiceId)
@@ -418,9 +397,7 @@ export function AudioSettingsPanel() {
     setVoiceSearch("");
   };
   const hasActiveVoiceFilter =
-    genderFilter !== "all" ||
-    categoryFilter !== "all" ||
-    foldedSearch.length > 0;
+    genderFilter !== "all" || categoryFilter !== "all" || foldedSearch.length > 0;
 
   const activeStyle = settings.narrationStyle ?? "natural";
   const ambientMode: AmbientSoundMode = settings.ambientMode ?? "off";
@@ -433,24 +410,16 @@ export function AudioSettingsPanel() {
 
   const [draftRate, setDraftRate] = useState<number | null>(null);
   const [draftPitch, setDraftPitch] = useState<number | null>(null);
-  const [draftAmbientVolume, setDraftAmbientVolume] = useState<number | null>(
-    null
-  );
+  const [draftAmbientVolume, setDraftAmbientVolume] = useState<number | null>(null);
   const rateCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pitchCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
-  const ambientCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
+  const pitchCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ambientCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (rateCommitTimerRef.current) clearTimeout(rateCommitTimerRef.current);
-      if (pitchCommitTimerRef.current)
-        clearTimeout(pitchCommitTimerRef.current);
-      if (ambientCommitTimerRef.current)
-        clearTimeout(ambientCommitTimerRef.current);
+      if (pitchCommitTimerRef.current) clearTimeout(pitchCommitTimerRef.current);
+      if (ambientCommitTimerRef.current) clearTimeout(ambientCommitTimerRef.current);
     };
   }, []);
 
@@ -495,10 +464,7 @@ export function AudioSettingsPanel() {
   };
   const offlineProgressPct =
     offlineDownload.total > 0
-      ? Math.min(
-          100,
-          Math.round((offlineDownload.done / offlineDownload.total) * 100)
-        )
+      ? Math.min(100, Math.round((offlineDownload.done / offlineDownload.total) * 100))
       : 0;
 
   return (
@@ -507,16 +473,10 @@ export function AudioSettingsPanel() {
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <label
-              className="text-xs font-semibold"
-              style={{ color: "var(--reader-muted)" }}
-            >
+            <label className="text-xs font-semibold" style={{ color: "var(--reader-muted)" }}>
               Giọng đọc AI tiếng Việt
             </label>
-            <p
-              className="mt-0.5 text-[11px]"
-              style={{ color: "var(--reader-muted, #8A909E)" }}
-            >
+            <p className="mt-0.5 text-[11px]" style={{ color: "var(--reader-muted, #8A909E)" }}>
               {filteredVoices.length}/{allVoices.length} giọng
               {favoriteIds.size > 0 ? ` · ${favoriteIds.size} yêu thích` : ""}
             </p>
@@ -563,8 +523,7 @@ export function AudioSettingsPanel() {
         <div
           className="rounded-2xl border p-3"
           style={{
-            backgroundColor:
-              "var(--reader-surface-elevated, var(--reader-surface, #1F2229))",
+            backgroundColor: "var(--reader-surface-elevated, var(--reader-surface, #1F2229))",
             borderColor:
               "color-mix(in srgb, var(--reader-accent, #CFA25F) 42%, var(--reader-border, #2A2F3A))",
           }}
@@ -584,9 +543,7 @@ export function AudioSettingsPanel() {
                 </span>
                 <span style={{ color: "var(--reader-muted, #8A909E)" }}>
                   {selectedVoice.gender === "female" ? "Nữ" : "Nam"} ·{" "}
-                  {selectedVoice.region
-                    ? REGION_LABELS[selectedVoice.region]
-                    : "Tiếng Việt"}
+                  {selectedVoice.region ? REGION_LABELS[selectedVoice.region] : "Tiếng Việt"}
                 </span>
               </div>
               <p
@@ -806,14 +763,10 @@ export function AudioSettingsPanel() {
                   borderColor: active
                     ? "var(--reader-accent, #CFA25F)"
                     : "var(--reader-border, #2A2F3A)",
-                  color: active
-                    ? "var(--reader-accent, #CFA25F)"
-                    : "var(--reader-muted, #8A909E)",
+                  color: active ? "var(--reader-accent, #CFA25F)" : "var(--reader-muted, #8A909E)",
                 }}
               >
-                {chip.id === "favorite" && (
-                  <Star className="h-3 w-3 fill-current" />
-                )}
+                {chip.id === "favorite" && <Star className="h-3 w-3 fill-current" />}
                 {chip.label}
               </button>
             );
@@ -828,8 +781,7 @@ export function AudioSettingsPanel() {
           style={{
             backgroundColor:
               "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 12%, transparent))",
-            borderColor:
-              "color-mix(in srgb, var(--reader-accent, #CFA25F) 38%, transparent)",
+            borderColor: "color-mix(in srgb, var(--reader-accent, #CFA25F) 38%, transparent)",
             color: "var(--reader-accent, #CFA25F)",
           }}
         >
@@ -845,16 +797,10 @@ export function AudioSettingsPanel() {
               borderColor: "var(--reader-border, #2A2F3A)",
             }}
           >
-            <p
-              className="text-xs font-semibold"
-              style={{ color: "var(--reader-text, #D4D7DF)" }}
-            >
+            <p className="text-xs font-semibold" style={{ color: "var(--reader-text, #D4D7DF)" }}>
               Không tìm thấy giọng phù hợp
             </p>
-            <p
-              className="mt-1 text-[11px]"
-              style={{ color: "var(--reader-muted, #8A909E)" }}
-            >
+            <p className="mt-1 text-[11px]" style={{ color: "var(--reader-muted, #8A909E)" }}>
               Thử từ khóa khác hoặc xóa bộ lọc để xem toàn bộ giọng đọc.
             </p>
             {hasActiveVoiceFilter && (
@@ -878,9 +824,7 @@ export function AudioSettingsPanel() {
               const previewing = previewingVoiceId === voice.id;
               const favorite = favoriteIds.has(voice.id);
               const engineLabel = ENGINE_LABELS[voice.engine];
-              const regionLabel = voice.region
-                ? REGION_LABELS[voice.region]
-                : "Tiếng Việt";
+              const regionLabel = voice.region ? REGION_LABELS[voice.region] : "Tiếng Việt";
               return (
                 <div
                   key={voice.id}
@@ -972,9 +916,7 @@ export function AudioSettingsPanel() {
                             }
                             className="shrink-0 rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400"
                           >
-                            {serverFallback === "gtranslate-tts"
-                              ? "Dự phòng khẩn"
-                              : "Dự phòng"}
+                            {serverFallback === "gtranslate-tts" ? "Dự phòng khẩn" : "Dự phòng"}
                           </span>
                         ) : (
                           voice.badge && (
@@ -995,13 +937,11 @@ export function AudioSettingsPanel() {
                         <span
                           className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
                           style={{
-                            backgroundColor:
-                              "var(--reader-surface, rgba(255,255,255,0.05))",
+                            backgroundColor: "var(--reader-surface, rgba(255,255,255,0.05))",
                             color: "var(--reader-muted, #8A909E)",
                           }}
                         >
-                          {voice.gender === "female" ? "Nữ" : "Nam"} ·{" "}
-                          {regionLabel}
+                          {voice.gender === "female" ? "Nữ" : "Nam"} · {regionLabel}
                         </span>
                         <span
                           className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
@@ -1019,8 +959,7 @@ export function AudioSettingsPanel() {
                         <span
                           className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
                           style={{
-                            backgroundColor:
-                              "var(--reader-surface, rgba(255,255,255,0.05))",
+                            backgroundColor: "var(--reader-surface, rgba(255,255,255,0.05))",
                             color: "var(--reader-muted, #8A909E)",
                           }}
                         >
@@ -1031,8 +970,7 @@ export function AudioSettingsPanel() {
                             key={genre}
                             className="rounded-md px-1.5 py-0.5 text-[10px]"
                             style={{
-                              backgroundColor:
-                                "var(--reader-surface, rgba(255,255,255,0.05))",
+                              backgroundColor: "var(--reader-surface, rgba(255,255,255,0.05))",
                               color: "var(--reader-muted, #8A909E)",
                             }}
                           >
@@ -1064,9 +1002,7 @@ export function AudioSettingsPanel() {
                           type="button"
                           onClick={() => toggleFavorite(voice.id)}
                           aria-label={
-                            favorite
-                              ? `Bỏ yêu thích ${voice.name}`
-                              : `Yêu thích ${voice.name}`
+                            favorite ? `Bỏ yêu thích ${voice.name}` : `Yêu thích ${voice.name}`
                           }
                           aria-pressed={favorite}
                           className="rounded-lg p-1.5 transition active:scale-90"
@@ -1076,18 +1012,14 @@ export function AudioSettingsPanel() {
                               : "var(--reader-muted, #8A909E)",
                           }}
                         >
-                          <Star
-                            className={`h-3.5 w-3.5 ${favorite ? "fill-current" : ""}`}
-                          />
+                          <Star className={`h-3.5 w-3.5 ${favorite ? "fill-current" : ""}`} />
                         </button>
                       </div>
                       <button
                         type="button"
                         onClick={() => handlePreview(voice.id)}
                         aria-label={
-                          previewing
-                            ? `Dừng nghe thử ${voice.name}`
-                            : `Nghe thử ${voice.name}`
+                          previewing ? `Dừng nghe thử ${voice.name}` : `Nghe thử ${voice.name}`
                         }
                         className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 disabled:opacity-60"
                         style={{
@@ -1109,11 +1041,7 @@ export function AudioSettingsPanel() {
                         ) : (
                           <Volume2 className="h-3 w-3" />
                         )}
-                        {previewing
-                          ? previewLoading
-                            ? "Đang thử"
-                            : "Dừng"
-                          : "Nghe thử"}
+                        {previewing ? (previewLoading ? "Đang thử" : "Dừng") : "Nghe thử"}
                       </button>
                     </div>
                   </div>
@@ -1129,17 +1057,13 @@ export function AudioSettingsPanel() {
         className="space-y-2.5 border-t pt-5"
         style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
       >
-        <label
-          className="text-xs font-semibold"
-          style={{ color: "var(--reader-muted)" }}
-        >
+        <label className="text-xs font-semibold" style={{ color: "var(--reader-muted)" }}>
           Phong cách kể chuyện
         </label>
         <div className="grid grid-cols-2 gap-2">
           {READING_STYLE_PRESETS.map((preset) => {
             const active = isEdgeSelected
-              ? Math.abs(settings.rate - preset.rate) < 0.01 &&
-                settings.pitch === preset.pitch
+              ? Math.abs(settings.rate - preset.rate) < 0.01 && settings.pitch === preset.pitch
               : activeStyle === preset.id;
             return (
               <button
@@ -1164,9 +1088,7 @@ export function AudioSettingsPanel() {
               >
                 <div
                   style={{
-                    color: active
-                      ? "var(--reader-accent, #CFA25F)"
-                      : "var(--reader-text, #D4D7DF)",
+                    color: active ? "var(--reader-accent, #CFA25F)" : "var(--reader-text, #D4D7DF)",
                   }}
                 >
                   {preset.label}
@@ -1207,8 +1129,8 @@ export function AudioSettingsPanel() {
                 className="mt-0.5 text-[11px] leading-relaxed"
                 style={{ color: "var(--reader-muted, #8A909E)" }}
               >
-                Tự tách lời thoại trong ngoặc kép để đọc bằng giọng đối ứng Nam/Nữ.
-                Với Gemini AI vẫn chỉ tốn 1 lượt gọi API.
+                Tự tách lời thoại trong ngoặc kép để đọc bằng giọng đối ứng Nam/Nữ. Với Gemini AI
+                vẫn chỉ tốn 1 lượt gọi API.
               </p>
             </div>
           </div>
@@ -1265,10 +1187,7 @@ export function AudioSettingsPanel() {
                     >
                       {opt.label}
                     </div>
-                    <div
-                      className="text-[10px]"
-                      style={{ color: "var(--reader-muted, #8A909E)" }}
-                    >
+                    <div className="text-[10px]" style={{ color: "var(--reader-muted, #8A909E)" }}>
                       {opt.hint}
                     </div>
                   </button>
@@ -1281,10 +1200,7 @@ export function AudioSettingsPanel() {
                 <div className="text-xs font-semibold">
                   Phát trực tiếp siêu nhanh (Streaming TTS)
                 </div>
-                <p
-                  className="mt-0.5 text-[11px]"
-                  style={{ color: "var(--reader-muted, #8A909E)" }}
-                >
+                <p className="mt-0.5 text-[11px]" style={{ color: "var(--reader-muted, #8A909E)" }}>
                   Cất tiếng ngay từ chunk PCM đầu tiên (&lt;1s), tự lưu WAV sau khi đọc xong.
                 </p>
               </div>
@@ -1306,9 +1222,7 @@ export function AudioSettingsPanel() {
             className="space-y-2 border-t pt-3"
             style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
           >
-            <div className="text-xs font-semibold">
-              Chất lượng Google Cloud TTS
-            </div>
+            <div className="text-xs font-semibold">Chất lượng Google Cloud TTS</div>
             <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
@@ -1328,8 +1242,7 @@ export function AudioSettingsPanel() {
                   hint: string;
                 }>
               ).map((opt) => {
-                const active =
-                  (settings.googleCloudTier ?? "chirp3-hd") === opt.id;
+                const active = (settings.googleCloudTier ?? "chirp3-hd") === opt.id;
                 return (
                   <button
                     key={opt.id}
@@ -1357,10 +1270,7 @@ export function AudioSettingsPanel() {
                     >
                       {opt.label}
                     </div>
-                    <div
-                      className="text-[10px]"
-                      style={{ color: "var(--reader-muted, #8A909E)" }}
-                    >
+                    <div className="text-[10px]" style={{ color: "var(--reader-muted, #8A909E)" }}>
                       {opt.hint}
                     </div>
                   </button>
@@ -1428,9 +1338,7 @@ export function AudioSettingsPanel() {
               <div className="flex items-center justify-between gap-2">
                 <select
                   value={newPronScope}
-                  onChange={(e) =>
-                    setNewPronScope(e.target.value as "global" | "novel")
-                  }
+                  onChange={(e) => setNewPronScope(e.target.value as "global" | "novel")}
                   className="rounded-xl border px-2.5 py-1.5 text-xs outline-none"
                   style={{
                     backgroundColor:
@@ -1476,8 +1384,7 @@ export function AudioSettingsPanel() {
                       <span className="font-semibold">{rule.pattern}</span>
                       <span style={{ color: "var(--reader-muted, #8A909E)" }}>
                         {" "}
-                        → {rule.replacement}{" "}
-                        {rule.novelId ? "(Truyện)" : "(Chung)"}
+                        → {rule.replacement} {rule.novelId ? "(Truyện)" : "(Chung)"}
                       </span>
                     </button>
                     <button
@@ -1508,8 +1415,7 @@ export function AudioSettingsPanel() {
           <div className="mb-2 flex items-center justify-between gap-2 text-xs font-semibold">
             <span>Tốc độ đọc</span>
             <div className="flex items-center gap-1.5">
-              {Math.abs(displayedRate - selectedVoice.recommendedRate) >=
-                0.01 && (
+              {Math.abs(displayedRate - selectedVoice.recommendedRate) >= 0.01 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1605,10 +1511,7 @@ export function AudioSettingsPanel() {
         </div>
 
         {pitchSupported && (
-          <div
-            className="border-t pt-3.5"
-            style={{ borderColor: "var(--reader-border, #2A2F3A)" }}
-          >
+          <div className="border-t pt-3.5" style={{ borderColor: "var(--reader-border, #2A2F3A)" }}>
             <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
               <span>Cao độ (Pitch)</span>
               <span
@@ -1654,9 +1557,7 @@ export function AudioSettingsPanel() {
         }}
       >
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold">
-            Âm thanh thư phòng (Ambient)
-          </span>
+          <span className="text-xs font-semibold">Âm thanh thư phòng (Ambient)</span>
           {ambientMode !== "off" && (
             <span
               className="font-mono text-[11px] font-semibold tabular-nums"
@@ -1685,9 +1586,7 @@ export function AudioSettingsPanel() {
                   borderColor: active
                     ? "var(--reader-accent, #CFA25F)"
                     : "var(--reader-border, #2A2F3A)",
-                  color: active
-                    ? "var(--reader-accent, #CFA25F)"
-                    : "var(--reader-muted, #8A909E)",
+                  color: active ? "var(--reader-accent, #CFA25F)" : "var(--reader-muted, #8A909E)",
                 }}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -1700,9 +1599,7 @@ export function AudioSettingsPanel() {
         {ambientMode !== "off" && (
           <div>
             <div className="mb-1 flex items-center justify-between text-[11px]">
-              <span style={{ color: "var(--reader-muted, #8A909E)" }}>
-                Âm lượng nhạc nền
-              </span>
+              <span style={{ color: "var(--reader-muted, #8A909E)" }}>Âm lượng nhạc nền</span>
               <span
                 className="font-mono font-semibold tabular-nums"
                 style={{ color: "var(--reader-accent, #CFA25F)" }}
@@ -1752,10 +1649,7 @@ export function AudioSettingsPanel() {
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Download
-              className="h-4 w-4"
-              style={{ color: "var(--reader-accent, #CFA25F)" }}
-            />
+            <Download className="h-4 w-4" style={{ color: "var(--reader-accent, #CFA25F)" }} />
             <span className="text-xs font-semibold">Nghe ngoại tuyến</span>
           </div>
           {offlineDownload.active && (
@@ -1773,17 +1667,15 @@ export function AudioSettingsPanel() {
 
         {selectedVoice.engine === "gemini" && (
           <p className="rounded-xl bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-amber-300">
-            Giọng Gemini AI giới hạn 10 lượt/ngày — nên chuyển sang giọng không giới hạn (như Nữ Bắc · Trầm Ấm hoặc Nữ · Tải Nhanh) trước khi tải trước 3 chương.
+            Giọng Gemini AI giới hạn 10 lượt/ngày — nên chuyển sang giọng không giới hạn (như Nữ Bắc
+            · Trầm Ấm hoặc Nữ · Tải Nhanh) trước khi tải trước 3 chương.
           </p>
         )}
 
         {offlineDownload.active ? (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span
-                className="truncate"
-                style={{ color: "var(--reader-muted, #8A909E)" }}
-              >
+              <span className="truncate" style={{ color: "var(--reader-muted, #8A909E)" }}>
                 {offlineDownload.label || "Đang tải..."}
               </span>
               <span
@@ -1820,8 +1712,7 @@ export function AudioSettingsPanel() {
               style={{
                 backgroundColor:
                   "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #CFA25F) 14%, transparent))",
-                borderColor:
-                  "color-mix(in srgb, var(--reader-accent, #CFA25F) 42%, transparent)",
+                borderColor: "color-mix(in srgb, var(--reader-accent, #CFA25F) 42%, transparent)",
                 color: "var(--reader-accent, #CFA25F)",
               }}
             >
@@ -1836,8 +1727,7 @@ export function AudioSettingsPanel() {
               }}
               className="flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
               style={{
-                backgroundColor:
-                  "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                backgroundColor: "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
                 borderColor: "var(--reader-border, #2A2F3A)",
                 color: "var(--reader-text, #D4D7DF)",
               }}
@@ -1871,10 +1761,7 @@ export function AudioSettingsPanel() {
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Moon
-              className="h-4 w-4"
-              style={{ color: "var(--reader-accent, #CFA25F)" }}
-            />
+            <Moon className="h-4 w-4" style={{ color: "var(--reader-accent, #CFA25F)" }} />
             <span className="text-xs font-semibold">Hẹn giờ tắt</span>
           </div>
 
@@ -1917,8 +1804,7 @@ export function AudioSettingsPanel() {
               onClick={() => setSleepTimerDuration(mins)}
               className="rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition-opacity hover:opacity-85"
               style={{
-                backgroundColor:
-                  "var(--reader-surface-elevated, var(--reader-surface, #222630))",
+                backgroundColor: "var(--reader-surface-elevated, var(--reader-surface, #222630))",
                 borderColor: "var(--reader-border, #2A2F3A)",
               }}
             >
@@ -1939,19 +1825,14 @@ export function AudioSettingsPanel() {
                   ? "var(--reader-accent, #CFA25F)"
                   : "var(--reader-border, #2A2F3A)",
               color:
-                sleepTimer.mode === "end-of-chapter"
-                  ? "var(--reader-accent, #CFA25F)"
-                  : "inherit",
+                sleepTimer.mode === "end-of-chapter" ? "var(--reader-accent, #CFA25F)" : "inherit",
             }}
           >
             Hết chương
           </button>
         </div>
 
-        <form
-          onSubmit={handleCustomTimerSubmit}
-          className="flex items-center gap-2 pt-1"
-        >
+        <form onSubmit={handleCustomTimerSubmit} className="flex items-center gap-2 pt-1">
           <input
             type="number"
             inputMode="numeric"
@@ -1961,17 +1842,13 @@ export function AudioSettingsPanel() {
             onChange={(e) => setCustomMinutes(e.target.value)}
             className="w-24 rounded-xl border px-3 py-1.5 text-base font-medium focus:outline-none"
             style={{
-              backgroundColor:
-                "var(--reader-surface-elevated, var(--reader-surface, #222630))",
+              backgroundColor: "var(--reader-surface-elevated, var(--reader-surface, #222630))",
               borderColor: "var(--reader-border, #2A2F3A)",
               fontSize: "16px",
             }}
             aria-label="Số phút hẹn giờ tùy chỉnh"
           />
-          <span
-            className="text-xs"
-            style={{ color: "var(--reader-muted, #8A909E)" }}
-          >
+          <span className="text-xs" style={{ color: "var(--reader-muted, #8A909E)" }}>
             phút
           </span>
           <button
@@ -2038,14 +1915,16 @@ export function AudioSettingsPanel() {
           />
         </label>
       </div>
-      <GeminiVoiceStudioModal
-        open={studioModalOpen}
-        onClose={() => setStudioModalOpen(false)}
-        onSelectVoice={(voiceId) => {
-          setCustomGeminiVoices(loadCustomGeminiVoices());
-          handleSelectVoice(voiceId);
-        }}
-      />
+      {studioModalOpen && (
+        <GeminiVoiceStudioModal
+          open={studioModalOpen}
+          onClose={() => setStudioModalOpen(false)}
+          onSelectVoice={(voiceId) => {
+            setCustomGeminiVoices(loadCustomGeminiVoices());
+            handleSelectVoice(voiceId);
+          }}
+        />
+      )}
     </div>
   );
 }

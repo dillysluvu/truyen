@@ -1,10 +1,6 @@
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  isSupportedVoiceId,
-  resolveSupportedVoiceId,
-  resolveVoiceSpec,
-} from "@/types/novel";
+import { isSupportedVoiceId, resolveSupportedVoiceId, resolveVoiceSpec } from "@/types/novel";
 import { sanitizeSettingsForSync } from "@/lib/db/syncCode";
 import { pcm16ToWavBlob } from "@/lib/tts/pcmStreamPlayer";
 import { POST as ttsPOST } from "@/app/api/tts/route";
@@ -121,10 +117,10 @@ describe("/api/tts streaming & premium engines", () => {
         return new Response("RESOURCE_EXHAUSTED", { status: 429 });
       }
       if (u.includes("tiktok-tts.weilnet.workers.dev")) {
-        return new Response(
-          JSON.stringify({ success: true, data: fakeMp3.toString("base64") }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
-        );
+        return new Response(JSON.stringify({ success: true, data: fakeMp3.toString("base64") }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       throw new Error(`Unexpected URL ${u}`);
     });
@@ -160,10 +156,10 @@ describe("/api/tts streaming & premium engines", () => {
       if (voiceName.includes("Chirp3-HD")) {
         return new Response("not enabled", { status: 400 });
       }
-      return new Response(
-        JSON.stringify({ audioContent: fakeMp3.toString("base64") }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      );
+      return new Response(JSON.stringify({ audioContent: fakeMp3.toString("base64") }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
     });
 
     const req = new NextRequest("http://localhost:3000/api/tts", {
@@ -190,9 +186,9 @@ describe("/api/tts streaming & premium engines", () => {
 
   it("synthesizes via ElevenLabs Multilingual v2 when key header is supplied", async () => {
     const fakeMp3 = Buffer.from("ID3-ELEVENLABS");
-    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(fakeMp3, { status: 200 })
-    );
+    const spy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(fakeMp3, { status: 200 }));
 
     const req = new NextRequest("http://localhost:3000/api/tts", {
       method: "POST",
@@ -259,10 +255,10 @@ describe("/api/tts streaming & premium engines", () => {
         const u = String(url);
         fetchedUrls.push(u);
         if (u.includes("api.fpt.ai/hmi/tts/v5")) {
-          return new Response(
-            JSON.stringify({ async: "https://evil.example/ssrf.mp3" }),
-            { status: 200, headers: { "Content-Type": "application/json" } }
-          );
+          return new Response(JSON.stringify({ async: "https://evil.example/ssrf.mp3" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
         }
         if (u.includes("tiktok-tts.weilnet.workers.dev")) {
           return new Response(
@@ -395,9 +391,9 @@ describe("/api/tts/voices route", () => {
       })
     );
     expect(r2.status).toBe(200);
-    expect(
-      (sent[1].voice as { prompted: { base_voice: string } }).prompted.base_voice
-    ).toBe("Charon");
+    expect((sent[1].voice as { prompted: { base_voice: string } }).prompted.base_voice).toBe(
+      "Charon"
+    );
 
     // replicate
     const r3 = await voicesPOST(
@@ -425,9 +421,7 @@ describe("/api/tts/voices route", () => {
     );
     expect(badRes.status).toBe(400);
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(null, { status: 200 })
-    );
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(null, { status: 200 }));
     const okRes = await voicesDELETE(
       new NextRequest("http://localhost:3000/api/tts/voices?id=voice_valid_1", {
         method: "DELETE",

@@ -62,10 +62,7 @@ export function BookmarkDrawer({
       aria-modal="true"
       aria-label="Dấu trang và ghi chú"
     >
-      <div
-        className="fixed inset-0 bg-black/60"
-        onClick={onClose}
-      />
+      <div className="fixed inset-0 bg-black/60" onClick={onClose} />
 
       <aside
         className="overscroll-contain-sheet gpu-transition relative z-10 flex h-dvh-safe w-[88vw] max-w-md flex-col border-l shadow-2xl"
@@ -86,8 +83,7 @@ export function BookmarkDrawer({
               style={{
                 backgroundColor:
                   "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
-                borderColor:
-                  "color-mix(in srgb, var(--reader-accent) 28%, transparent)",
+                borderColor: "color-mix(in srgb, var(--reader-accent) 28%, transparent)",
                 color: "var(--reader-accent)",
               }}
             >
@@ -99,8 +95,7 @@ export function BookmarkDrawer({
             <span
               className="rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums"
               style={{
-                backgroundColor:
-                  "var(--reader-surface-elevated, var(--reader-bg))",
+                backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                 color: "var(--reader-muted)",
               }}
             >
@@ -113,8 +108,7 @@ export function BookmarkDrawer({
             aria-label="Đóng dấu trang"
             className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95"
             style={{
-              backgroundColor:
-                "var(--reader-surface-elevated, var(--reader-bg))",
+              backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
               borderColor: "var(--reader-border)",
             }}
           >
@@ -175,10 +169,7 @@ export function BookmarkDrawer({
         {/* Bookmark List */}
         <div className="overscroll-contain-sheet safe-bottom flex-1 overflow-y-auto p-3.5">
           {bookmarks.length === 0 ? (
-            <div
-              className="py-14 text-center text-sm"
-              style={{ color: "var(--reader-muted)" }}
-            >
+            <div className="py-14 text-center text-sm" style={{ color: "var(--reader-muted)" }}>
               Chưa có dấu trang nào cho truyện này.
             </div>
           ) : (

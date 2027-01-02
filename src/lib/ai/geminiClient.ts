@@ -84,7 +84,10 @@ function getErrorMessage(err: unknown): string {
 
 function isInvalidApiKeyError(status: number | undefined, message: string): boolean {
   if (status === 401) return true;
-  if ((status === 400 || status === 403) && /api[_ -]?key|unauthenticated|invalid key/i.test(message)) {
+  if (
+    (status === 400 || status === 403) &&
+    /api[_ -]?key|unauthenticated|invalid key/i.test(message)
+  ) {
     return true;
   }
   return false;
@@ -95,12 +98,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 function buildPrompt(payload: AIRequestPayload): string {
-  const novelContext = payload.novelTitle
-    ? `Bộ truyện: "${payload.novelTitle}". `
-    : "";
-  const chapterContext = payload.chapterTitle
-    ? `Chương: "${payload.chapterTitle}". `
-    : "";
+  const novelContext = payload.novelTitle ? `Bộ truyện: "${payload.novelTitle}". ` : "";
+  const chapterContext = payload.chapterTitle ? `Chương: "${payload.chapterTitle}". ` : "";
 
   switch (payload.action) {
     case "generate-metadata":
@@ -195,9 +194,7 @@ function parseJsonLore(
       const summary = typeof rec.summary === "string" ? rec.summary.trim() : "";
       const rawIdx = Number(rec.firstSeenChapterIndex);
       const firstSeenChapterIndex =
-        Number.isFinite(rawIdx) && rawIdx >= 1
-          ? Math.min(safeMax, Math.floor(rawIdx))
-          : safeMax;
+        Number.isFinite(rawIdx) && rawIdx >= 1 ? Math.min(safeMax, Math.floor(rawIdx)) : safeMax;
 
       results.push({
         name,
@@ -242,10 +239,7 @@ function parseJsonMetadata(rawText: string): AIResponsePayload["metadata"] | und
       genres: Array.isArray(parsed.genres)
         ? parsed.genres.filter((g): g is string => typeof g === "string").slice(0, 4)
         : ["Tiên Hiệp"],
-      description:
-        typeof parsed.description === "string"
-          ? parsed.description
-          : "Chưa có mô tả.",
+      description: typeof parsed.description === "string" ? parsed.description : "Chưa có mô tả.",
     };
   } catch {
     return undefined;
@@ -260,8 +254,7 @@ export async function runGeminiAction(
   const prompt = buildPrompt(payload);
   const deadline = Date.now() + REQUEST_BUDGET_MS;
   const keyHash = hashApiKey(apiKey);
-  const isHeavyTask =
-    payload.action === "smooth-convert" || payload.action === "extract-lore";
+  const isHeavyTask = payload.action === "smooth-convert" || payload.action === "extract-lore";
 
   let rawText = "";
   let modelUsed = "";
@@ -277,9 +270,7 @@ export async function runGeminiAction(
       continue;
     }
 
-    const thinkingLevel = isHeavyTask
-      ? candidate.heavyThinking
-      : candidate.defaultThinking;
+    const thinkingLevel = isHeavyTask ? candidate.heavyThinking : candidate.defaultThinking;
 
     for (let attempt = 1; attempt <= candidate.maxAttempts; attempt++) {
       const remainingMs = deadline - Date.now();
@@ -309,9 +300,7 @@ export async function runGeminiAction(
           lastError = null;
           break;
         }
-        lastError = new Error(
-          `Mô hình ${candidate.model} không trả về nội dung.`
-        );
+        lastError = new Error(`Mô hình ${candidate.model} không trả về nội dung.`);
       } catch (err) {
         lastError = err;
         const status = getErrorStatus(err);
@@ -360,9 +349,7 @@ export async function runGeminiAction(
 
   if (!rawText) {
     const message =
-      lastError instanceof Error
-        ? lastError.message
-        : "Không nhận được phản hồi từ Gemini.";
+      lastError instanceof Error ? lastError.message : "Không nhận được phản hồi từ Gemini.";
     return {
       ok: false,
       action: payload.action,
@@ -417,4 +404,195 @@ export async function runGeminiAction(
     result: rawText,
     modelUsed,
   };
+}
+
+const STREAMABLE_ACTIONS = new Set(["summarize-chapter", "explain-term", "smooth-convert"]);
+
+function encodeSseEvent(data: Record<string, unknown>): Uint8Array {
+  return new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
+}
+
+function extractTextDeltaFromStreamEvent(event: unknown): string {
+  if (!event || typeof event !== "object") return "";
+  const rec = event as {
+    event_type?: unknown;
+    delta?: { type?: unknown; text?: unknown };
+  };
+  if (
+    rec.event_type === "step.delta" &&
+    rec.delta?.type === "text" &&
+    typeof rec.delta.text === "string"
+  ) {
+    return rec.delta.text;
+  }
+  return "";
+}
+
+/**
+ * Opens a Server-Sent Events (SSE) stream for text-producing Gemini AI actions.
+ * Waits for the FIRST non-empty text delta before committing to a model so
+ * quota/429/503 failures transparently fall back to the next candidate model.
+ */
+export async function openGeminiActionStream(
+  apiKey: string,
+  payload: AIRequestPayload
+): Promise<{ modelUsed: string; stream: ReadableStream<Uint8Array> }> {
+  if (!STREAMABLE_ACTIONS.has(payload.action)) {
+    throw new Error(`Tác vụ AI "${payload.action}" không hỗ trợ streaming.`);
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+  const prompt = buildPrompt(payload);
+  const deadline = Date.now() + REQUEST_BUDGET_MS;
+  const keyHash = hashApiKey(apiKey);
+  const isHeavyTask = payload.action === "smooth-convert";
+
+  let lastError: unknown = null;
+  let hardStop = false;
+
+  for (const candidate of MODEL_CANDIDATES) {
+    if (hardStop) break;
+
+    const cooldownKey = `${candidate.model}|${keyHash}`;
+    const cooldownUntil = modelCooldownUntil.get(cooldownKey) ?? 0;
+    if (cooldownUntil > Date.now()) {
+      continue;
+    }
+
+    const thinkingLevel = isHeavyTask ? candidate.heavyThinking : candidate.defaultThinking;
+
+    for (let attempt = 1; attempt <= candidate.maxAttempts; attempt++) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs < 1_500) break;
+
+      const timeoutMs = Math.min(candidate.timeoutMs, remainingMs);
+      const startedAt = Date.now();
+
+      try {
+        const iterable = (await ai.interactions.create(
+          {
+            model: candidate.model,
+            input: prompt,
+            store: false,
+            stream: true,
+            generation_config: {
+              thinking_level: thinkingLevel,
+            },
+          },
+          {
+            timeout_ms: timeoutMs,
+            retries: { strategy: "none" },
+          }
+        )) as AsyncIterable<unknown>;
+
+        const iterator = iterable[Symbol.asyncIterator]();
+        let firstDelta = "";
+        let finishedEarly = false;
+
+        while (!firstDelta) {
+          const step = await iterator.next();
+          if (step.done) {
+            finishedEarly = true;
+            break;
+          }
+          const piece = extractTextDeltaFromStreamEvent(step.value);
+          if (piece) {
+            firstDelta = piece;
+          }
+        }
+
+        if (!firstDelta || finishedEarly) {
+          lastError = new Error(`Mô hình ${candidate.model} không trả về nội dung stream.`);
+          break;
+        }
+
+        const modelUsed = candidate.model;
+        let cancelled = false;
+
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            try {
+              controller.enqueue(encodeSseEvent({ type: "meta", modelUsed }));
+              controller.enqueue(encodeSseEvent({ type: "delta", text: firstDelta }));
+
+              while (!cancelled) {
+                const next = await iterator.next();
+                if (next.done) break;
+                const piece = extractTextDeltaFromStreamEvent(next.value);
+                if (piece && !cancelled) {
+                  controller.enqueue(encodeSseEvent({ type: "delta", text: piece }));
+                }
+              }
+
+              if (!cancelled) {
+                controller.enqueue(encodeSseEvent({ type: "done" }));
+                controller.close();
+              }
+            } catch (err) {
+              if (!cancelled) {
+                const msg = err instanceof Error ? err.message : "Lỗi kết nối luồng Gemini AI.";
+                controller.enqueue(encodeSseEvent({ type: "error", error: msg }));
+                controller.close();
+              }
+            } finally {
+              if (typeof iterator.return === "function") {
+                void iterator.return().catch(() => {});
+              }
+            }
+          },
+          cancel() {
+            cancelled = true;
+            if (typeof iterator.return === "function") {
+              void iterator.return().catch(() => {});
+            }
+          },
+        });
+
+        return { modelUsed, stream };
+      } catch (err) {
+        lastError = err;
+        const status = getErrorStatus(err);
+        const msg = getErrorMessage(err);
+
+        if (isInvalidApiKeyError(status, msg)) {
+          hardStop = true;
+          break;
+        }
+
+        if (
+          status === 429 ||
+          status === 404 ||
+          status === 403 ||
+          /RESOURCE_EXHAUSTED|quota|not found|not supported|permission/i.test(msg)
+        ) {
+          modelCooldownUntil.set(cooldownKey, Date.now() + MODEL_COOLDOWN_MS);
+          break;
+        }
+
+        const elapsedMs = Date.now() - startedAt;
+        const isFastFailure = elapsedMs < 5_000;
+        const isRetryableStatus =
+          status === 408 ||
+          status === 500 ||
+          status === 502 ||
+          status === 503 ||
+          status === 504 ||
+          status === 529;
+
+        if (
+          attempt < candidate.maxAttempts &&
+          (isFastFailure || isRetryableStatus) &&
+          deadline - Date.now() > 3_000
+        ) {
+          await sleep(RETRY_DELAY_MS);
+          continue;
+        }
+        break;
+      }
+    }
+  }
+
+  const message =
+    lastError instanceof Error ? lastError.message : "Không nhận được phản hồi stream từ Gemini.";
+  throw new Error(`Lỗi gọi Gemini AI: ${message}`);
 }

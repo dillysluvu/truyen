@@ -27,9 +27,7 @@ export function splitChapterTitleForDisplay(rawTitle: string): {
   if (chapterOnly) {
     return { label: chapterOnly[1].trim(), title: "" };
   }
-  const volumeMatch = clean.match(
-    /^((?:Quyển|Tập|Phần)\s*(?:thứ\s*)?\d+)\s*[:.·–—-]\s*(.+)$/i
-  );
+  const volumeMatch = clean.match(/^((?:Quyển|Tập|Phần)\s*(?:thứ\s*)?\d+)\s*[:.·–—-]\s*(.+)$/i);
   if (volumeMatch) {
     return { label: volumeMatch[1].trim(), title: volumeMatch[2].trim() };
   }
@@ -108,9 +106,7 @@ export function ChapterOpeningHeader({
 }) {
   const { label, title } = splitChapterTitleForDisplay(chapter.title);
   const { layout, art, flourish } = opening;
-  const labelEl = label ? (
-    <div className="reader-chapter-label">{label}</div>
-  ) : null;
+  const labelEl = label ? <div className="reader-chapter-label">{label}</div> : null;
   const titleEl = title ? <h1 className="reader-chapter-title">{title}</h1> : null;
   const artEl = art ? (
     <ChapterOpeningImage

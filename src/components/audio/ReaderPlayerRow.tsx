@@ -16,11 +16,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import {
-  resolveVoiceSpec,
-  VIETNAMESE_NEURAL_VOICES,
-  type CustomGeminiVoice,
-} from "@/types/novel";
+import { resolveVoiceSpec, VIETNAMESE_NEURAL_VOICES, type CustomGeminiVoice } from "@/types/novel";
 import { useTTS } from "@/lib/tts/TTSContext";
 import {
   loadCustomGeminiVoices,
@@ -44,10 +40,7 @@ function formatTimerShort(seconds: number): string {
   return `${secs}s`;
 }
 
-function formatRemainingEstimate(
-  remainingWords: number,
-  rate: number
-): string {
+function formatRemainingEstimate(remainingWords: number, rate: number): string {
   // Vietnamese audiobook baseline ~235 words/min at 1.0x
   const effectiveWpm = Math.max(120, 235 * Math.max(0.75, Math.min(2.5, rate)));
   const totalSeconds = Math.max(0, Math.round((remainingWords / effectiveWpm) * 60));
@@ -112,10 +105,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
     if (!voiceMenuOpen) return;
 
     const handlePointerDown = (e: PointerEvent) => {
-      if (
-        popoverWrapperRef.current &&
-        !popoverWrapperRef.current.contains(e.target as Node)
-      ) {
+      if (popoverWrapperRef.current && !popoverWrapperRef.current.contains(e.target as Node)) {
         setVoiceMenuOpen(false);
       }
     };
@@ -141,12 +131,10 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
   const voiceSpec = resolveVoiceSpec(settings.voiceId, customVoices);
   const shortVoiceName = voiceSpec ? voiceSpec.name : "Giọng đọc";
   const totalParagraphs = Math.max(1, activeChapter.paragraphs.length);
-  const remainingWords = activeChapter.paragraphs
-    .slice(currentParagraphIndex)
-    .reduce((sum, p) => {
-      if (!p || p.startsWith("[[img:")) return sum;
-      return sum + p.trim().split(/\s+/).filter(Boolean).length;
-    }, 0);
+  const remainingWords = activeChapter.paragraphs.slice(currentParagraphIndex).reduce((sum, p) => {
+    if (!p || p.startsWith("[[img:")) return sum;
+    return sum + p.trim().split(/\s+/).filter(Boolean).length;
+  }, 0);
   const remainingEstimate = formatRemainingEstimate(remainingWords, settings.rate);
 
   const favoriteSet = new Set(favoriteIds);
@@ -204,8 +192,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
           aria-label="Chọn nhanh giọng đọc"
           className="overscroll-contain-sheet absolute bottom-[calc(100%+8px)] left-3 right-3 z-50 overflow-hidden rounded-2xl border shadow-2xl sm:left-5 sm:right-auto sm:w-96"
           style={{
-            backgroundColor:
-              "var(--reader-surface-elevated, var(--reader-surface))",
+            backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
             borderColor: "var(--reader-border)",
             color: "var(--reader-text)",
           }}
@@ -214,9 +201,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
             className="flex items-center justify-between border-b px-3.5 py-2.5"
             style={{ borderColor: "var(--reader-border)" }}
           >
-            <span className="text-xs font-bold tracking-tight">
-              Chọn nhanh giọng đọc
-            </span>
+            <span className="text-xs font-bold tracking-tight">Chọn nhanh giọng đọc</span>
             <button
               type="button"
               onClick={() => setVoiceMenuOpen(false)}
@@ -247,9 +232,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
                     backgroundColor: selected
                       ? "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))"
                       : "var(--reader-bg)",
-                    borderColor: selected
-                      ? "var(--reader-accent)"
-                      : "var(--reader-border)",
+                    borderColor: selected ? "var(--reader-accent)" : "var(--reader-border)",
                   }}
                 >
                   <button
@@ -260,12 +243,8 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
                     <span
                       className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
                       style={{
-                        borderColor: selected
-                          ? "var(--reader-accent)"
-                          : "var(--reader-border)",
-                        backgroundColor: selected
-                          ? "var(--reader-accent)"
-                          : "transparent",
+                        borderColor: selected ? "var(--reader-accent)" : "var(--reader-border)",
+                        backgroundColor: selected ? "var(--reader-accent)" : "transparent",
                         color: "var(--reader-on-accent, var(--reader-bg))",
                       }}
                     >
@@ -276,9 +255,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
                         <span
                           className="truncate text-xs font-semibold"
                           style={{
-                            color: selected
-                              ? "var(--reader-accent)"
-                              : "var(--reader-text)",
+                            color: selected ? "var(--reader-accent)" : "var(--reader-text)",
                           }}
                         >
                           {voice.name}
@@ -301,10 +278,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
                           </span>
                         )}
                       </div>
-                      <p
-                        className="truncate text-[10px]"
-                        style={{ color: "var(--reader-muted)" }}
-                      >
+                      <p className="truncate text-[10px]" style={{ color: "var(--reader-muted)" }}>
                         {voice.nativeVietnamese ? "Thuần Việt" : "Đa ngôn ngữ"} ·{" "}
                         {voice.recommendedGenres?.slice(0, 2).join(", ") ||
                           voice.badge ||
@@ -317,17 +291,12 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
                     type="button"
                     onClick={(e) => handleQuickPreview(e, voice.id)}
                     aria-label={
-                      previewing
-                        ? `Dừng nghe thử ${voice.name}`
-                        : `Nghe thử ${voice.name}`
+                      previewing ? `Dừng nghe thử ${voice.name}` : `Nghe thử ${voice.name}`
                     }
                     className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition active:scale-95"
                     style={{
-                      backgroundColor:
-                        "var(--reader-surface-elevated, var(--reader-surface))",
-                      borderColor: previewing
-                        ? "var(--reader-accent)"
-                        : "var(--reader-border)",
+                      backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
+                      borderColor: previewing ? "var(--reader-accent)" : "var(--reader-border)",
                       color: "var(--reader-accent)",
                     }}
                   >
@@ -375,8 +344,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
         style={{
           backgroundColor: "var(--reader-accent)",
           color: "var(--reader-on-accent, var(--reader-bg))",
-          boxShadow:
-            "0 6px 16px -6px color-mix(in srgb, var(--reader-accent) 60%, transparent)",
+          boxShadow: "0 6px 16px -6px color-mix(in srgb, var(--reader-accent) 60%, transparent)",
         }}
       >
         {isLoading ? (
@@ -404,11 +372,8 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
         aria-label="Chọn nhanh giọng đọc"
         className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border px-3 py-1.5 text-left transition-opacity hover:opacity-90 active:opacity-75"
         style={{
-          backgroundColor:
-            "var(--reader-surface-elevated, var(--reader-bg))",
-          borderColor: voiceMenuOpen
-            ? "var(--reader-accent)"
-            : "var(--reader-border)",
+          backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
+          borderColor: voiceMenuOpen ? "var(--reader-accent)" : "var(--reader-border)",
         }}
       >
         {isSwitchingVoice ? (
@@ -468,8 +433,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
               <span
                 className="hidden shrink-0 rounded-md border px-1.5 py-0.5 text-[9px] font-semibold leading-none sm:inline"
                 style={{
-                  borderColor:
-                    "color-mix(in srgb, var(--reader-accent) 40%, transparent)",
+                  borderColor: "color-mix(in srgb, var(--reader-accent) 40%, transparent)",
                   color: "var(--reader-accent)",
                 }}
               >
@@ -498,9 +462,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
       {/* 3. Prev / Next Paragraph */}
       <button
         type="button"
-        onClick={() =>
-          void jumpToParagraph(Math.max(0, currentParagraphIndex - 1))
-        }
+        onClick={() => void jumpToParagraph(Math.max(0, currentParagraphIndex - 1))}
         aria-label="Lùi 1 đoạn"
         title="Lùi 1 đoạn"
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-opacity hover:opacity-80 active:opacity-60 sm:h-10 sm:w-10"
@@ -528,8 +490,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
           style={{
             backgroundColor:
               "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 16%, transparent))",
-            borderColor:
-              "color-mix(in srgb, var(--reader-accent) 30%, transparent)",
+            borderColor: "color-mix(in srgb, var(--reader-accent) 30%, transparent)",
             color: "var(--reader-accent)",
           }}
         >
@@ -548,8 +509,7 @@ export const ReaderPlayerRow = React.memo(function ReaderPlayerRow({
         title="Cài đặt giọng đọc & giao diện"
         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:opacity-60 sm:h-10 sm:w-10"
         style={{
-          backgroundColor:
-            "var(--reader-surface-elevated, var(--reader-bg))",
+          backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
           borderColor: "var(--reader-border)",
           color: "var(--reader-muted)",
         }}

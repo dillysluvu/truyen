@@ -18,23 +18,15 @@ describe("AI cache key normalization", () => {
 
     expect(normalizeAICacheTerm(nfc)).toBe("tần mục");
     expect(normalizeAICacheTerm(nfd)).toBe("tần mục");
-    expect(makeTermCacheKey("muc-than-ky", nfc)).toBe(
-      makeTermCacheKey("muc-than-ky", nfd)
-    );
-    expect(makeTermCacheKey("muc-than-ky", "  TRÚC   CƠ ")).toBe(
-      "term::muc-than-ky::trúc cơ"
-    );
-    expect(makeTermCacheKey("muc-than-ky", "ĐẠI\n\tHƯ")).toBe(
-      "term::muc-than-ky::đại hư"
-    );
+    expect(makeTermCacheKey("muc-than-ky", nfc)).toBe(makeTermCacheKey("muc-than-ky", nfd));
+    expect(makeTermCacheKey("muc-than-ky", "  TRÚC   CƠ ")).toBe("term::muc-than-ky::trúc cơ");
+    expect(makeTermCacheKey("muc-than-ky", "ĐẠI\n\tHƯ")).toBe("term::muc-than-ky::đại hư");
   });
 
   it("builds deterministic summary cache keys per novel and chapter index", () => {
     expect(makeSummaryCacheKey("muc-than-ky", 1)).toBe("summary::muc-than-ky::1");
     expect(makeSummaryCacheKey("muc-than-ky", 42)).toBe("summary::muc-than-ky::42");
-    expect(makeSummaryCacheKey("novel-a", 1)).not.toBe(
-      makeSummaryCacheKey("novel-b", 1)
-    );
+    expect(makeSummaryCacheKey("novel-a", 1)).not.toBe(makeSummaryCacheKey("novel-b", 1));
   });
 });
 

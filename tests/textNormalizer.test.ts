@@ -19,12 +19,8 @@ import {
 
 describe("normalizeVietnameseForTTS", () => {
   it("converts Roman numerals in Vietnamese chapter/section headings", () => {
-    expect(normalizeVietnameseForTTS("Chương IV: Đêm Đại Khư")).toBe(
-      "Chương 4: Đêm Đại Khư"
-    );
-    expect(normalizeVietnameseForTTS("Quyển XII - Hồi IX")).toBe(
-      "Quyển 12 - Hồi 9"
-    );
+    expect(normalizeVietnameseForTTS("Chương IV: Đêm Đại Khư")).toBe("Chương 4: Đêm Đại Khư");
+    expect(normalizeVietnameseForTTS("Quyển XII - Hồi IX")).toBe("Quyển 12 - Hồi 9");
   });
 
   it("cleans web-novel markdown/decorative noise and expands abbreviations", () => {
@@ -38,7 +34,7 @@ describe("normalizeVietnameseForTTS", () => {
   });
 
   it("preserves dialogue quotes and paragraph boundaries while stripping XML control chars", () => {
-    const raw = '“Kiếm khí của ngươi\u0007 chưa đủ sắc.”\n\nHắn mỉm cười đáp: «Ta biết.»';
+    const raw = "“Kiếm khí của ngươi\u0007 chưa đủ sắc.”\n\nHắn mỉm cười đáp: «Ta biết.»";
     const out = normalizeVietnameseForTTS(raw);
     expect(out).toBe('"Kiếm khí của ngươi chưa đủ sắc."\n\nHắn mỉm cười đáp: "Ta biết."');
   });
@@ -116,17 +112,14 @@ describe("normalizeVietnameseForTTS", () => {
   });
 
   it("expands numeric ranges and strips Vietnamese thousands dots while preserving decimals", () => {
-    const out = normalizeVietnameseForTTS(
-      "Khoảng 3-5 ngày cần 100.000 đồng, tỷ lệ 1.5 lần."
-    );
+    const out = normalizeVietnameseForTTS("Khoảng 3-5 ngày cần 100.000 đồng, tỷ lệ 1.5 lần.");
     expect(out).toContain("3 đến 5 ngày");
     expect(out).toContain("100000 đồng");
     expect(out).toContain("1.5 lần");
   });
 
   it("expands dates, times, percentages, units, and cultivation Roman numerals", () => {
-    const raw =
-      "Tầng IV lúc 14h30 ngày 12/05/2026: nội lực tăng 25%, chạy 10km & nặng 60kg.";
+    const raw = "Tầng IV lúc 14h30 ngày 12/05/2026: nội lực tăng 25%, chạy 10km & nặng 60kg.";
     const out = normalizeVietnameseForTTS(raw);
     expect(out).toContain("Tầng 4");
     expect(out).toContain("14 giờ 30");
@@ -221,12 +214,8 @@ describe("VIETNAMESE_NEURAL_VOICES roster & legacy mapping", () => {
   it("exposes 25 curated voices (13 female, 12 male) with tiktok-huong as default", () => {
     expect(DEFAULT_VOICE_ID).toBe("tiktok-huong");
     expect(VIETNAMESE_NEURAL_VOICES).toHaveLength(25);
-    expect(
-      VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "female")
-    ).toHaveLength(13);
-    expect(
-      VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "male")
-    ).toHaveLength(12);
+    expect(VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "female")).toHaveLength(13);
+    expect(VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "male")).toHaveLength(12);
     expect(VIETNAMESE_NEURAL_VOICES.map((v) => v.id)).toEqual(
       expect.arrayContaining([
         "tiktok-bv074",
@@ -250,15 +239,9 @@ describe("VIETNAMESE_NEURAL_VOICES roster & legacy mapping", () => {
     expect(resolveSupportedVoiceId("BV074_streaming")).toBe("tiktok-bv074");
     expect(resolveSupportedVoiceId("pro-nu-bac-am")).toBe("tiktok-huong");
     expect(resolveSupportedVoiceId("pro-nam-bac-diem")).toBe("tiktok-bv560");
-    expect(resolveSupportedVoiceId("en-US-EmmaMultilingualNeural")).toBe(
-      "edge-emma"
-    );
-    expect(resolveSupportedVoiceId("en-US-AvaMultilingualNeural")).toBe(
-      "edge-ava"
-    );
-    expect(resolveSupportedVoiceId("en-US-BrianMultilingualNeural")).toBe(
-      "edge-brian"
-    );
+    expect(resolveSupportedVoiceId("en-US-EmmaMultilingualNeural")).toBe("edge-emma");
+    expect(resolveSupportedVoiceId("en-US-AvaMultilingualNeural")).toBe("edge-ava");
+    expect(resolveSupportedVoiceId("en-US-BrianMultilingualNeural")).toBe("edge-brian");
   });
 });
 
@@ -278,9 +261,7 @@ describe("READER_THEMES & voicePreferences helpers", () => {
     );
     expect(READER_THEMES["solarized-osaka-dark"].isDark).toBe(true);
     expect(READER_THEMES["solarized-osaka-light"].isDark).toBe(false);
-    expect(resolveSupportedThemeId("solarized-osaka-dark")).toBe(
-      "solarized-osaka-dark"
-    );
+    expect(resolveSupportedThemeId("solarized-osaka-dark")).toBe("solarized-osaka-dark");
     expect(resolveSupportedThemeId("unknown-theme")).toBe("soft-dark");
   });
 

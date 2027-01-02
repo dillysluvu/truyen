@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { dispatchSettingsUpdated } from "@/components/reader/AppProviders";
 import { getAllNovels, getRecentProgress, saveSettings } from "@/lib/db/database";
-import { useTTS } from "@/lib/tts/TTSContext";
+import { useTTSCore } from "@/lib/tts/TTSContext";
 import { loadCustomGeminiVoices } from "@/lib/tts/voicePreferences";
 import {
   READER_THEMES,
@@ -52,15 +52,13 @@ export const OPEN_COMMAND_PALETTE_EVENT = "mac-thanh:open-command-palette";
 
 export function CommandPalette() {
   const router = useRouter();
-  const { isActive, isPlaying, togglePlay, updateSettings } = useTTS();
+  const { isActive, isPlaying, togglePlay, updateSettings } = useTTSCore();
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [novels, setNovels] = useState<Novel[]>([]);
-  const [progressMap, setProgressMap] = useState<Map<string, ReadingProgress>>(
-    () => new Map()
-  );
+  const [progressMap, setProgressMap] = useState<Map<string, ReadingProgress>>(() => new Map());
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const openPalette = useCallback(() => {
@@ -126,9 +124,7 @@ export function CommandPalette() {
         group: "Truyện",
         title: n.title,
         subtitle: `${n.author} · ${statusLabel}`,
-        searchHaystack: foldVi(
-          `${n.title} ${n.author} ${n.genres.join(" ")} truyen doc`
-        ),
+        searchHaystack: foldVi(`${n.title} ${n.author} ${n.genres.join(" ")} truyen doc`),
         iconKind: "novel",
         onSelect: closeAnd(() => router.push(`/read/${n.id}/${targetChapter}`)),
       };
@@ -141,9 +137,7 @@ export function CommandPalette() {
         group: "Giao diện",
         title: t.label,
         subtitle: `${t.isDark ? "Nền tối dịu" : "Nền sáng dịu"} · ${t.description}`,
-        searchHaystack: foldVi(
-          `theme giao dien bang mau ${t.label} ${t.id} ${t.description}`
-        ),
+        searchHaystack: foldVi(`theme giao dien bang mau ${t.label} ${t.id} ${t.description}`),
         swatch: { bg: t.bg, accent: t.accent },
         iconKind: "theme",
         onSelect: closeAnd(async () => {
@@ -237,8 +231,7 @@ export function CommandPalette() {
       .slice(0, 20);
   }, [allItems, query]);
 
-  const clampedIndex =
-    filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
+  const clampedIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
@@ -275,8 +268,7 @@ export function CommandPalette() {
       <div
         className="w-full max-w-xl overflow-hidden rounded-2xl border shadow-2xl"
         style={{
-          backgroundColor:
-            "var(--reader-surface-elevated, var(--reader-surface))",
+          backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
           borderColor: "var(--reader-border)",
           color: "var(--reader-text)",
         }}
@@ -285,10 +277,7 @@ export function CommandPalette() {
           className="flex items-center gap-3 border-b px-4 py-3"
           style={{ borderColor: "var(--reader-border)" }}
         >
-          <Search
-            className="h-4 w-4 shrink-0"
-            style={{ color: "var(--reader-accent)" }}
-          />
+          <Search className="h-4 w-4 shrink-0" style={{ color: "var(--reader-accent)" }} />
           <input
             ref={inputRef}
             type="text"
@@ -314,10 +303,7 @@ export function CommandPalette() {
 
         <div className="max-h-[58vh] overflow-y-auto overscroll-contain p-2">
           {filtered.length === 0 ? (
-            <div
-              className="px-4 py-8 text-center text-sm"
-              style={{ color: "var(--reader-muted)" }}
-            >
+            <div className="px-4 py-8 text-center text-sm" style={{ color: "var(--reader-muted)" }}>
               Không tìm thấy kết quả phù hợp.
             </div>
           ) : (
@@ -332,12 +318,8 @@ export function CommandPalette() {
                     onClick={() => void item.onSelect()}
                     className="flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors"
                     style={{
-                      backgroundColor: selected
-                        ? "var(--reader-accent-soft)"
-                        : "transparent",
-                      borderColor: selected
-                        ? "var(--reader-accent)"
-                        : "transparent",
+                      backgroundColor: selected ? "var(--reader-accent-soft)" : "transparent",
+                      borderColor: selected ? "var(--reader-accent)" : "transparent",
                     }}
                   >
                     {item.swatch ? (
@@ -348,10 +330,7 @@ export function CommandPalette() {
                           borderColor: item.swatch.accent,
                         }}
                       >
-                        <Palette
-                          className="h-3 w-3"
-                          style={{ color: item.swatch.accent }}
-                        />
+                        <Palette className="h-3 w-3" style={{ color: item.swatch.accent }} />
                       </span>
                     ) : (
                       <span
@@ -361,15 +340,9 @@ export function CommandPalette() {
                           color: "var(--reader-accent)",
                         }}
                       >
-                        {item.iconKind === "novel" && (
-                          <BookOpen className="h-3.5 w-3.5" />
-                        )}
-                        {item.iconKind === "voice" && (
-                          <Volume2 className="h-3.5 w-3.5" />
-                        )}
-                        {item.iconKind === "studio" && (
-                          <Sparkles className="h-3.5 w-3.5" />
-                        )}
+                        {item.iconKind === "novel" && <BookOpen className="h-3.5 w-3.5" />}
+                        {item.iconKind === "voice" && <Volume2 className="h-3.5 w-3.5" />}
+                        {item.iconKind === "studio" && <Sparkles className="h-3.5 w-3.5" />}
                         {item.iconKind === "action" &&
                           (item.id === "action:library" ? (
                             <Library className="h-3.5 w-3.5" />
@@ -384,13 +357,8 @@ export function CommandPalette() {
                     )}
 
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-semibold">
-                        {item.title}
-                      </div>
-                      <div
-                        className="truncate text-xs"
-                        style={{ color: "var(--reader-muted)" }}
-                      >
+                      <div className="truncate text-sm font-semibold">{item.title}</div>
+                      <div className="truncate text-xs" style={{ color: "var(--reader-muted)" }}>
                         {item.subtitle}
                       </div>
                     </div>

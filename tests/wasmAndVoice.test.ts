@@ -13,10 +13,7 @@ import {
   stripDiacriticsFast,
   stripSpamLinesFast,
 } from "@/lib/wasm/macthanhWasm";
-import {
-  isOpfsSupported,
-  sanitizeOpfsKey,
-} from "@/lib/storage/opfsVault";
+import { isOpfsSupported, sanitizeOpfsKey } from "@/lib/storage/opfsVault";
 import { PcmStreamPlayer } from "@/lib/tts/pcmStreamPlayer";
 import { parseImportedFileInWorker } from "@/lib/workers/importWorkerClient";
 import { VIETNAMESE_NEURAL_VOICES } from "@/types/novel";
@@ -166,9 +163,7 @@ describe("WASM bridge fallbacks & accent-insensitive search", () => {
 describe("OPFS Vault, Worker Import fallback, AudioWorklet player & VieNeu voices", () => {
   it("sanitizes OPFS keys safely and reports support cleanly", () => {
     expect(typeof isOpfsSupported()).toBe("boolean");
-    expect(sanitizeOpfsKey("novel::12/34?voice=ngoc")).toBe(
-      "novel__12_34_voice_ngoc"
-    );
+    expect(sanitizeOpfsKey("novel::12/34?voice=ngoc")).toBe("novel__12_34_voice_ngoc");
     expect(sanitizeOpfsKey("   ")).toBe("item");
   });
 
@@ -187,9 +182,7 @@ describe("OPFS Vault, Worker Import fallback, AudioWorklet player & VieNeu voice
     const player = new PcmStreamPlayer();
     expect(player.isUsingWorklet()).toBe(false);
     expect(player.isActive()).toBe(false);
-    const vieneuVoices = VIETNAMESE_NEURAL_VOICES.filter(
-      (v) => v.engine === "vieneu"
-    );
+    const vieneuVoices = VIETNAMESE_NEURAL_VOICES.filter((v) => v.engine === "vieneu");
     expect(vieneuVoices.length).toBeGreaterThanOrEqual(2);
     expect(vieneuVoices.map((v) => v.vieneuVoice)).toContain("Ngoc");
     expect(vieneuVoices.map((v) => v.vieneuVoice)).toContain("Binh");

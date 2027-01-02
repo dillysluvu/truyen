@@ -91,10 +91,7 @@ export function ReaderSettingsSheet({
       aria-modal="true"
       aria-label="Tùy chỉnh giao diện đọc"
     >
-      <div
-        className="fixed inset-0 bg-black/60"
-        onClick={onClose}
-      />
+      <div className="fixed inset-0 bg-black/60" onClick={onClose} />
 
       <div
         className="overscroll-contain-sheet gpu-transition safe-bottom relative z-10 max-h-[86dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border shadow-2xl sm:rounded-2xl"
@@ -118,8 +115,7 @@ export function ReaderSettingsSheet({
               style={{
                 backgroundColor:
                   "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent) 14%, transparent))",
-                borderColor:
-                  "color-mix(in srgb, var(--reader-accent) 28%, transparent)",
+                borderColor: "color-mix(in srgb, var(--reader-accent) 28%, transparent)",
                 color: "var(--reader-accent)",
               }}
             >
@@ -136,8 +132,7 @@ export function ReaderSettingsSheet({
                 onClick={handleReset}
                 className="flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-opacity hover:opacity-85 active:scale-95"
                 style={{
-                  backgroundColor:
-                    "var(--reader-surface-elevated, var(--reader-bg))",
+                  backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                   borderColor: "var(--reader-border)",
                   color: "var(--reader-muted)",
                 }}
@@ -153,8 +148,7 @@ export function ReaderSettingsSheet({
               aria-label="Đóng cài đặt"
               className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95"
               style={{
-                backgroundColor:
-                  "var(--reader-surface-elevated, var(--reader-bg))",
+                backgroundColor: "var(--reader-surface-elevated, var(--reader-bg))",
                 borderColor: "var(--reader-border)",
               }}
             >
@@ -199,9 +193,7 @@ export function ReaderSettingsSheet({
                       ? "color-mix(in srgb, var(--reader-accent) 36%, var(--reader-border))"
                       : "transparent",
                     color: active ? "var(--reader-accent)" : "var(--reader-muted)",
-                    boxShadow: active
-                      ? "0 2px 8px -4px rgba(0, 0, 0, 0.35)"
-                      : "none",
+                    boxShadow: active ? "0 2px 8px -4px rgba(0, 0, 0, 0.35)" : "none",
                   }}
                 >
                   <Icon className="h-4 w-4" />
@@ -226,9 +218,7 @@ export function ReaderSettingsSheet({
                 <span style={{ color: "var(--reader-muted)" }}>
                   Bảng màu bảo vệ mắt ({THEME_ORDER.length})
                 </span>
-                <span style={{ color: "var(--reader-accent)" }}>
-                  {activeThemeSpec.label}
-                </span>
+                <span style={{ color: "var(--reader-accent)" }}>{activeThemeSpec.label}</span>
               </div>
 
               {(
@@ -238,10 +228,7 @@ export function ReaderSettingsSheet({
                 ] as const
               ).map((group) => (
                 <div key={group.label} className="space-y-1.5">
-                  <div
-                    className="text-[11px] font-medium"
-                    style={{ color: "var(--reader-muted)" }}
-                  >
+                  <div className="text-[11px] font-medium" style={{ color: "var(--reader-muted)" }}>
                     {group.label}
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -258,12 +245,8 @@ export function ReaderSettingsSheet({
                           style={{
                             backgroundColor: spec.bg,
                             color: spec.text,
-                            borderColor: isSelected
-                              ? spec.accent
-                              : spec.border,
-                            boxShadow: isSelected
-                              ? `0 0 0 2px ${spec.accent}`
-                              : "none",
+                            borderColor: isSelected ? spec.accent : spec.border,
+                            boxShadow: isSelected ? `0 0 0 2px ${spec.accent}` : "none",
                           }}
                         >
                           <span
@@ -290,9 +273,7 @@ export function ReaderSettingsSheet({
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1">
-                              <span className="truncate text-xs font-semibold">
-                                {spec.label}
-                              </span>
+                              <span className="truncate text-xs font-semibold">{spec.label}</span>
                             </div>
                             <div
                               className="mt-0.5 flex items-center gap-1 text-[10px]"
@@ -313,10 +294,7 @@ export function ReaderSettingsSheet({
                 </div>
               ))}
 
-              <p
-                className="text-xs leading-relaxed"
-                style={{ color: "var(--reader-muted)" }}
-              >
+              <p className="text-xs leading-relaxed" style={{ color: "var(--reader-muted)" }}>
                 {activeThemeSpec.description}
               </p>
             </section>
@@ -346,9 +324,7 @@ export function ReaderSettingsSheet({
                         backgroundColor: active
                           ? "var(--reader-surface-elevated, var(--reader-bg))"
                           : "var(--reader-bg)",
-                        borderColor: active
-                          ? "var(--reader-accent)"
-                          : "var(--reader-border)",
+                        borderColor: active ? "var(--reader-accent)" : "var(--reader-border)",
                         boxShadow: active
                           ? "0 0 0 1px color-mix(in srgb, var(--reader-accent) 45%, transparent)"
                           : "none",
@@ -357,17 +333,12 @@ export function ReaderSettingsSheet({
                       <div
                         className="text-sm font-semibold"
                         style={{
-                          color: active
-                            ? "var(--reader-accent)"
-                            : "var(--reader-text)",
+                          color: active ? "var(--reader-accent)" : "var(--reader-text)",
                         }}
                       >
                         {font.label}
                       </div>
-                      <div
-                        className="mt-0.5 text-xs"
-                        style={{ color: "var(--reader-muted)" }}
-                      >
+                      <div className="mt-0.5 text-xs" style={{ color: "var(--reader-muted)" }}>
                         {font.sample}
                       </div>
                     </button>
@@ -402,13 +373,10 @@ export function ReaderSettingsSheet({
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    onClick={() =>
-                      onUpdate({ fontSize: Math.max(14, settings.fontSize - 1) })
-                    }
+                    onClick={() => onUpdate({ fontSize: Math.max(14, settings.fontSize - 1) })}
                     className="flex h-10 w-12 items-center justify-center rounded-xl border text-base font-semibold transition-opacity hover:opacity-85 active:scale-95"
                     style={{
-                      backgroundColor:
-                        "var(--reader-surface-elevated, var(--reader-surface))",
+                      backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
                       borderColor: "var(--reader-border)",
                     }}
                   >
@@ -427,13 +395,10 @@ export function ReaderSettingsSheet({
                   />
                   <button
                     type="button"
-                    onClick={() =>
-                      onUpdate({ fontSize: Math.min(32, settings.fontSize + 1) })
-                    }
+                    onClick={() => onUpdate({ fontSize: Math.min(32, settings.fontSize + 1) })}
                     className="flex h-10 w-12 items-center justify-center rounded-xl border text-base font-semibold transition-opacity hover:opacity-85 active:scale-95"
                     style={{
-                      backgroundColor:
-                        "var(--reader-surface-elevated, var(--reader-surface))",
+                      backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
                       borderColor: "var(--reader-border)",
                     }}
                   >
@@ -489,9 +454,7 @@ export function ReaderSettingsSheet({
                   max={2.2}
                   step={0.05}
                   value={settings.paragraphSpacing}
-                  onChange={(e) =>
-                    onUpdate({ paragraphSpacing: Number(e.target.value) })
-                  }
+                  onChange={(e) => onUpdate({ paragraphSpacing: Number(e.target.value) })}
                   className="h-2 w-full cursor-pointer"
                   style={{ accentColor: "var(--reader-accent)" }}
                   aria-label="Khoảng cách đoạn"
@@ -572,9 +535,7 @@ export function ReaderSettingsSheet({
                   max={40}
                   step={5}
                   value={settings.blueLightFilter}
-                  onChange={(e) =>
-                    onUpdate({ blueLightFilter: Number(e.target.value) })
-                  }
+                  onChange={(e) => onUpdate({ blueLightFilter: Number(e.target.value) })}
                   className="h-2 w-full cursor-pointer"
                   style={{ accentColor: "var(--reader-accent)" }}
                   aria-label="Lọc ánh sáng xanh"
@@ -605,12 +566,8 @@ export function ReaderSettingsSheet({
                           onClick={() => onUpdate({ readingMode: mode.id })}
                           className="rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors"
                           style={{
-                            backgroundColor: active
-                              ? "var(--reader-accent)"
-                              : "transparent",
-                            color: active
-                              ? "var(--reader-on-accent, var(--reader-bg))"
-                              : "inherit",
+                            backgroundColor: active ? "var(--reader-accent)" : "transparent",
+                            color: active ? "var(--reader-on-accent, var(--reader-bg))" : "inherit",
                           }}
                         >
                           {mode.label}
@@ -636,9 +593,7 @@ export function ReaderSettingsSheet({
                     max={3.0}
                     step={0.1}
                     value={settings.autoScrollSpeed ?? 1.0}
-                    onChange={(e) =>
-                      onUpdate({ autoScrollSpeed: Number(e.target.value) })
-                    }
+                    onChange={(e) => onUpdate({ autoScrollSpeed: Number(e.target.value) })}
                     className="h-2 w-full cursor-pointer"
                     style={{ accentColor: "var(--reader-accent)" }}
                     aria-label="Tốc độ tự cuộn"

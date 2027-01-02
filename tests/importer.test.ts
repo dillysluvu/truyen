@@ -21,7 +21,7 @@ async function buildSampleEpubArrayBuffer(): Promise<ArrayBuffer> {
   <rootfiles>
     <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
   </rootfiles>
-</container>`,
+</container>`
   );
 
   // Deliberately order spine (z-first -> a-second -> m-third) differently from alphabetical filenames
@@ -46,7 +46,7 @@ async function buildSampleEpubArrayBuffer(): Promise<ArrayBuffer> {
     <itemref idref="ch_second"/>
     <itemref idref="ch_third"/>
   </spine>
-</package>`,
+</package>`
   );
 
   zip.file(
@@ -60,7 +60,7 @@ async function buildSampleEpubArrayBuffer(): Promise<ArrayBuffer> {
     <p>Diệp Trần nắm chặt thanh thiết kiếm &amp; lặng lẽ nhìn về chân trời đông.</p>
     <p>Đọc truyện miễn phí tại https://truyenfull.vn mỗi ngày!</p>
   </body>
-</html>`,
+</html>`
   );
 
   zip.file(
@@ -73,7 +73,7 @@ async function buildSampleEpubArrayBuffer(): Promise<ArrayBuffer> {
     <p>Một luồng chân khí ấm áp xoay tròn trong đan điền rồi bùng nổ nhẹ nhàng.</p>
     <p>&quot;Cuối cùng cũng đột phá rồi!&quot; Thiếu niên mỉm cười rạng rỡ.</p>
   </body>
-</html>`,
+</html>`
   );
 
   zip.file(
@@ -86,7 +86,7 @@ async function buildSampleEpubArrayBuffer(): Promise<ArrayBuffer> {
     <p>Con đường phía trước còn dài, nhưng kiếm ý trong tim hắn chưa từng dao động dù chỉ một phân.</p>
     <p>Diệp Trần ngoái nhìn đỉnh Thanh Vân chìm trong biển mây trắng xóa rồi sải bước xuống núi.</p>
   </body>
-</html>`,
+</html>`
   );
 
   return zip.generateAsync({ type: "arraybuffer" });
@@ -221,9 +221,7 @@ describe("parseEpubBuffer", () => {
     expect(result.chapters[0].paragraphs[0]).not.toContain("Chương 1");
     expect(result.chapters[0].paragraphs.join(" ")).toContain("Thanh Vân");
     expect(result.chapters[0].paragraphs.join(" ")).toContain("&");
-    expect(result.chapters[0].paragraphs.join(" ")).not.toContain(
-      "truyenfull.vn",
-    );
+    expect(result.chapters[0].paragraphs.join(" ")).not.toContain("truyenfull.vn");
 
     expect(result.chapters[1].index).toBe(2);
     expect(result.chapters[1].title).toContain("Luyện Khí Tầng Ba");
@@ -245,7 +243,7 @@ describe("parseEpubBuffer", () => {
     }
   });
 
-  it("extracts embedded cover image from EPUB 3 properties=\"cover-image\"", async () => {
+  it('extracts embedded cover image from EPUB 3 properties="cover-image"', async () => {
     const zip = new JSZip();
     const tinyPngBase64 =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -278,7 +276,7 @@ describe("parseEpubBuffer", () => {
     expect(result.chapters).toHaveLength(1);
   });
 
-  it("extracts embedded cover image from EPUB 2 <meta name=\"cover\" content=\"...\" />", async () => {
+  it('extracts embedded cover image from EPUB 2 <meta name="cover" content="..." />', async () => {
     const zip = new JSZip();
     const fakeJpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
     zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
@@ -592,53 +590,42 @@ describe("stripDuplicateChapterTitle", () => {
       "Chương 1: Trời Tối Đừng Đi Ra Ngoài",
       "Bóng tối ở vùng Đại Khư chưa bao giờ buông xuống một cách êm đềm.",
     ];
-    const result = stripDuplicateChapterTitle(
-      "Chương 1: Trời Tối Đừng Đi Ra Ngoài",
-      input
-    );
+    const result = stripDuplicateChapterTitle("Chương 1: Trời Tối Đừng Đi Ra Ngoài", input);
 
-    expect(result).toEqual([
-      "Bóng tối ở vùng Đại Khư chưa bao giờ buông xuống một cách êm đềm.",
-    ]);
+    expect(result).toEqual(["Bóng tối ở vùng Đại Khư chưa bao giờ buông xuống một cách êm đềm."]);
     expect(input).toHaveLength(2);
   });
 
   it("strips punctuation, case, zero-padding, and Unicode NFC/NFD variants", () => {
     const nfdLine = "CHƯƠNG 001 — TRỜI TỐI ĐỪNG ĐI RA NGOÀI.".normalize("NFD");
-    const result = stripDuplicateChapterTitle(
-      "Chương 1: Trời Tối Đừng Đi Ra Ngoài",
-      [nfdLine, "Tần Mục ngồi trên bậc đá trước cửa nhà Tư bà bà."]
-    );
-
-    expect(result).toEqual([
+    const result = stripDuplicateChapterTitle("Chương 1: Trời Tối Đừng Đi Ra Ngoài", [
+      nfdLine,
       "Tần Mục ngồi trên bậc đá trước cửa nhà Tư bà bà.",
     ]);
 
-    const dashVariant = stripDuplicateChapterTitle(
-      "Chương 12: Đại Chiến Thanh Vân",
-      ["Chương 12 – Đại chiến Thanh Vân", "Tiếng kiếm ngân vang giữa bầu trời."]
-    );
+    expect(result).toEqual(["Tần Mục ngồi trên bậc đá trước cửa nhà Tư bà bà."]);
+
+    const dashVariant = stripDuplicateChapterTitle("Chương 12: Đại Chiến Thanh Vân", [
+      "Chương 12 – Đại chiến Thanh Vân",
+      "Tiếng kiếm ngân vang giữa bầu trời.",
+    ]);
     expect(dashVariant).toEqual(["Tiếng kiếm ngân vang giữa bầu trời."]);
   });
 
   it("strips split 2-line chapter headers (chapter number + subtitle)", () => {
-    const result = stripDuplicateChapterTitle(
-      "Chương 1: Trời Tối Đừng Đi Ra Ngoài",
-      [
-        "Chương 1",
-        "Trời Tối Đừng Đi Ra Ngoài",
-        "Bóng tối ở vùng Đại Khư chưa bao giờ buông xuống một cách êm đềm.",
-      ]
-    );
-
-    expect(result).toEqual([
+    const result = stripDuplicateChapterTitle("Chương 1: Trời Tối Đừng Đi Ra Ngoài", [
+      "Chương 1",
+      "Trời Tối Đừng Đi Ra Ngoài",
       "Bóng tối ở vùng Đại Khư chưa bao giờ buông xuống một cách êm đềm.",
     ]);
 
-    const volumeSplit = stripDuplicateChapterTitle(
-      "Quyển 1 - Chương 3: Khai Mạch",
-      ["Quyển 1 - Chương 3:", "Khai Mạch", "Ngọn lửa trong lò rèn bùng lên."]
-    );
+    expect(result).toEqual(["Bóng tối ở vùng Đại Khư chưa bao giờ buông xuống một cách êm đềm."]);
+
+    const volumeSplit = stripDuplicateChapterTitle("Quyển 1 - Chương 3: Khai Mạch", [
+      "Quyển 1 - Chương 3:",
+      "Khai Mạch",
+      "Ngọn lửa trong lò rèn bùng lên.",
+    ]);
     expect(volumeSplit).toEqual(["Ngọn lửa trong lò rèn bùng lên."]);
   });
 
@@ -663,10 +650,7 @@ describe("stripDuplicateChapterTitle", () => {
       "Ngoài kia sương đêm cuồn cuộn trôi.",
     ];
     expect(
-      stripDuplicateChapterTitle(
-        "Chương 1: Trời Tối Đừng Đi Ra Ngoài",
-        proseStartingWithTitle
-      )
+      stripDuplicateChapterTitle("Chương 1: Trời Tối Đừng Đi Ra Ngoài", proseStartingWithTitle)
     ).toEqual(proseStartingWithTitle);
 
     // Quoted dialogue matching subtitle MUST be preserved
@@ -675,10 +659,7 @@ describe("stripDuplicateChapterTitle", () => {
       "Tư bà bà cất giọng khàn khàn nhắc nhở.",
     ];
     expect(
-      stripDuplicateChapterTitle(
-        "Chương 1: Trời Tối Đừng Đi Ra Ngoài",
-        quotedDialogue
-      )
+      stripDuplicateChapterTitle("Chương 1: Trời Tối Đừng Đi Ra Ngoài", quotedDialogue)
     ).toEqual(quotedDialogue);
   });
 
@@ -712,9 +693,7 @@ describe("stripDuplicateChapterTitle", () => {
 
     // Seeded chapters must never start with a duplicate of their own title
     for (const ch of SEED_CHAPTERS) {
-      expect(stripDuplicateChapterTitle(ch.title, ch.paragraphs)).toEqual(
-        ch.paragraphs
-      );
+      expect(stripDuplicateChapterTitle(ch.title, ch.paragraphs)).toEqual(ch.paragraphs);
     }
   });
 });
@@ -778,9 +757,7 @@ describe("EPUB chapter illustrations", () => {
     expect(ch1Paragraphs[0]).toBe("[[img:art:oebps/images/mountain.png]]");
     expect(ch1Paragraphs).not.toContain("Chương 1");
     expect(ch1Paragraphs).not.toContain("Kinh Trập");
-    expect(ch1Paragraphs).toContain(
-      "[[img:scene:oebps/images/scene-break.png]]"
-    );
+    expect(ch1Paragraphs).toContain("[[img:scene:oebps/images/scene-break.png]]");
     expect(ch1Paragraphs.join(" ")).toContain("Trần Bình An");
 
     const ch2Paragraphs = result.chapters[1].paragraphs;

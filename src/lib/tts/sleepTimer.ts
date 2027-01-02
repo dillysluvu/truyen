@@ -13,10 +13,7 @@ export function createInitialSleepTimer(): SleepTimerState {
   };
 }
 
-export function startDurationTimer(
-  minutes: number,
-  nowMs: number = Date.now()
-): SleepTimerState {
+export function startDurationTimer(minutes: number, nowMs: number = Date.now()): SleepTimerState {
   const safeMinutes = Number.isFinite(minutes) ? Math.max(1, Math.round(minutes)) : 15;
   const totalSeconds = safeMinutes * 60;
 

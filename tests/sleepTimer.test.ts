@@ -41,7 +41,7 @@ describe("sleepTimer", () => {
       expect(state.isFadingOut).toBe(false);
       expect(state.volumeFactor).toBe(1);
       expect(shouldStopOnChapterEnd(state)).toBe(false);
-    },
+    }
   );
 
   it("counts down accurately without premature fade-out before the final 10 seconds", () => {
@@ -56,10 +56,7 @@ describe("sleepTimer", () => {
     expect(mid.state.volumeFactor).toBe(1);
 
     // 15 seconds remaining -> still not fading out
-    const at15s = tickSleepTimer(
-      started,
-      started.endTimestamp! - 15_000,
-    );
+    const at15s = tickSleepTimer(started, started.endTimestamp! - 15_000);
     expect(at15s.shouldStop).toBe(false);
     expect(at15s.state.remainingSeconds).toBe(15);
     expect(at15s.state.isFadingOut).toBe(false);
@@ -74,10 +71,7 @@ describe("sleepTimer", () => {
     const volumes: number[] = [];
 
     for (const secLeft of checkpointsSec) {
-      const { state, shouldStop } = tickSleepTimer(
-        started,
-        endTs - secLeft * 1_000,
-      );
+      const { state, shouldStop } = tickSleepTimer(started, endTs - secLeft * 1_000);
       expect(shouldStop).toBe(false);
       expect(state.mode).toBe("duration");
       expect(state.remainingSeconds).toBe(secLeft);

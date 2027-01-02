@@ -181,10 +181,9 @@ describe("syncCode", () => {
     );
 
     // Inspect raw base64url JSON to prove secrets are NOT in the encoded string at all
-    const rawJson = Buffer.from(
-      code.slice(SYNC_PREFIX_PLAIN.length),
-      "base64url"
-    ).toString("utf-8");
+    const rawJson = Buffer.from(code.slice(SYNC_PREFIX_PLAIN.length), "base64url").toString(
+      "utf-8"
+    );
     expect(rawJson).not.toContain("AIzaSy-SUPER-SECRET-GEMINI");
     expect(rawJson).not.toContain("AZURE-SPEECH-SUPER-SECRET");
     expect(rawJson).not.toContain("geminiApiKey");

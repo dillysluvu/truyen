@@ -3,20 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dispatchSettingsUpdated } from "@/components/reader/AppProviders";
 import { getSettings, saveSettings } from "@/lib/db/database";
-import { useTTS } from "@/lib/tts/TTSContext";
+import { useTTSCore } from "@/lib/tts/TTSContext";
 import { READER_THEMES, type ReaderThemeId } from "@/types/novel";
 
 function resolveToggledTheme(currentId: ReaderThemeId): ReaderThemeId {
   if (currentId === "solarized-osaka-dark") return "solarized-osaka-light";
   if (currentId === "solarized-osaka-light") return "solarized-osaka-dark";
-  return READER_THEMES[currentId].isDark
-    ? "solarized-osaka-light"
-    : "solarized-osaka-dark";
+  return READER_THEMES[currentId].isDark ? "solarized-osaka-light" : "solarized-osaka-dark";
 }
 
 export function WebShortcuts() {
-  const { isActive, activeNovel, activeChapter, settings, updateSettings } =
-    useTTS();
+  const { isActive, activeNovel, activeChapter, settings, updateSettings } = useTTSCore();
 
   const [quickToast, setQuickToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -75,18 +72,12 @@ export function WebShortcuts() {
         });
       } else if (e.key === "[" && isActive) {
         e.preventDefault();
-        const nextRate = Math.max(
-          0.75,
-          Math.round((settings.rate - 0.05) * 100) / 100
-        );
+        const nextRate = Math.max(0.75, Math.round((settings.rate - 0.05) * 100) / 100);
         void updateSettings({ rate: nextRate });
         flashToast(`Tốc độ đọc: ${nextRate.toFixed(2)}x`);
       } else if (e.key === "]" && isActive) {
         e.preventDefault();
-        const nextRate = Math.min(
-          2.5,
-          Math.round((settings.rate + 0.05) * 100) / 100
-        );
+        const nextRate = Math.min(2.5, Math.round((settings.rate + 0.05) * 100) / 100);
         void updateSettings({ rate: nextRate });
         flashToast(`Tốc độ đọc: ${nextRate.toFixed(2)}x`);
       }
@@ -104,8 +95,7 @@ export function WebShortcuts() {
       aria-live="polite"
       className="pointer-events-none fixed left-1/2 top-4 z-[130] -translate-x-1/2 rounded-full border px-4 py-1.5 text-xs font-semibold shadow-xl"
       style={{
-        backgroundColor:
-          "var(--reader-surface-elevated, var(--reader-surface))",
+        backgroundColor: "var(--reader-surface-elevated, var(--reader-surface))",
         borderColor: "var(--reader-accent)",
         color: "var(--reader-text)",
       }}

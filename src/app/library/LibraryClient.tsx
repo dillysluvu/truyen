@@ -1,13 +1,6 @@
 "use client";
 
-import {
-  useCallback,
-  useDeferredValue,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -33,11 +26,15 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { BrandLogo } from "@/components/common/BrandLogo";
 import { OPEN_COMMAND_PALETTE_EVENT } from "@/components/common/CommandPalette";
-import AddNovelModal from "@/components/library/AddNovelModal";
-import CloudSyncModal from "@/components/library/CloudSyncModal";
-import ManageNovelModal from "@/components/library/ManageNovelModal";
+
+const AddNovelModal = dynamic(() => import("@/components/library/AddNovelModal"), { ssr: false });
+const CloudSyncModal = dynamic(() => import("@/components/library/CloudSyncModal"), { ssr: false });
+const ManageNovelModal = dynamic(() => import("@/components/library/ManageNovelModal"), {
+  ssr: false,
+});
 import { SEED_NOVELS } from "@/data/seedNovels";
 import { buildGeneratedCoverSvg, COVER_PALETTES } from "@/lib/db/coverGenerator";
 import { parseImportedFileInWorker } from "@/lib/workers/importWorkerClient";
@@ -103,9 +100,7 @@ export default function LibraryClient() {
   // Add & Manage modals
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [addModalMode, setAddModalMode] = useState<"new" | "append">("new");
-  const [addModalTargetId, setAddModalTargetId] = useState<string | undefined>(
-    undefined
-  );
+  const [addModalTargetId, setAddModalTargetId] = useState<string | undefined>(undefined);
   const [addModalKey, setAddModalKey] = useState(0);
   const [managingNovel, setManagingNovel] = useState<Novel | null>(null);
   const [cloudSyncOpen, setCloudSyncOpen] = useState(false);
@@ -155,7 +150,11 @@ export default function LibraryClient() {
         const previewRes = await fetch("/api/scrape", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "preview", url: novel.sourceUrl }),
+          body: JSON.stringify({
+            action: "preview",
+            url: novel.sourceUrl,
+            maxTocPages: 60,
+          }),
         });
         const previewData = (await previewRes.json()) as {
           ok?: boolean;
@@ -206,9 +205,7 @@ export default function LibraryClient() {
           showToast(`"${novel.title}" chưa có chương mới.`);
         }
       } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : "Lỗi kiểm tra chương mới."
-        );
+        showToast(err instanceof Error ? err.message : "Lỗi kiểm tra chương mới.");
       } finally {
         setCheckingNovelId(null);
       }
@@ -255,10 +252,7 @@ export default function LibraryClient() {
     window.addEventListener("truyenam:settings-updated", handleSettingsUpdate);
     return () => {
       cancelled = true;
-      window.removeEventListener(
-        "truyenam:settings-updated",
-        handleSettingsUpdate
-      );
+      window.removeEventListener("truyenam:settings-updated", handleSettingsUpdate);
     };
   }, []);
 
@@ -308,8 +302,7 @@ export default function LibraryClient() {
   const filteredNovels = useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
     return novels.filter((novel) => {
-      const matchesGenre =
-        selectedGenre === "Tất cả" || novel.genres.includes(selectedGenre);
+      const matchesGenre = selectedGenre === "Tất cả" || novel.genres.includes(selectedGenre);
       if (!matchesGenre) return false;
       if (!q) return true;
       return (
@@ -354,9 +347,7 @@ export default function LibraryClient() {
     }
   };
 
-  const handleRestoreBackup = async (
-    e: React.ChangeEvent<HTMLInputElement>
-  ) => {
+  const handleRestoreBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
@@ -370,9 +361,7 @@ export default function LibraryClient() {
         `Đã khôi phục ${result.novelsImported} truyện (${result.chaptersImported} chương).`
       );
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : "File sao lưu không hợp lệ."
-      );
+      showToast(err instanceof Error ? err.message : "File sao lưu không hợp lệ.");
     }
   };
 
@@ -490,9 +479,7 @@ export default function LibraryClient() {
           importedCount += 1;
         }
       } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : `Lỗi nhập tệp ${file.name}`
-        );
+        showToast(err instanceof Error ? err.message : `Lỗi nhập tệp ${file.name}`);
       }
     }
     if (importedCount > 0) {
@@ -554,9 +541,7 @@ export default function LibraryClient() {
             {/* Quick Command Palette Trigger (Ctrl+K) */}
             <button
               type="button"
-              onClick={() =>
-                window.dispatchEvent(new CustomEvent(OPEN_COMMAND_PALETTE_EVENT))
-              }
+              onClick={() => window.dispatchEvent(new CustomEvent(OPEN_COMMAND_PALETTE_EVENT))}
               title="Mở bảng lệnh & tìm nhanh (Ctrl+K)"
               className="hidden items-center gap-2 rounded-full border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 lg:inline-flex"
               style={{
@@ -611,11 +596,8 @@ export default function LibraryClient() {
                   <span
                     className="h-3.5 w-3.5 shrink-0 rounded-full border"
                     style={{
-                      backgroundColor:
-                        READER_THEMES[resolveSupportedThemeId(settings.theme)].bg,
-                      borderColor:
-                        READER_THEMES[resolveSupportedThemeId(settings.theme)]
-                          .accent,
+                      backgroundColor: READER_THEMES[resolveSupportedThemeId(settings.theme)].bg,
+                      borderColor: READER_THEMES[resolveSupportedThemeId(settings.theme)].accent,
                     }}
                   />
                 ) : (
@@ -666,8 +648,7 @@ export default function LibraryClient() {
                         </div>
                         {group.list.map((t) => {
                           const active =
-                            settings &&
-                            resolveSupportedThemeId(settings.theme) === t.id;
+                            settings && resolveSupportedThemeId(settings.theme) === t.id;
                           return (
                             <button
                               key={t.id}
@@ -707,9 +688,7 @@ export default function LibraryClient() {
                                 </span>
                               </span>
                               <div className="min-w-0 flex-1">
-                                <div className="truncate text-xs font-semibold">
-                                  {t.label}
-                                </div>
+                                <div className="truncate text-xs font-semibold">{t.label}</div>
                                 <div
                                   className="truncate text-[11px]"
                                   style={{
@@ -1083,9 +1062,7 @@ export default function LibraryClient() {
                     backgroundColor: selectMode
                       ? "color-mix(in srgb, #EF4444 16%, transparent)"
                       : "var(--reader-surface, #1F2127)",
-                    borderColor: selectMode
-                      ? "#EF4444"
-                      : "var(--reader-border, #2E313B)",
+                    borderColor: selectMode ? "#EF4444" : "var(--reader-border, #2E313B)",
                     color: selectMode ? "#F87171" : "inherit",
                   }}
                 >
@@ -1257,9 +1234,7 @@ export default function LibraryClient() {
                   <div
                     className="book-cover-frame relative aspect-[2/3] w-full overflow-hidden rounded-r-xl rounded-l-[4px] shadow-md transition-transform duration-200 group-hover:-translate-y-1"
                     style={{
-                      boxShadow: isSelected
-                        ? "0 0 0 2.5px #EF4444"
-                        : undefined,
+                      boxShadow: isSelected ? "0 0 0 2.5px #EF4444" : undefined,
                     }}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1314,10 +1289,7 @@ export default function LibraryClient() {
               );
 
               return (
-                <article
-                  key={novel.id}
-                  className="cv-novel-card group relative flex flex-col"
-                >
+                <article key={novel.id} className="cv-novel-card group relative flex flex-col">
                   {selectMode ? (
                     <button
                       type="button"
@@ -1400,8 +1372,7 @@ export default function LibraryClient() {
         <div
           className="fixed inset-x-0 bottom-0 z-40 border-t px-4 py-3"
           style={{
-            backgroundColor:
-              "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+            backgroundColor: "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
             borderColor: "var(--reader-border, #2E313B)",
             paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
           }}
@@ -1420,8 +1391,7 @@ export default function LibraryClient() {
                 className="rounded-full border px-3.5 py-2 text-xs font-semibold"
                 style={{ borderColor: "var(--reader-border, #2E313B)" }}
               >
-                {selectedIds.size === filteredNovels.length &&
-                filteredNovels.length > 0
+                {selectedIds.size === filteredNovels.length && filteredNovels.length > 0
                   ? "Bỏ chọn hết"
                   : `Chọn hết (${filteredNovels.length})`}
               </button>
@@ -1514,8 +1484,7 @@ export default function LibraryClient() {
           <div
             className="w-full max-w-md rounded-3xl border p-6 shadow-2xl"
             style={{
-              backgroundColor:
-                "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+              backgroundColor: "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
               borderColor: "var(--reader-border, #2E313B)",
               color: "var(--reader-text, #C4C8D0)",
             }}
@@ -1531,8 +1500,8 @@ export default function LibraryClient() {
                   className="mt-1.5 text-xs leading-relaxed"
                   style={{ color: "var(--reader-muted, #848B98)" }}
                 >
-                  Toàn bộ chương, tiến độ đọc và dấu trang của các bộ truyện sau
-                  sẽ bị xóa khỏi thiết bị:
+                  Toàn bộ chương, tiến độ đọc và dấu trang của các bộ truyện sau sẽ bị xóa khỏi
+                  thiết bị:
                 </p>
               </div>
             </div>
@@ -1545,10 +1514,7 @@ export default function LibraryClient() {
               }}
             >
               {selectedNovelsList.map((n) => (
-                <li
-                  key={n.id}
-                  className="flex items-center justify-between gap-2"
-                >
+                <li key={n.id} className="flex items-center justify-between gap-2">
                   <span className="truncate font-semibold">{n.title}</span>
                   <span
                     className="shrink-0 tabular-nums"
@@ -1582,50 +1548,55 @@ export default function LibraryClient() {
         </div>
       )}
 
-      {/* Add Novel / Chapters Modal */}
-      <AddNovelModal
-        key={addModalKey}
-        open={addModalOpen}
-        novels={novels}
-        initialMode={addModalMode}
-        initialTargetNovelId={addModalTargetId}
-        geminiApiKey={settings?.geminiApiKey}
-        onClose={() => setAddModalOpen(false)}
-        onSuccess={async (msg) => {
-          await loadLibrary();
-          showToast(msg);
-        }}
-      />
+      {/* Add Novel / Chapters Modal (lazy-mounted) */}
+      {addModalOpen && (
+        <AddNovelModal
+          key={addModalKey}
+          open={addModalOpen}
+          novels={novels}
+          initialMode={addModalMode}
+          initialTargetNovelId={addModalTargetId}
+          geminiApiKey={settings?.geminiApiKey}
+          onClose={() => setAddModalOpen(false)}
+          onSuccess={async (msg) => {
+            await loadLibrary();
+            showToast(msg);
+          }}
+        />
+      )}
 
-      {/* Manage Single Novel Modal */}
-      <CloudSyncModal
-        open={cloudSyncOpen}
-        onClose={() => setCloudSyncOpen(false)}
-        onSynced={async (res) => {
-          await loadLibrary();
-          showToast(
-            `Đã đồng bộ (${res.merge.progressMerged} tiến độ, ${res.merge.bookmarksAdded} dấu trang).`
-          );
-        }}
-      />
+      {/* Manage Single Novel Modal (lazy-mounted) */}
+      {cloudSyncOpen && (
+        <CloudSyncModal
+          open={cloudSyncOpen}
+          onClose={() => setCloudSyncOpen(false)}
+          onSynced={async (res) => {
+            await loadLibrary();
+            showToast(
+              `Đã đồng bộ (${res.merge.progressMerged} tiến độ, ${res.merge.bookmarksAdded} dấu trang).`
+            );
+          }}
+        />
+      )}
 
-      <ManageNovelModal
-        novel={managingNovel}
-        onClose={() => setManagingNovel(null)}
-        onRequestAddChapters={(novelId) => openAddModal("append", novelId)}
-        onChanged={async (msg) => {
-          await loadLibrary();
-          showToast(msg);
-        }}
-      />
+      {managingNovel && (
+        <ManageNovelModal
+          novel={managingNovel}
+          onClose={() => setManagingNovel(null)}
+          onRequestAddChapters={(novelId) => openAddModal("append", novelId)}
+          onChanged={async (msg) => {
+            await loadLibrary();
+            showToast(msg);
+          }}
+        />
+      )}
 
       {/* Toast Notification */}
       {toast && (
         <div
           className="fixed bottom-20 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-full border px-4 py-2.5 text-xs font-medium shadow-xl sm:bottom-6"
           style={{
-            backgroundColor:
-              "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+            backgroundColor: "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
             borderColor: "var(--reader-accent, #D99B52)",
             color: "var(--reader-text, #C4C8D0)",
           }}

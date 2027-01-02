@@ -96,8 +96,7 @@ export function buildGeneratedCoverSvg(
   author: string,
   paletteId?: string
 ): { coverUrl: string; coverAccent: string } {
-  const palette =
-    COVER_PALETTES.find((p) => p.id === paletteId) ?? COVER_PALETTES[0];
+  const palette = COVER_PALETTES.find((p) => p.id === paletteId) ?? COVER_PALETTES[0];
   const lines = wrapTitleLines(title || "Truyện mới");
   const safeAuthor = escapeXml((author || "Chưa rõ").slice(0, 28));
 
@@ -152,9 +151,7 @@ export function buildGeneratedCoverSvg(
 </svg>`;
 
   return {
-    coverUrl: `data:image/svg+xml;utf8,${encodeURIComponent(
-      svg.replace(/\s+/g, " ").trim()
-    )}`,
+    coverUrl: `data:image/svg+xml;utf8,${encodeURIComponent(svg.replace(/\s+/g, " ").trim())}`,
     coverAccent: palette.accent,
   };
 }

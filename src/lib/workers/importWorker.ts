@@ -23,16 +23,15 @@ const ctx = self as DedicatedWorkerGlobalScope;
 ctx.onmessage = async (event: MessageEvent<ImportWorkerRequest>) => {
   const { id, name, type, buffer } = event.data;
   try {
+    // Initialize Rust/WASM for all file types (.epub, .txt, .json)
+    const wasmReady = await initMacthanhWasm();
     const lowerName = name.toLowerCase();
-    if (lowerName.endsWith(".txt")) {
-      const wasmReady = await initMacthanhWasm();
-      if (wasmReady) {
-        const text = new TextDecoder("utf-8").decode(buffer);
-        const fast = parseTxtFast(text, name);
-        if (fast) {
-          ctx.postMessage({ id, ok: true, result: fast } satisfies ImportWorkerResponse);
-          return;
-        }
+    if (lowerName.endsWith(".txt") && wasmReady) {
+      const text = new TextDecoder("utf-8").decode(buffer);
+      const fast = parseTxtFast(text, name);
+      if (fast) {
+        ctx.postMessage({ id, ok: true, result: fast } satisfies ImportWorkerResponse);
+        return;
       }
     }
 

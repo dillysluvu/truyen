@@ -70,10 +70,7 @@ export async function buildLocalSyncPayload(includeSettings = true): Promise<Syn
   };
 }
 
-export function mergeTwoPayloads(
-  local: SyncPayload,
-  remote: SyncPayload | null
-): SyncPayload {
+export function mergeTwoPayloads(local: SyncPayload, remote: SyncPayload | null): SyncPayload {
   if (!remote) {
     return {
       v: 1,
@@ -122,20 +119,16 @@ export function mergeTwoPayloads(
 
   const useRemoteSettings = (remote.exportedAt ?? 0) > (local.exportedAt ?? 0);
   const mergedSettings = sanitizeSettingsForSync(
-    useRemoteSettings ? remote.settings ?? local.settings : local.settings ?? remote.settings
+    useRemoteSettings ? (remote.settings ?? local.settings) : (local.settings ?? remote.settings)
   );
 
   const mergedRules: PronunciationRule[] = [];
   const ruleIdxById = new Map<string, number>();
   const ruleIdxByKey = new Map<string, number>();
-  for (const rule of [
-    ...(local.pronunciationRules ?? []),
-    ...(remote.pronunciationRules ?? []),
-  ]) {
+  for (const rule of [...(local.pronunciationRules ?? []), ...(remote.pronunciationRules ?? [])]) {
     if (!rule?.pattern?.trim()) continue;
     const key = buildPronunciationDedupeKey(rule);
-    const existingIdx =
-      (rule.id ? ruleIdxById.get(rule.id) : undefined) ?? ruleIdxByKey.get(key);
+    const existingIdx = (rule.id ? ruleIdxById.get(rule.id) : undefined) ?? ruleIdxByKey.get(key);
     if (existingIdx !== undefined) {
       if ((rule.updatedAt ?? 0) > (mergedRules[existingIdx].updatedAt ?? 0)) {
         mergedRules[existingIdx] = rule;
@@ -164,9 +157,7 @@ function parseRemotePayload(raw: unknown): SyncPayload | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   const candidate =
-    obj.payload && typeof obj.payload === "object"
-      ? (obj.payload as Record<string, unknown>)
-      : obj;
+    obj.payload && typeof obj.payload === "object" ? (obj.payload as Record<string, unknown>) : obj;
 
   if (!Array.isArray(candidate.progress) && !Array.isArray(candidate.bookmarks)) {
     return null;
@@ -175,26 +166,16 @@ function parseRemotePayload(raw: unknown): SyncPayload | null {
   return {
     v: 1,
     exportedAt: typeof candidate.exportedAt === "number" ? candidate.exportedAt : 0,
-    progress: Array.isArray(candidate.progress)
-      ? (candidate.progress as ReadingProgress[])
-      : [],
-    bookmarks: Array.isArray(candidate.bookmarks)
-      ? (candidate.bookmarks as Bookmark[])
-      : [],
-    settings: sanitizeSettingsForSync(
-      candidate.settings as Record<string, unknown> | undefined
-    ),
-    ...(Array.isArray(candidate.pronunciationRules) &&
-    candidate.pronunciationRules.length > 0
+    progress: Array.isArray(candidate.progress) ? (candidate.progress as ReadingProgress[]) : [],
+    bookmarks: Array.isArray(candidate.bookmarks) ? (candidate.bookmarks as Bookmark[]) : [],
+    settings: sanitizeSettingsForSync(candidate.settings as Record<string, unknown> | undefined),
+    ...(Array.isArray(candidate.pronunciationRules) && candidate.pronunciationRules.length > 0
       ? { pronunciationRules: candidate.pronunciationRules as PronunciationRule[] }
       : {}),
   };
 }
 
-async function fetchRemoteLan(
-  endpoint: string,
-  token?: string
-): Promise<SyncPayload | null> {
+async function fetchRemoteLan(endpoint: string, token?: string): Promise<SyncPayload | null> {
   const headers: Record<string, string> = {};
   if (token?.trim()) {
     headers["X-MacThanh-Token"] = token.trim();
@@ -235,10 +216,7 @@ async function pushRemoteLan(
   }
 }
 
-async function fetchRemoteWebDav(
-  url: string,
-  authHeader?: string
-): Promise<SyncPayload | null> {
+async function fetchRemoteWebDav(url: string, authHeader?: string): Promise<SyncPayload | null> {
   const headers: Record<string, string> = {};
   if (authHeader) headers.Authorization = authHeader;
 
@@ -332,9 +310,7 @@ async function pushRemoteGist(
   return data.id ?? gistId ?? "";
 }
 
-export async function performCloudSync(
-  target: CloudSyncTarget
-): Promise<CloudSyncResult> {
+export async function performCloudSync(target: CloudSyncTarget): Promise<CloudSyncResult> {
   const local = await buildLocalSyncPayload(true);
   let remote: SyncPayload | null = null;
 
@@ -372,12 +348,7 @@ export async function performCloudSync(
   }
   const merged = mergeTwoPayloads(local, remote);
   const merge = await mergeSyncPayload(merged);
-  const resultGistId = await pushRemoteGist(
-    target.token,
-    filename,
-    merged,
-    target.gistId
-  );
+  const resultGistId = await pushRemoteGist(target.token, filename, merged, target.gistId);
 
   return {
     ok: true,
