@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 
 export const runtime = "nodejs";
+export const preferredRegion = "sin1";
 
 const MAX_HTML_BYTES = 8 * 1024 * 1024;
 const MAX_REDIRECTS = 5;

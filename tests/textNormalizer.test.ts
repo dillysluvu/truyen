@@ -218,15 +218,15 @@ describe("splitChunksByUtf8Bytes (TikTok 300-byte upstream limit)", () => {
 });
 
 describe("VIETNAMESE_NEURAL_VOICES roster & legacy mapping", () => {
-  it("exposes 23 curated voices (12 female, 11 male) with tiktok-huong as default", () => {
+  it("exposes 25 curated voices (13 female, 12 male) with tiktok-huong as default", () => {
     expect(DEFAULT_VOICE_ID).toBe("tiktok-huong");
-    expect(VIETNAMESE_NEURAL_VOICES).toHaveLength(23);
+    expect(VIETNAMESE_NEURAL_VOICES).toHaveLength(25);
     expect(
       VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "female")
-    ).toHaveLength(12);
+    ).toHaveLength(13);
     expect(
       VIETNAMESE_NEURAL_VOICES.filter((v) => v.gender === "male")
-    ).toHaveLength(11);
+    ).toHaveLength(12);
     expect(VIETNAMESE_NEURAL_VOICES.map((v) => v.id)).toEqual(
       expect.arrayContaining([
         "tiktok-bv074",

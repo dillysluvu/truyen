@@ -4,6 +4,12 @@ import { stripDuplicateChapterTitle } from "@/lib/db/importer";
 import { isChapterImageMarker } from "@/lib/reading/chapterImages";
 import { deleteNovelOfflineAudio } from "@/lib/tts/offlineVault";
 import {
+  isWasmLoaded,
+  searchChaptersFallback,
+  searchChaptersWasm,
+  type SearchableChapterBatchItem,
+} from "@/lib/wasm/macthanhWasm";
+import {
   DEFAULT_READER_SETTINGS,
   DEFAULT_TTS_SETTINGS,
   resolveSupportedThemeId,
@@ -865,9 +871,24 @@ export async function searchNovelContent(
 ): Promise<NovelSearchMatch[]> {
   const query = rawQuery.normalize("NFC").trim();
   if (query.length < 2) return [];
-  const lowerQuery = query.toLocaleLowerCase("vi-VN");
   const limit = Math.max(1, Math.min(100, options?.limit ?? 40));
   const matches: NovelSearchMatch[] = [];
+  const useWasm = isWasmLoaded();
+  const batch: SearchableChapterBatchItem[] = [];
+  const BATCH_SIZE = 16;
+
+  const flushBatch = () => {
+    if (batch.length === 0 || matches.length >= limit) return;
+    const remaining = limit - matches.length;
+    const hits = useWasm
+      ? searchChaptersWasm(batch, query, remaining)
+      : searchChaptersFallback(batch, query, remaining);
+    for (const hit of hits) {
+      if (matches.length >= limit) break;
+      matches.push(hit);
+    }
+    batch.length = 0;
+  };
 
   await ensureSeeded();
   await db.chapters
@@ -875,29 +896,17 @@ export async function searchNovelContent(
     .between([novelId, Dexie.minKey], [novelId, Dexie.maxKey])
     .until(() => matches.length >= limit)
     .each((ch) => {
-      const paragraphs = ch.paragraphs ?? [];
-      for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
-        if (matches.length >= limit) break;
-        const para = paragraphs[pIdx];
-        if (!para || isChapterImageMarker(para)) continue;
-        const lowerPara = para.normalize("NFC").toLocaleLowerCase("vi-VN");
-        const hitIdx = lowerPara.indexOf(lowerQuery);
-        if (hitIdx < 0) continue;
-
-        const matchEnd = hitIdx + query.length;
-        const beforeStart = Math.max(0, hitIdx - 48);
-        const afterEnd = Math.min(para.length, matchEnd + 64);
-        matches.push({
-          chapterIndex: ch.index,
-          chapterTitle: ch.title,
-          paragraphIndex: pIdx,
-          before: `${beforeStart > 0 ? "…" : ""}${para.slice(beforeStart, hitIdx)}`,
-          match: para.slice(hitIdx, matchEnd),
-          after: `${para.slice(matchEnd, afterEnd)}${afterEnd < para.length ? "…" : ""}`,
-        });
+      batch.push({
+        index: ch.index,
+        title: ch.title,
+        paragraphs: ch.paragraphs ?? [],
+      });
+      if (batch.length >= BATCH_SIZE) {
+        flushBatch();
       }
     });
 
+  flushBatch();
   return matches;
 }
 

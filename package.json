@@ -9,9 +9,14 @@
     "start": "next start",
     "start:lan": "next start -H 0.0.0.0",
     "lint": "eslint .",
+    "lint:fast": "biome lint --diagnostic-level=error src tests scripts",
+    "format": "biome format --write src tests scripts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:rust": "cargo test --manifest-path crates/macthanh-wasm/Cargo.toml",
+    "build:wasm": "cargo build --manifest-path crates/macthanh-wasm/Cargo.toml --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir public/wasm crates/macthanh-wasm/target/wasm32-unknown-unknown/release/macthanh_wasm.wasm",
+    "bench:import": "node --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-loader ./scripts/alias-loader.mjs ./scripts/bench-import.mts"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
@@ -25,6 +30,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@tailwindcss/postcss": "^4.3.5",
     "@tailwindcss/typography": "^0.5.20",
     "@testing-library/react": "^16.3.3",

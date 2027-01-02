@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, ViewTransition } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -140,15 +140,29 @@ export default function ReadChapterPage() {
   }
 
   return (
-    <ReaderShell
-      key={`${data.novel.id}-${data.chapter.index}`}
-      novel={data.novel}
-      chapter={data.chapter}
-      previousChapter={data.previousChapter}
-      chapters={data.chapters}
-      initialProgress={data.progress}
-      initialBookmarks={data.bookmarks}
-      initialSettings={data.settings}
-    />
+    <ViewTransition
+      enter={{
+        "nav-forward": "nav-forward",
+        "nav-back": "nav-back",
+        default: "none",
+      }}
+      exit={{
+        "nav-forward": "nav-forward",
+        "nav-back": "nav-back",
+        default: "none",
+      }}
+      default="none"
+    >
+      <ReaderShell
+        key={`${data.novel.id}-${data.chapter.index}`}
+        novel={data.novel}
+        chapter={data.chapter}
+        previousChapter={data.previousChapter}
+        chapters={data.chapters}
+        initialProgress={data.progress}
+        initialBookmarks={data.bookmarks}
+        initialSettings={data.settings}
+      />
+    </ViewTransition>
   );
 }

@@ -30,19 +30,11 @@ next-env.d.ts
 /test-results/
 /playwright-report/
 
-# iOS build artifacts & downloaded fonts
-ios/MacThanh/Resources/Fonts/*.ttf
-ios/MacThanh/MacThanh.xcodeproj/
-ios/MacThanh/build/
-/MacThanh-unsigned.ipa
-/MacThanh-*.ipa
+# local sync state
 .mac-thanh-sync.json
 
-# xtool / SwiftPM build artifacts
-ios/MacThanh/.build/
-ios/MacThanh/xtool/
-ios/MacThanh/.swiftpm/
-ios/MacThanh/.bsp/
+# Rust build artifacts (keep committed public/wasm/ bundle for Vercel deploys)
+crates/*/target/
 
 # local-only files
 .perch/

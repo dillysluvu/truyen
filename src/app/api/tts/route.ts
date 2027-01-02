@@ -57,13 +57,14 @@ type Mp3EngineId =
   | "gcloud"
   | "elevenlabs"
   | "fpt"
+  | "vieneu"
   | "edge"
   | "tiktok"
   | "gtranslate";
 
 interface CachedPrimaryAudio {
   buffer: Buffer;
-  engine: "azure" | "gcloud" | "elevenlabs" | "fpt" | "edge" | "tiktok";
+  engine: "azure" | "gcloud" | "elevenlabs" | "fpt" | "vieneu" | "edge" | "tiktok";
 }
 
 interface CachedFallbackAudio {
@@ -251,6 +252,13 @@ function pickPairedDialogueVoice(voiceSpec: TTSVoiceOption): TTSVoiceOption {
     return (
       VIETNAMESE_NEURAL_VOICES.find(
         (v) => v.engine === "elevenlabs" && v.gender === targetGender
+      ) ?? voiceSpec
+    );
+  }
+  if (voiceSpec.engine === "vieneu") {
+    return (
+      VIETNAMESE_NEURAL_VOICES.find(
+        (v) => v.engine === "vieneu" && v.gender === targetGender
       ) ?? voiceSpec
     );
   }
@@ -615,6 +623,52 @@ async function synthesizeFptAi(
   }
 
   throw new Error("FPT.AI chưa hoàn tất tạo âm thanh kịp thời");
+}
+
+// ---------------------------------------------------------------------------
+// 1e. VieNeu-TTS v3 Turbo (Local / Self-hosted OpenAI-compatible 48kHz)
+// ---------------------------------------------------------------------------
+
+async function synthesizeVieNeuTTS(
+  text: string,
+  voiceName: string,
+  rate: number,
+  baseUrl: string,
+  apiKey?: string
+): Promise<Buffer> {
+  const endpoint = `${baseUrl.replace(/\/+$/, "")}/v1/audio/speech`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (apiKey?.trim()) {
+      headers.Authorization = `Bearer ${apiKey.trim()}`;
+    }
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: "vieneu-tts-v3-turbo",
+        input: text,
+        voice: voiceName,
+        speed: Math.max(0.5, Math.min(2.0, rate)),
+        response_format: "mp3",
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`VieNeu-TTS HTTP ${res.status}`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0) {
+      throw new Error("VieNeu-TTS trả về âm thanh rỗng");
+    }
+    return buf;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1983,6 +2037,42 @@ async function handleTTSRequest(
       };
     }
 
+    if (turnVoice.engine === "vieneu") {
+      const vieneuUrl = process.env.VIENEU_TTS_URL?.trim() || "";
+      const vieneuKey = process.env.VIENEU_API_KEY?.trim() || "";
+      if (vieneuUrl && turnVoice.vieneuVoice) {
+        const vnKey = `vieneu|${turnVoice.vieneuVoice}|${rate.toFixed(2)}|${turnText}`;
+        const hit = getCachedAudio(vnKey);
+        if (hit) return { buffer: hit.buffer, engine: hit.engine };
+        try {
+          const buf = await synthesizeVieNeuTTS(
+            turnText,
+            turnVoice.vieneuVoice,
+            rate,
+            vieneuUrl,
+            vieneuKey
+          );
+          setCachedAudio(vnKey, { buffer: buf, engine: "vieneu" });
+          return { buffer: buf, engine: "vieneu" };
+        } catch {
+          // Fall through cleanly to gender-matched free neural fallback
+        }
+      }
+      const fbKey = `vieneu-fb|${turnVoice.gender}|${rate.toFixed(2)}|${turnText}`;
+      const res = await runNeuralChain({
+        text: turnText,
+        rate,
+        pitch: 0,
+        primaryCacheKey: `vieneu-never|${fbKey}`,
+        fallbackCacheKey: fbKey,
+        steps: buildGeminiFallbackSteps(turnVoice.gender),
+      });
+      return {
+        ...res,
+        fallbackHeader: res.fallbackHeader ?? "tiktok-tts",
+      };
+    }
+
     // fpt
     if (fptAiKey && turnVoice.fptVoice) {
       const fptKey = `fpt|${hashApiKey(fptAiKey)}|${turnVoice.fptVoice}|${rate.toFixed(2)}|${turnText}`;
@@ -2151,7 +2241,8 @@ async function handleTTSRequest(
         if (
           voiceSpec.engine === "gcloud" ||
           voiceSpec.engine === "elevenlabs" ||
-          voiceSpec.engine === "fpt"
+          voiceSpec.engine === "fpt" ||
+          voiceSpec.engine === "vieneu"
         ) {
           if (dialogueMode) {
             const turns = splitDialogueTurnsForMultiSpeaker(text);

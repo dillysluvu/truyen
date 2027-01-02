@@ -78,6 +78,7 @@ export function GlobalMiniPlayer() {
         {/* Active Novel / Chapter Link back to Reader */}
         <Link
           href={targetHref}
+          transitionTypes={["nav-forward"]}
           data-testid="global-mini-player-link"
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-0.5 transition-opacity hover:opacity-90"
         >
@@ -110,6 +111,16 @@ export function GlobalMiniPlayer() {
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
+              {isPlaying && !isLoading && (
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-3 shrink-0 items-end gap-[2px]"
+                >
+                  <span className="mt-eq-bar h-3" />
+                  <span className="mt-eq-bar h-2.5" />
+                  <span className="mt-eq-bar h-3" />
+                </span>
+              )}
               <span className="font-reader-literata truncate text-xs font-bold leading-snug tracking-tight sm:text-sm">
                 {activeNovel.title}
               </span>

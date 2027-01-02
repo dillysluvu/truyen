@@ -52,6 +52,7 @@ import { PagedChapter } from "@/components/reader/PagedChapter";
 import { TocDrawer } from "@/components/reader/TocDrawer";
 import { BookmarkDrawer } from "@/components/reader/BookmarkDrawer";
 import { AIAssistDrawer } from "@/components/reader/AIAssistDrawer";
+import { VoiceCommandButton } from "@/components/reader/VoiceCommandButton";
 import type {
   Bookmark,
   Chapter,
@@ -1765,8 +1766,9 @@ export function ReaderShell({
             <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
               <Link
                 href="/"
+                transitionTypes={["nav-back"]}
                 aria-label="Về thư viện"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95 sm:h-10 sm:w-10"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors hover:border-[var(--reader-accent)] active:scale-95 sm:h-10 sm:w-10"
                 style={{
                   backgroundColor:
                     "var(--reader-surface-elevated, var(--reader-bg))",
@@ -1793,10 +1795,13 @@ export function ReaderShell({
                   {novel.title}
                 </div>
                 <div
-                  className="truncate text-xs leading-tight"
+                  className="flex items-center gap-1.5 truncate text-xs leading-tight"
                   style={{ color: "var(--reader-muted)" }}
                 >
-                  {chapter.title}
+                  <span className="truncate">{chapter.title}</span>
+                  <span className="hidden shrink-0 tabular-nums opacity-75 sm:inline">
+                    · Ch. {chapter.index}/{chapters.length}
+                  </span>
                 </div>
               </div>
             </div>
@@ -1807,7 +1812,7 @@ export function ReaderShell({
                 onClick={() => setTocOpen(true)}
                 aria-label="Mục lục"
                 title="Mục lục"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95 sm:h-10 sm:w-10"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border transition-colors hover:border-[var(--reader-accent)] active:scale-95 sm:h-10 sm:w-10"
                 style={{
                   backgroundColor:
                     "var(--reader-surface-elevated, var(--reader-bg))",
@@ -1822,7 +1827,7 @@ export function ReaderShell({
                 onClick={handleOpenBookmark}
                 aria-label="Dấu trang"
                 title="Dấu trang"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border transition-opacity hover:opacity-80 active:scale-95 sm:h-10 sm:w-10"
+                className="flex h-9 w-9 items-center justify-center rounded-xl border transition-colors hover:border-[var(--reader-accent)] active:scale-95 sm:h-10 sm:w-10"
                 style={{
                   backgroundColor:
                     "var(--reader-surface-elevated, var(--reader-bg))",
@@ -1831,6 +1836,30 @@ export function ReaderShell({
               >
                 <BookmarkIcon className="h-4.5 w-4.5" />
               </button>
+
+              <VoiceCommandButton
+                hasPrevChapter={hasPrevChapter}
+                hasNextChapter={hasNextChapter}
+                onNavigatePrevChapter={() => navigateToChapter(chapter.index - 1)}
+                onNavigateNextChapter={() => navigateToChapter(chapter.index + 1)}
+                onQuickBookmark={(note) => {
+                  const idx = Math.max(
+                    0,
+                    Math.min(
+                      displayedParagraphs.length - 1,
+                      currentParagraphIndexRef.current
+                    )
+                  );
+                  const excerpt = (displayedParagraphs[idx] ?? "").slice(0, 140);
+                  void handleAddBookmark(idx, excerpt, note);
+                }}
+                onAskAI={(prompt) => {
+                  setAiInitialTerm(prompt);
+                  setAiAutoExplainNonce((n) => n + 1);
+                  setAiOpen(true);
+                }}
+                onToast={showToast}
+              />
 
               <button
                 type="button"
@@ -1954,13 +1983,19 @@ export function ReaderShell({
                 onOpenImage={handleOpenImage}
               />
 
-              {/* Floating Hands-Free Auto-Scroll Pill */}
+              {/* Floating Hands-Free Auto-Scroll Pill (auto-hides during reading, opaque surface for 144Hz) */}
               <div
-                className="fixed bottom-24 right-4 z-30 flex items-center gap-1.5 rounded-full border px-3 py-1.5 shadow-lg backdrop-blur-md"
+                className={`gpu-transition fixed bottom-24 right-4 z-30 flex items-center gap-1.5 rounded-full border px-3 py-1.5 shadow-lg ${
+                  toolbarsVisible || handsFreeScrolling
+                    ? "translate-y-0 opacity-100"
+                    : "pointer-events-none translate-y-2 opacity-0"
+                }`}
                 style={{
                   backgroundColor:
                     "var(--reader-surface-elevated, var(--reader-surface))",
-                  borderColor: "var(--reader-border)",
+                  borderColor: handsFreeScrolling
+                    ? "var(--reader-accent)"
+                    : "var(--reader-border)",
                   color: "var(--reader-text)",
                 }}
               >
@@ -2046,7 +2081,7 @@ export function ReaderShell({
                 className="group flex min-h-[56px] items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-left transition active:scale-[0.99] disabled:opacity-40 sm:px-4"
                 style={{
                   backgroundColor: "var(--reader-accent)",
-                  color: "var(--reader-bg)",
+                  color: "var(--reader-on-accent, var(--reader-bg))",
                   boxShadow:
                     "0 8px 20px -10px color-mix(in srgb, var(--reader-accent) 60%, transparent)",
                 }}
@@ -2130,7 +2165,7 @@ export function ReaderShell({
                   className="flex h-13 w-13 -translate-y-2.5 items-center justify-center rounded-full transition-transform active:scale-95 sm:h-14 sm:w-14"
                   style={{
                     backgroundColor: "var(--reader-accent)",
-                    color: "var(--reader-bg)",
+                    color: "var(--reader-on-accent, var(--reader-bg))",
                     boxShadow:
                       "0 10px 24px -6px color-mix(in srgb, var(--reader-accent) 55%, transparent), 0 0 0 4px var(--reader-surface)",
                   }}
@@ -2240,7 +2275,7 @@ export function ReaderShell({
             className="flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-semibold transition active:scale-95 hover:opacity-90"
             style={{
               backgroundColor: "var(--reader-accent)",
-              color: "var(--reader-bg)",
+              color: "var(--reader-on-accent, var(--reader-bg))",
             }}
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
@@ -2274,7 +2309,7 @@ export function ReaderShell({
           aria-modal="true"
           aria-label="Xem hình minh họa"
           onClick={() => setLightboxImage(null)}
-          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/88 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/92 p-4"
         >
           <div
             className="max-h-[90dvh] max-w-[94vw] overflow-auto rounded-2xl p-4 shadow-2xl"

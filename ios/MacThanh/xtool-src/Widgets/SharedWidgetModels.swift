@@ -1,1 +1,0 @@
-../../Sources/Core/Models/SharedWidgetModels.swift

@@ -15,9 +15,11 @@ import {
   BookPlus,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Circle,
   Cloud,
+  Database,
   Download,
   Library,
   MoreHorizontal,
@@ -38,7 +40,7 @@ import CloudSyncModal from "@/components/library/CloudSyncModal";
 import ManageNovelModal from "@/components/library/ManageNovelModal";
 import { SEED_NOVELS } from "@/data/seedNovels";
 import { buildGeneratedCoverSvg, COVER_PALETTES } from "@/lib/db/coverGenerator";
-import { parseImportedFile } from "@/lib/db/importer";
+import { parseImportedFileInWorker } from "@/lib/workers/importWorkerClient";
 import {
   addNovelWithChapters,
   appendChaptersToNovel,
@@ -92,9 +94,11 @@ export default function LibraryClient() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedGenre, setSelectedGenre] = useState<string>("Tất cả");
   const [showThemeMenu, setShowThemeMenu] = useState(false);
+  const [showDataMenu, setShowDataMenu] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const dataMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Add & Manage modals
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -258,19 +262,23 @@ export default function LibraryClient() {
     };
   }, []);
 
-  // Close theme dropdown on outside click or Escape
+  // Close header dropdowns on outside click or Escape
   useEffect(() => {
-    if (!showThemeMenu) return;
+    if (!showThemeMenu && !showDataMenu) return;
     const handlePointerDown = (e: MouseEvent) => {
-      if (
-        themeMenuRef.current &&
-        !themeMenuRef.current.contains(e.target as Node)
-      ) {
+      const target = e.target as Node;
+      if (showThemeMenu && themeMenuRef.current && !themeMenuRef.current.contains(target)) {
         setShowThemeMenu(false);
+      }
+      if (showDataMenu && dataMenuRef.current && !dataMenuRef.current.contains(target)) {
+        setShowDataMenu(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowThemeMenu(false);
+      if (e.key === "Escape") {
+        setShowThemeMenu(false);
+        setShowDataMenu(false);
+      }
     };
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
@@ -278,7 +286,7 @@ export default function LibraryClient() {
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [showThemeMenu]);
+  }, [showThemeMenu, showDataMenu]);
 
   const allGenres = useMemo(() => {
     const genreSet = new Set<string>();
@@ -449,7 +457,7 @@ export default function LibraryClient() {
     let importedCount = 0;
     for (const file of files) {
       try {
-        const res = await parseImportedFile(file);
+        const res = await parseImportedFileInWorker(file);
         if ("version" in res && Array.isArray(res.novels)) {
           const restored = await importBackup(res);
           importedCount += restored.novelsImported;
@@ -729,50 +737,83 @@ export default function LibraryClient() {
               )}
             </div>
 
-            {/* Desktop Backup / Restore / Cloud Sync */}
-            <button
-              type="button"
-              onClick={() => setCloudSyncOpen(true)}
-              title="Đồng bộ Đám mây / LAN"
-              className="inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85"
-              style={{
-                backgroundColor: "var(--reader-surface, #1F2127)",
-                borderColor: "var(--reader-border, #2E313B)",
-              }}
-            >
-              <Cloud className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Đồng bộ</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportBackup}
-              title="Xuất sao lưu JSON"
-              className="hidden items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 md:inline-flex"
-              style={{
-                backgroundColor: "var(--reader-surface, #1F2127)",
-                borderColor: "var(--reader-border, #2E313B)",
-              }}
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Sao lưu</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => restoreInputRef.current?.click()}
-              title="Khôi phục từ file JSON"
-              className="hidden items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85 md:inline-flex"
-              style={{
-                backgroundColor: "var(--reader-surface, #1F2127)",
-                borderColor: "var(--reader-border, #2E313B)",
-              }}
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Khôi phục</span>
-            </button>
+            {/* Consolidated Sync & Data Menu */}
+            <div ref={dataMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowThemeMenu(false);
+                  setShowDataMenu((v) => !v);
+                }}
+                aria-expanded={showDataMenu}
+                aria-label="Đồng bộ và dữ liệu"
+                title="Đồng bộ, sao lưu & khôi phục dữ liệu"
+                className="inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-opacity hover:opacity-85"
+                style={{
+                  backgroundColor: "var(--reader-surface, #1F2127)",
+                  borderColor: showDataMenu
+                    ? "var(--reader-accent, #D99B52)"
+                    : "var(--reader-border, #2E313B)",
+                }}
+              >
+                <Database className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Dữ liệu</span>
+                <ChevronDown className="h-3 w-3 opacity-70" />
+              </button>
+
+              {showDataMenu && (
+                <div
+                  className="absolute right-0 mt-2 w-52 overflow-hidden rounded-2xl border p-1.5 shadow-2xl"
+                  style={{
+                    backgroundColor:
+                      "var(--reader-surface-elevated, var(--reader-surface, #1F2127))",
+                    borderColor: "var(--reader-border, #2E313B)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDataMenu(false);
+                      setCloudSyncOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors hover:bg-white/5"
+                  >
+                    <Cloud
+                      className="h-4 w-4 shrink-0"
+                      style={{ color: "var(--reader-accent, #D99B52)" }}
+                    />
+                    <span>Đồng bộ LAN / Đám mây</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDataMenu(false);
+                      void handleExportBackup();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors hover:bg-white/5"
+                  >
+                    <Download className="h-4 w-4 shrink-0 opacity-80" />
+                    <span>Sao lưu JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDataMenu(false);
+                      restoreInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors hover:bg-white/5"
+                  >
+                    <Upload className="h-4 w-4 shrink-0 opacity-80" />
+                    <span>Khôi phục JSON</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             {/* Studio Link */}
             <Link
               href="/studio"
+              transitionTypes={["nav-forward"]}
               className="hidden items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition-opacity hover:opacity-85 sm:inline-flex"
               style={{
                 backgroundColor: "var(--reader-surface, #1F2127)",
@@ -833,6 +874,7 @@ export default function LibraryClient() {
                 return (
                   <Link
                     href={`/read/${novel.id}/${progress.chapterIndex}`}
+                    transitionTypes={["nav-forward"]}
                     className={`group relative flex items-center gap-4 overflow-hidden rounded-2xl border p-4 transition-colors sm:gap-6 sm:p-6 ${
                       secondaryRecents.length > 0 ? "lg:col-span-7" : "max-w-3xl"
                     }`}
@@ -868,19 +910,13 @@ export default function LibraryClient() {
                     <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
                       <div>
                         <div
-                          className="inline-flex items-center gap-1.5 text-xs font-medium"
+                          className="text-xs font-medium tabular-nums"
                           style={{ color: "var(--reader-accent, #D99B52)" }}
                         >
-                          <span
-                            className="h-1.5 w-1.5 rounded-full"
-                            style={{
-                              backgroundColor: "var(--reader-accent, #D99B52)",
-                            }}
-                          />
-                          <span>Đọc gần nhất</span>
+                          Đọc gần nhất · {percent}%
                         </div>
 
-                        <h3 className="font-reader-literata mt-1.5 line-clamp-2 text-lg font-semibold leading-snug tracking-[-0.01em] sm:text-2xl">
+                        <h3 className="font-reader-literata mt-1 line-clamp-2 text-lg font-semibold leading-snug tracking-[-0.01em] sm:text-2xl">
                           {novel.title}
                         </h3>
 
@@ -957,6 +993,7 @@ export default function LibraryClient() {
                       <Link
                         key={novel.id}
                         href={`/read/${novel.id}/${progress.chapterIndex}`}
+                        transitionTypes={["nav-forward"]}
                         className="group flex flex-1 items-center gap-3.5 px-4 py-3 transition-colors hover:bg-black/5"
                         style={{
                           borderColor: "var(--reader-border, #2E313B)",
@@ -1106,7 +1143,7 @@ export default function LibraryClient() {
 
           {/* Genre Filter Chips */}
           {allGenres.length > 1 && (
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <div className="scrollbar-none flex items-center gap-2 overflow-x-auto pb-1">
               {allGenres.map((genre) => {
                 const active = selectedGenre === genre;
                 return (
@@ -1290,7 +1327,11 @@ export default function LibraryClient() {
                       {bookVisual}
                     </button>
                   ) : (
-                    <Link href={targetHref} className="block flex-1">
+                    <Link
+                      href={targetHref}
+                      transitionTypes={["nav-forward"]}
+                      className="block flex-1"
+                    >
                       {bookVisual}
                     </Link>
                   )}
@@ -1311,7 +1352,7 @@ export default function LibraryClient() {
                       )}
                     </button>
                   ) : (
-                    <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                    <div className="absolute top-2 right-2 flex items-center gap-1.5 transition-opacity duration-150 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
                       {novel.sourceUrl && (
                         <button
                           type="button"

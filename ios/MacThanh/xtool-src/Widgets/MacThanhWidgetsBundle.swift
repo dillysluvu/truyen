@@ -1,1 +1,0 @@
-../../Extensions/MacThanhWidgets/MacThanhWidgetsBundle.swift

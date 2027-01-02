@@ -1,1 +1,0 @@
-../../Sources/Core/Intents/MacThanhWidgetIntents.swift

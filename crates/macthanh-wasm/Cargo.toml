@@ -1,0 +1,21 @@
+[package]
+name = "macthanh-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "High-performance Rust/WASM text processing core for Mặc Thanh Web"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.130"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+unicode-normalization = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

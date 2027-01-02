@@ -70,6 +70,7 @@ const ENGINE_LABELS = {
   gcloud: "Google Chirp 3",
   elevenlabs: "ElevenLabs",
   fpt: "FPT.AI",
+  vieneu: "VieNeu 48kHz",
 } as const;
 
 const REGION_LABELS = {

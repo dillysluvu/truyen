@@ -51,14 +51,22 @@ export interface PcmStreamPlayerOptions {
 }
 
 const MAX_CACHEABLE_PCM_BYTES = 8 * 1024 * 1024;
+const WORKLET_PROCESSOR_NAME = "pcm-ring-processor";
+const WORKLET_MODULE_URL = "/worklets/pcm-ring-processor.js";
 
 /**
  * Low-latency Web Audio API player for streaming headerless 16-bit LE mono PCM
  * chunks (e.g. Gemini 3.8 TTS stream:true output).
+ * Uses a dedicated AudioWorklet ring buffer on a high-priority audio thread
+ * when supported, with transparent fallback to AudioBufferSourceNode scheduling.
  */
 export class PcmStreamPlayer {
   private ctx: AudioContext | null = null;
   private gainNode: GainNode | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private workletLoadPromise: Promise<boolean> | null = null;
+  private workletLoaded = false;
+  private workletUnavailable = false;
   private activeSources = new Set<AudioBufferSourceNode>();
   private currentReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private abortCleanup: (() => void) | null = null;
@@ -87,6 +95,9 @@ export class PcmStreamPlayer {
       };
       const AudioCtx = window.AudioContext || win.webkitAudioContext;
       this.ctx = new AudioCtx();
+      this.workletLoaded = false;
+      this.workletLoadPromise = null;
+      this.workletNode = null;
       this.gainNode = this.ctx.createGain();
       this.gainNode.gain.value = this.volume;
       this.gainNode.connect(this.ctx.destination);
@@ -98,12 +109,42 @@ export class PcmStreamPlayer {
     return this.ctx;
   }
 
+  private async ensureWorkletReady(ctx: AudioContext): Promise<boolean> {
+    if (this.workletLoaded) return true;
+    if (this.workletUnavailable) return false;
+    if (
+      typeof AudioWorkletNode === "undefined" ||
+      !ctx.audioWorklet ||
+      typeof ctx.audioWorklet.addModule !== "function"
+    ) {
+      this.workletUnavailable = true;
+      return false;
+    }
+    if (!this.workletLoadPromise) {
+      this.workletLoadPromise = ctx.audioWorklet
+        .addModule(WORKLET_MODULE_URL)
+        .then(() => {
+          this.workletLoaded = true;
+          return true;
+        })
+        .catch(() => {
+          this.workletUnavailable = true;
+          return false;
+        });
+    }
+    return this.workletLoadPromise;
+  }
+
   isActive(): boolean {
     return this.active;
   }
 
   isPaused(): boolean {
     return this.active && this.paused;
+  }
+
+  isUsingWorklet(): boolean {
+    return this.workletNode !== null;
   }
 
   setVolume(factor: number): void {
@@ -120,6 +161,13 @@ export class PcmStreamPlayer {
   setPlaybackRate(rate: number): void {
     const clamped = Math.max(0.5, Math.min(2.5, rate));
     this.playbackRate = clamped;
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.postMessage({ type: "rate", value: clamped });
+      } catch {
+        // ignore closed port
+      }
+    }
     for (const src of this.activeSources) {
       try {
         src.playbackRate.value = clamped;
@@ -169,6 +217,17 @@ export class PcmStreamPlayer {
       const reader = this.currentReader;
       this.currentReader = null;
       void reader.cancel().catch(() => {});
+    }
+
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.onmessage = null;
+        this.workletNode.port.postMessage({ type: "reset" });
+        this.workletNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.workletNode = null;
     }
 
     for (const src of this.activeSources) {
@@ -228,6 +287,11 @@ export class PcmStreamPlayer {
       return;
     }
 
+    if (this.sessionId !== mySession || signal?.aborted) {
+      void reader.cancel().catch(() => {});
+      return;
+    }
+
     const onAbort = () => {
       if (this.sessionId === mySession) {
         this.stop();
@@ -238,23 +302,20 @@ export class PcmStreamPlayer {
       this.abortCleanup = () => signal.removeEventListener("abort", onAbort);
     }
 
-    this.nextStartTime = ctx.currentTime + 0.03;
-
-    const collected: Uint8Array[] = [];
-    let collectedBytes = 0;
-    let cacheOverflowed = false;
-    let carryByte: number | null = null;
-
-    const maybeFinish = () => {
-      if (
-        this.sessionId === mySession &&
-        this.streamDone &&
-        this.activeSources.size === 0 &&
-        !this.endedNotified
-      ) {
+    const finishSession = () => {
+      if (this.sessionId === mySession && !this.endedNotified) {
         this.endedNotified = true;
         this.active = false;
         this.paused = false;
+        if (this.workletNode) {
+          try {
+            this.workletNode.port.onmessage = null;
+            this.workletNode.disconnect();
+          } catch {
+            // ignore
+          }
+          this.workletNode = null;
+        }
         if (this.abortCleanup) {
           this.abortCleanup();
           this.abortCleanup = null;
@@ -262,6 +323,49 @@ export class PcmStreamPlayer {
         onEnded?.();
       }
     };
+
+    const maybeFinishLegacy = () => {
+      if (this.streamDone && this.activeSources.size === 0) {
+        finishSession();
+      }
+    };
+
+    // Try attaching dedicated AudioWorklet ring-buffer node for jank-free 144Hz playback
+    let workletNode: AudioWorkletNode | null = null;
+    const canUseWorklet = await this.ensureWorkletReady(ctx);
+    if (this.sessionId !== mySession || signal?.aborted) {
+      void reader.cancel().catch(() => {});
+      return;
+    }
+    if (canUseWorklet) {
+      try {
+        workletNode = new AudioWorkletNode(ctx, WORKLET_PROCESSOR_NAME, {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+        });
+        workletNode.port.postMessage({ type: "rate", value: this.playbackRate });
+        workletNode.port.onmessage = (event: MessageEvent<{ type?: string }>) => {
+          if (event.data?.type === "drained") {
+            finishSession();
+          }
+        };
+        workletNode.connect(this.gainNode!);
+        this.workletNode = workletNode;
+      } catch {
+        workletNode = null;
+        this.workletNode = null;
+      }
+    }
+
+    if (!workletNode) {
+      this.nextStartTime = ctx.currentTime + 0.03;
+    }
+
+    const collected: Uint8Array[] = [];
+    let collectedBytes = 0;
+    let cacheOverflowed = false;
+    let carryByte: number | null = null;
 
     try {
       while (this.sessionId === mySession && !signal?.aborted) {
@@ -281,7 +385,15 @@ export class PcmStreamPlayer {
             }
             onCompleteWavBlob?.(pcm16ToWavBlob(merged, sampleRate));
           }
-          maybeFinish();
+          if (workletNode) {
+            try {
+              workletNode.port.postMessage({ type: "eof" });
+            } catch {
+              finishSession();
+            }
+          } else {
+            maybeFinishLegacy();
+          }
           return;
         }
         if (!value || value.byteLength === 0) continue;
@@ -315,37 +427,49 @@ export class PcmStreamPlayer {
         const sampleCount = aligned.byteLength >> 1;
         if (sampleCount === 0) continue;
 
-        const audioBuffer = ctx.createBuffer(1, sampleCount, sampleRate);
-        const channel = audioBuffer.getChannelData(0);
         const view = new DataView(
           aligned.buffer,
           aligned.byteOffset,
           aligned.byteLength
         );
-        for (let i = 0; i < sampleCount; i++) {
-          channel[i] = view.getInt16(i * 2, true) / 32768;
-        }
 
-        const source = ctx.createBufferSource();
-        source.buffer = audioBuffer;
-        source.playbackRate.value = this.playbackRate;
-        source.connect(this.gainNode!);
-
-        const startAt = Math.max(ctx.currentTime + 0.03, this.nextStartTime);
-        source.start(startAt);
-        const effectiveDuration = audioBuffer.duration / this.playbackRate;
-        this.nextStartTime = startAt + effectiveDuration;
-
-        this.activeSources.add(source);
-        source.onended = () => {
-          this.activeSources.delete(source);
-          try {
-            source.disconnect();
-          } catch {
-            // ignore
+        if (workletNode) {
+          const samples = new Float32Array(sampleCount);
+          for (let i = 0; i < sampleCount; i++) {
+            samples[i] = view.getInt16(i * 2, true) / 32768;
           }
-          maybeFinish();
-        };
+          workletNode.port.postMessage(
+            { type: "push", samples, sourceRate: sampleRate },
+            [samples.buffer]
+          );
+        } else {
+          const audioBuffer = ctx.createBuffer(1, sampleCount, sampleRate);
+          const channel = audioBuffer.getChannelData(0);
+          for (let i = 0; i < sampleCount; i++) {
+            channel[i] = view.getInt16(i * 2, true) / 32768;
+          }
+
+          const source = ctx.createBufferSource();
+          source.buffer = audioBuffer;
+          source.playbackRate.value = this.playbackRate;
+          source.connect(this.gainNode!);
+
+          const startAt = Math.max(ctx.currentTime + 0.03, this.nextStartTime);
+          source.start(startAt);
+          const effectiveDuration = audioBuffer.duration / this.playbackRate;
+          this.nextStartTime = startAt + effectiveDuration;
+
+          this.activeSources.add(source);
+          source.onended = () => {
+            this.activeSources.delete(source);
+            try {
+              source.disconnect();
+            } catch {
+              // ignore
+            }
+            maybeFinishLegacy();
+          };
+        }
 
         if (!this.startedNotified) {
           this.startedNotified = true;

@@ -1,4 +1,5 @@
-const CACHE_NAME = "mac-thanh-shell-v1";
+const SHELL_CACHE = "mac-thanh-shell-v2";
+const WASM_CACHE = "mac-thanh-wasm-v1";
 const PRECACHE_URLS = [
   "/",
   "/manifest.json",
@@ -6,16 +7,16 @@ const PRECACHE_URLS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
+  "/worklets/pcm-ring-processor.js",
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
-      .open(CACHE_NAME)
+      .open(SHELL_CACHE)
       .then((cache) => cache.addAll(PRECACHE_URLS))
       .catch(() => undefined)
   );
-  self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
@@ -26,7 +27,11 @@ self.addEventListener("activate", (event) => {
         Promise.all(
           keys
             .filter(
-              (key) => key !== CACHE_NAME && !key.startsWith("truyen-am-tts-")
+              (key) =>
+                key !== SHELL_CACHE &&
+                key !== WASM_CACHE &&
+                !key.startsWith("truyen-am-tts-") &&
+                !key.startsWith("mac-thanh-models-")
             )
             .map((key) => caches.delete(key))
         )
@@ -35,13 +40,37 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Never intercept API calls (especially /api/tts MP3 Range streaming) or cross-origin requests.
+  // Never intercept API calls (especially /api/tts MP3/PCM streaming) or cross-origin requests.
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) {
+    return;
+  }
+
+  // Cache-first immutable strategy for Rust/WASM modules and AudioWorklets.
+  if (url.pathname.startsWith("/wasm/") || url.pathname.startsWith("/worklets/")) {
+    event.respondWith(
+      caches.open(WASM_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          if (cached) return cached;
+          return fetch(request).then((response) => {
+            if (response.ok) {
+              cache.put(request, response.clone()).catch(() => undefined);
+            }
+            return response;
+          });
+        })
+      )
+    );
     return;
   }
 
@@ -51,10 +80,15 @@ self.addEventListener("fetch", (event) => {
       fetch(request)
         .then((response) => {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
+          caches
+            .open(SHELL_CACHE)
+            .then((cache) => cache.put(request, copy))
+            .catch(() => undefined);
           return response;
         })
-        .catch(() => caches.match(request).then((res) => res || caches.match("/")))
+        .catch(() =>
+          caches.match(request).then((res) => res || caches.match("/"))
+        )
     );
     return;
   }
@@ -72,7 +106,10 @@ self.addEventListener("fetch", (event) => {
           .then((response) => {
             if (response.ok) {
               const copy = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => undefined);
+              caches
+                .open(SHELL_CACHE)
+                .then((cache) => cache.put(request, copy))
+                .catch(() => undefined);
             }
             return response;
           })

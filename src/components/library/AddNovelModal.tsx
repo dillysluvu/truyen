@@ -24,7 +24,8 @@ import {
   appendChaptersToNovel,
   importBackup,
 } from "@/lib/db/database";
-import { parseImportedFile, parseTxtToChapters } from "@/lib/db/importer";
+import { parseTxtToChapters } from "@/lib/db/importer";
+import { parseImportedFileInWorker } from "@/lib/workers/importWorkerClient";
 import { stripChapterImageMarkers } from "@/lib/reading/chapterImages";
 import type {
   AIResponsePayload,
@@ -293,7 +294,7 @@ export default function AddNovelModal({
     try {
       // Single file could be a full Mặc Thanh / legacy Truyện Âm backup JSON
       if (files.length === 1) {
-        const result = await parseImportedFile(files[0]);
+        const result = await parseImportedFileInWorker(files[0]);
         if (isSupportedBackupPayload(result)) {
           const res = await importBackup(result);
           await onSuccess(
@@ -331,7 +332,7 @@ export default function AddNovelModal({
       let firstCoverUrl: string | undefined;
 
       for (const file of files) {
-        const result = await parseImportedFile(file);
+        const result = await parseImportedFileInWorker(file);
         if (isSupportedBackupPayload(result)) {
           continue;
         }

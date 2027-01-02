@@ -424,7 +424,8 @@ export type VoiceEngine =
   | "gemini"
   | "gcloud"
   | "elevenlabs"
-  | "fpt";
+  | "fpt"
+  | "vieneu";
 
 export interface CustomGeminiVoice {
   /** Local app ID: "gemini-custom:<voice_...>" or "gemini-ext:<upstream_id>" */
@@ -471,6 +472,8 @@ export interface TTSVoiceOption {
   elevenLabsVoiceId?: string;
   /** Exact FPT.AI voice slug (e.g. banmai) when engine === "fpt" */
   fptVoice?: string;
+  /** Exact VieNeu-TTS v3 Turbo voice ID (e.g. Ngoc, Binh) when engine === "vieneu" */
+  vieneuVoice?: string;
   /** True for user-created or saved Extended Library Gemini voices */
   isCustom?: boolean;
   /** Gemini Voices API origin type */
@@ -832,6 +835,41 @@ export const VIETNAMESE_NEURAL_VOICES: TTSVoiceOption[] = [
     recommendedPitch: 0,
     engine: "fpt",
     fptVoice: "giahao",
+  },
+  // +2 VieNeu-TTS v3 Turbo voices (Local / Self-hosted OpenAI-compatible 48kHz Vietnamese)
+  {
+    id: "vieneu-ngoc-bac",
+    name: "Ngọc · VieNeu 48kHz",
+    gender: "female",
+    region: "bac",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Local AI",
+    description:
+      "VieNeu-TTS v3 Turbo tiếng Việt 48kHz chạy máy local/LAN (cần biến VIENEU_TTS_URL, tự fallback nếu tắt)",
+    nativeVietnamese: true,
+    recommendedGenres: ["Ngôn tình", "Văn học", "Tiên hiệp"],
+    recommendedRate: 1.0,
+    recommendedPitch: 0,
+    engine: "vieneu",
+    vieneuVoice: "Ngoc",
+  },
+  {
+    id: "vieneu-binh-nam",
+    name: "Bình · VieNeu 48kHz",
+    gender: "male",
+    region: "nam",
+    locale: "vi-VN",
+    provider: "edge-tts",
+    badge: "Local AI",
+    description:
+      "VieNeu-TTS v3 Turbo giọng nam 48kHz chạy máy local/LAN (cần biến VIENEU_TTS_URL, tự fallback nếu tắt)",
+    nativeVietnamese: true,
+    recommendedGenres: ["Tiên hiệp", "Kiếm hiệp", "Đô thị"],
+    recommendedRate: 1.0,
+    recommendedPitch: 0,
+    engine: "vieneu",
+    vieneuVoice: "Binh",
   },
   // +2 ElevenLabs Multilingual v2 voices
   {

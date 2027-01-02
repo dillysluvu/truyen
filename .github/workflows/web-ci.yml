@@ -1,0 +1,62 @@
+name: Web CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  web:
+    name: Biome, Lint, Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Biome fast check
+        run: npm run lint:fast
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests (Vitest)
+        run: npm test
+
+      - name: Production build (Next.js 16 Turbopack)
+        run: npm run build
+
+  rust-core:
+    name: Rust/WASM Core Tests & Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/macthanh-wasm
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path crates/macthanh-wasm/Cargo.toml
+
+      - name: Check WASM release compilation
+        run: cargo check --manifest-path crates/macthanh-wasm/Cargo.toml --target wasm32-unknown-unknown --release

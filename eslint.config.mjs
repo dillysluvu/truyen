@@ -11,6 +11,9 @@ const eslintConfig = [
       "build/**",
       "next-env.d.ts",
       "public/sw.js",
+      "public/wasm/**",
+      "public/worklets/**",
+      "crates/**",
     ],
   },
 ];

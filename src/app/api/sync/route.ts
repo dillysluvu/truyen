@@ -9,6 +9,7 @@ import type {
 } from "@/types/novel";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "sin1";
 
 interface SyncPayloadWire {
   v: 1;
@@ -41,6 +42,8 @@ function corsHeaders(): HeadersInit {
     "Access-Control-Allow-Headers":
       "Content-Type, Authorization, X-MacThanh-Token",
     "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    Vary: "Accept-Encoding",
   };
 }
 

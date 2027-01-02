@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, ViewTransition } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -596,6 +596,19 @@ export default function StudioPage() {
   };
 
   return (
+    <ViewTransition
+      enter={{
+        "nav-forward": "nav-forward",
+        "nav-back": "nav-back",
+        default: "none",
+      }}
+      exit={{
+        "nav-forward": "nav-forward",
+        "nav-back": "nav-back",
+        default: "none",
+      }}
+      default="none"
+    >
     <div
       className="min-h-[100dvh] w-full overflow-x-hidden transition-colors duration-200"
       style={{
@@ -616,7 +629,8 @@ export default function StudioPage() {
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
             <Link
               href="/"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-opacity hover:opacity-80"
+              transitionTypes={["nav-back"]}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors hover:border-[var(--reader-accent)]"
               style={{
                 backgroundColor: "var(--reader-surface, #1F2127)",
                 borderColor: "var(--reader-border, #2E313B)",
@@ -626,7 +640,7 @@ export default function StudioPage() {
               <ArrowLeft className="h-4 w-4" />
             </Link>
 
-            <Link href="/" className="shrink-0">
+            <Link href="/" transitionTypes={["nav-back"]} className="shrink-0">
               <BrandLogo compact />
             </Link>
 
@@ -651,6 +665,7 @@ export default function StudioPage() {
 
           <Link
             href="/"
+            transitionTypes={["nav-back"]}
             className="hidden shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-opacity hover:opacity-85 sm:inline-flex"
             style={{
               backgroundColor: "var(--reader-surface, #1F2127)",
@@ -667,6 +682,32 @@ export default function StudioPage() {
         className="mx-auto max-w-6xl space-y-7 px-4 py-6 sm:px-8 sm:py-8"
         style={{ paddingBottom: "calc(5.75rem + env(safe-area-inset-bottom))" }}
       >
+        {/* Quick-Jump Anchor Bar */}
+        <nav
+          aria-label="Điều hướng nhanh Studio"
+          className="scrollbar-none flex items-center gap-2 overflow-x-auto pb-1"
+        >
+          {[
+            { href: "#studio-import", label: "Nhập truyện" },
+            { href: "#studio-manage", label: "Quản lý tủ sách" },
+            { href: "#studio-sync", label: "Đồng bộ & Sao lưu" },
+            { href: "#studio-ai", label: "AI & Kho giọng" },
+          ].map((item) => (
+            <a
+              key={item.href}
+              href={item.href}
+              className="shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors hover:border-[var(--reader-accent)]"
+              style={{
+                backgroundColor: "var(--reader-surface, #1F2127)",
+                borderColor: "var(--reader-border, #2E313B)",
+                color: "var(--reader-text, #C4C8D0)",
+              }}
+            >
+              {item.label}
+            </a>
+          ))}
+        </nav>
+
         {statusMessage && (
           <div
             className="flex items-start gap-2.5 rounded-2xl border p-4 text-sm"
@@ -687,9 +728,10 @@ export default function StudioPage() {
           </div>
         )}
 
-        {/* Section 01: Smart Importer */}
+        {/* Section: Smart Importer */}
         <section
-          className="rounded-3xl border p-5 sm:p-7"
+          id="studio-import"
+          className="scroll-mt-24 rounded-3xl border p-5 sm:p-7"
           style={{
             backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
@@ -698,14 +740,14 @@ export default function StudioPage() {
           <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-3">
               <span
-                className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tabular-nums"
+                className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
                 style={{
                   backgroundColor:
                     "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))",
                   color: "var(--reader-accent, #D99B52)",
                 }}
               >
-                01
+                <Upload className="h-4 w-4" />
               </span>
               <div>
                 <h2 className="font-reader-literata text-lg font-semibold tracking-[-0.01em] sm:text-xl">
@@ -1118,9 +1160,10 @@ export default function StudioPage() {
           )}
         </section>
 
-        {/* Section 02: Novel & Chapter Manager */}
+        {/* Section: Novel & Chapter Manager */}
         <section
-          className="rounded-3xl border p-5 sm:p-7"
+          id="studio-manage"
+          className="scroll-mt-24 rounded-3xl border p-5 sm:p-7"
           style={{
             backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
@@ -1129,14 +1172,14 @@ export default function StudioPage() {
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
             <div className="flex items-start gap-3">
               <span
-                className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tabular-nums"
+                className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
                 style={{
                   backgroundColor:
                     "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))",
                   color: "var(--reader-accent, #D99B52)",
                 }}
               >
-                02
+                <Library className="h-4 w-4" />
               </span>
               <div>
                 <h2 className="font-reader-literata text-lg font-semibold tracking-[-0.01em] sm:text-xl">
@@ -1250,9 +1293,10 @@ export default function StudioPage() {
           )}
         </section>
 
-        {/* Section 03: Backup & Sync */}
+        {/* Section: Backup & Sync */}
         <section
-          className="rounded-3xl border p-5 sm:p-7"
+          id="studio-sync"
+          className="scroll-mt-24 rounded-3xl border p-5 sm:p-7"
           style={{
             backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
@@ -1260,14 +1304,14 @@ export default function StudioPage() {
         >
           <div className="mb-4 flex items-start gap-3">
             <span
-              className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tabular-nums"
+              className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
               style={{
                 backgroundColor:
                   "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))",
                 color: "var(--reader-accent, #D99B52)",
               }}
             >
-              03
+              <RefreshCw className="h-4 w-4" />
             </span>
             <div>
               <h2 className="font-reader-literata text-lg font-semibold tracking-[-0.01em] sm:text-xl">
@@ -1473,9 +1517,10 @@ export default function StudioPage() {
           </div>
         </section>
 
-        {/* Section 04: Gemini API Config, Azure Speech F0 & AI Workbench */}
+        {/* Section: Gemini API Config, Azure Speech F0 & AI Workbench */}
         <section
-          className="rounded-3xl border p-5 sm:p-7"
+          id="studio-ai"
+          className="scroll-mt-24 rounded-3xl border p-5 sm:p-7"
           style={{
             backgroundColor: "var(--reader-surface, #1F2127)",
             borderColor: "var(--reader-border, #2E313B)",
@@ -1483,14 +1528,14 @@ export default function StudioPage() {
         >
           <div className="mb-5 flex items-start gap-3">
             <span
-              className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tabular-nums"
+              className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
               style={{
                 backgroundColor:
                   "var(--reader-accent-soft, color-mix(in srgb, var(--reader-accent, #D99B52) 15%, transparent))",
                 color: "var(--reader-accent, #D99B52)",
               }}
             >
-              04
+              <Sparkles className="h-4 w-4" />
             </span>
             <div>
               <h2 className="font-reader-literata text-lg font-semibold tracking-[-0.01em] sm:text-xl">
@@ -2005,5 +2050,6 @@ export default function StudioPage() {
         }}
       />
     </div>
+    </ViewTransition>
   );
 }
